@@ -167,6 +167,30 @@ pub struct General {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Look {
+    pub preview03: bool,
+    pub auto_tray: bool,
+    pub hidden_tray: Vec<String>,
+    pub start_cols: usize,
+    pub start_icon: u8,
+    pub hide_brightness: bool,
+    pub hide_background: bool,
+    pub tiles: Vec<usize>,
+    pub wide: Vec<usize>,
+    pub preview02: bool,
+    pub zones: bool,
+    pub align: BTreeMap<Island, u8>,
+    pub edit: usize,
+    pub finish: BTreeMap<Island, Finish>,
+    pub gap: u8,
+    pub pace: u8,
+    pub delay: u8,
+    pub bounce: u8,
+    pub notify_pins: Vec<String>,
+    pub transition: u8,
+    pub hide_pill: bool,
+    pub hide_home: bool,
+    pub tray_limit: u8,
+    pub codex_activity: bool,
     pub theme: Theme,
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
@@ -328,6 +352,30 @@ impl Default for Look {
             tint: 0.62,
             accent: String::new(),
             font: String::new(),
+            preview03: false,
+            auto_tray: false,
+            hidden_tray: vec![],
+            start_cols: 6,
+            start_icon: 28,
+            hide_brightness: true,
+            hide_background: true,
+            tiles: (0..8).collect(),
+            wide: (0..4).collect(),
+            preview02: false,
+            zones: false,
+            align: BTreeMap::new(),
+            edit: 0,
+            finish: BTreeMap::new(),
+            gap: 8,
+            pace: 100,
+            delay: 0,
+            bounce: 1,
+            notify_pins: vec![],
+            transition: 0,
+            hide_pill: false,
+            hide_home: false,
+            tray_limit: 0,
+            codex_activity: false,
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             marquee: true,
@@ -557,5 +605,49 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Finish {
+    pub color: u8,
+    pub radius: u8,
+    pub border: u8,
+    pub opacity: u8,
+}
+impl Default for Finish {
+    fn default() -> Self {
+        Self { color: 0, radius: 255, border: 1, opacity: 0 }
+    }
+}
+impl Look {
+    pub fn zone(&self, i: Island) -> u8 {
+        if !self.zones {
+            return 1;
+        }
+        self.align
+            .get(&i)
+            .copied()
+            .unwrap_or(match i {
+                Island::Memory | Island::Cpu | Island::Network | Island::Disk => 0,
+                Island::Apps | Island::Pill => 1,
+                _ => 2,
+            })
+            .min(2)
+    }
+    pub fn preset(&mut self, n: usize) {
+        let (theme, glass, tint, accent, transition, gap) = match n {
+            0 => (Theme::Dark, Glass::Live, 0.90, "#97adff", 1, 6),
+            1 => (Theme::Dark, Glass::Live, 0.39, "#8ed8eb", 0, 10),
+            2 => (Theme::Auto, Glass::Wallpaper, 0.78, "windows", 2, 4),
+            _ => (Theme::Dark, Glass::Solid, 0.95, "#b6baca", 1, 4),
+        };
+        self.theme = theme;
+        self.glass = glass;
+        self.tint = tint;
+        self.accent = accent.into();
+        self.transition = transition;
+        self.gap = gap;
     }
 }
