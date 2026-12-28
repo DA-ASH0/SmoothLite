@@ -368,13 +368,16 @@ impl Glass {
     }
     /// Fade and scale in from the point nearest its owner.
     pub fn pop_in(&self, from: (f32, f32), time: Duration) -> Result<()> {
+        self.pop_after(from, time, Duration::ZERO)
+    }
+    pub fn pop_after(&self, from: (f32, f32), time: Duration, delay: Duration) -> Result<()> {
         self.show()?;
         if time.is_zero() {
             return Ok(());
         }
         self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0.0 })?;
-        fade(&self.root, Some(0.0), 1.0, time, Duration::ZERO)?;
-        zoom(&self.root, Some(0.93), 1.0, time)
+        fade(&self.root, Some(0.0), 1.0, time, delay)?;
+        zoom_after(&self.root, Some(0.93), 1.0, time, delay)
     }
     pub fn pop_out(&self, time: Duration) -> Result<()> {
         if time.is_zero() || !self.visible() {
@@ -443,6 +446,9 @@ pub fn fade(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, dela
 const SIDES: [&HSTRING; 2] = [h!("Scale.X"), h!("Scale.Y")];
 
 pub fn zoom(v: &impl Interface, from: Option<f32>, to: f32, time: Duration) -> Result<()> {
+    zoom_after(v, from, to, time, Duration::ZERO)
+}
+fn zoom_after(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, delay: Duration) -> Result<()> {
     let v: Visual = v.cast()?;
     let c = v.Compositor()?;
     let a = c.CreateScalarKeyFrameAnimation()?;
@@ -451,6 +457,10 @@ pub fn zoom(v: &impl Interface, from: Option<f32>, to: f32, time: Duration) -> R
     }
     a.InsertKeyFrameWithEasingFunction(1.0, to, &ease(&c)?)?;
     a.SetDuration(span(time.max(Duration::from_millis(1))))?;
+    if !delay.is_zero() {
+        a.SetDelayTime(span(delay))?;
+        a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+    }
     SIDES.iter().try_for_each(|n| v.StartAnimation(n, &a))
 }
 
