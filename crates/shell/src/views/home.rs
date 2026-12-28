@@ -351,6 +351,13 @@ pub fn body(ui: &mut Ui) {
     }
 }
 
+pub(super) fn calendar_size(st: &State) -> (f32, f32) {
+    (W, 2. * PAD + 34. + 22. + weeks(st) as f32 * 40. + 8. + agenda_height(st) + 8. + 40.)
+}
+pub(super) fn clock_calendar(ui: &mut Ui) {
+    let a = ui.p.area().inset(PAD, PAD);
+    calendar(ui, a)
+}
 fn calendar(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let monday = st.cfg.general.week_starts_monday;

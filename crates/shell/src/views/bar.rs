@@ -99,7 +99,11 @@ fn detail(st: &State, i: Island) -> String {
         Island::Ai => {
             let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
-            what + &all.join(", ")
+            if st.cfg.look.codex_activity && all.is_empty() {
+                "Local Codex activity estimate".into()
+            } else {
+                what + &all.join(", ")
+            }
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         _ => String::new(),
@@ -239,25 +243,60 @@ fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
     st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key))
 }
 
+pub(crate) fn split_tray(st: &State, ctx: Ctx) -> (Vec<usize>, Vec<usize>) {
+    let limit = (st.cfg.look.tray_limit as usize).min((ctx.w * 0.18 / 32.) as usize);
+    let mut shown: Vec<_> = pinned_tray(st).take(limit).collect();
+    for (i, t) in st.tray.iter().enumerate() {
+        if t.available() && st.cfg.look.notify_pins.contains(&t.pin_key) && st.tray_attention.contains_key(&t.pin_key) && !shown.contains(&i) && shown.len() < (ctx.w * 0.18 / 32.) as usize {
+            shown.push(i)
+        }
+    }
+    if st.cfg.look.auto_tray {
+        for (i, t) in st.tray.iter().enumerate() {
+            if shown.len() >= limit {
+                break;
+            }
+            if t.available() && !st.cfg.look.hidden_tray.contains(&t.pin_key) && !st.cfg.look.notify_pins.contains(&t.pin_key) && !shown.contains(&i) {
+                shown.push(i);
+            }
+        }
+    }
+    let hidden = st.tray.iter().enumerate().filter(|(i, t)| t.available() && !shown.contains(i)).map(|(i, _)| i).collect();
+    (shown, hidden)
+}
 fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
-    let pins: Vec<_> = pinned_tray(st).collect();
-    if pins.is_empty() {
+    let (shown, hidden) = split_tray(st, ctx);
+    if shown.is_empty() && hidden.is_empty() {
         return;
     }
-    let slots = ((ctx.w * 0.18 / 32.0) as usize).max(2);
-    let visible = if pins.len() > slots { slots - 1 } else { pins.len() };
-    f.gap(5.0);
-    for &i in &pins[..visible] {
-        f.add(32.0, |ui, r| super::quick::tray_icon(ui, i, r.center(32.0, 32.0)));
-    }
-    if visible < pins.len() {
-        f.add(36.0, |ui, r| {
-            let q = r.center(36.0, 32.0);
-            ui.center(&format!("+{}", pins.len() - visible), q, 12.0, 600, ui.c.dim);
-            ui.spot(q, tr("In the background"), 11.0, Act::Open(What::Quick(Quick::Main)));
+    f.gap(4.);
+    if !hidden.is_empty() {
+        let n = hidden
+            .iter()
+            .map(|&i| {
+                let t = &st.tray[i];
+                let p = smooth_platform::tray::owner_pid(t);
+                if p == 0 {
+                    (p, t.hwnd)
+                } else {
+                    (p, 0)
+                }
+            })
+            .collect::<std::collections::HashSet<_>>()
+            .len();
+        f.add(50., |ui, r| {
+            let q = r.center(50., 32.);
+            ui.p.icon(if st.cfg.bar.edge == smooth_core::config::Edge::Top { g::DOWN } else { g::UP }, rect(q.x + 4., q.y, 16., q.h), 12., ui.c.text);
+            ui.center(&n.to_string(), rect(q.x + 21., q.y, 26., q.h), 12., 600, ui.c.accent);
+            let label = format!("{} background apps, {} icons", n, hidden.len());
+            let s = ui.spot(q, &label, 11., Act::Toggle(What::Quick(Quick::Overflow)));
+            s.tip = Some(label);
         });
     }
-    f.gap(5.0);
+    for i in shown {
+        f.add(32., |ui, r| super::quick::tray_icon(ui, i, r.center(32., 32.)));
+    }
+    f.gap(4.);
 }
 
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
@@ -311,7 +350,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
             });
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
-            chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
+            chunk(f, "Calendar", now, Act::Toggle(What::Quick(Quick::Calendar)), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
@@ -365,17 +404,34 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
         }
         Island::Network => {
-            for (glyph, v) in [('↓', st.stats.down), ('↑', st.stats.up)] {
-                f.text(&glyph.to_string(), 13.0, 600, c.accent);
-                f.gap(4.0);
-                f.sized(&speed(v), "88.8 MB/s", 12.5, 400, c.text);
-                f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
-            }
+            f.add(112., |ui, r| {
+                for (j, (glyph, v, col)) in [("\u{2193}", st.stats.down, c.accent), ("\u{2191}", st.stats.up, c.dim)].into_iter().enumerate() {
+                    let y = r.cy() - 17. + 17. * j as f32;
+                    ui.center(glyph, rect(r.x, y, 17., 17.), 13., 600, col);
+                    ui.text(&speed(v), rect(r.x + 22., y, 90., 17.), 11.5, 600, c.text);
+                }
+            });
         }
         Island::Ai => {
+            if st.cfg.look.codex_activity {
+                let (name, col) = match st.activity {
+                    1 => ("Working", smooth_core::color::rgb(0x56d9ae)),
+                    2 => ("Idle", c.dim),
+                    _ => ("Unknown", c.faint),
+                };
+                f.add(16., |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, col));
+                f.text("Codex", 12., 600, c.text);
+                f.gap(5.);
+                f.sized(name, "Unknown  ", 12., 400, col);
+                if on_bar(st).next().is_none() {
+                    f.gap(7.);
+                    return;
+                }
+                f.gap(6.);
+            }
             let mut any = false;
             let cfg = &st.cfg.ai;
-            if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
+            if !st.cfg.look.codex_activity && cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.
                 f.x = (f.h - 24.0) / 2.0;
                 f.add(24.0, |ui, r| {
@@ -481,8 +537,14 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
             let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
-            let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
-            let draw = match ui.st.icon(key) {
+            let key = st
+                .cfg
+                .bar
+                .icons
+                .get(&t.id)
+                .or_else(|| if name.eq_ignore_ascii_case("steam") { st.cfg.bar.icons.values().find(|p| p.to_ascii_lowercase().ends_with(r"\steam_tray.ico")) } else { None })
+                .unwrap_or(&t.id);
+            let draw = match ui.st.icon(key).or_else(|| if name.eq_ignore_ascii_case("steam") { ui.st.icon(r"C:\Program Files (x86)\Steam\public\steam_tray.ico") } else { None }) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
             };

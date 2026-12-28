@@ -24,10 +24,40 @@ fn tray_label(st: &State, i: usize) -> String {
     }
 }
 
-pub(super) fn toggle_pin(key: String) -> Act {
-    Act::Set(Rc::new(move |cfg| cfg.bar.toggle_tray_pin(&key)))
+pub(super) fn pinned(cfg: &smooth_core::config::Config, key: &String) -> bool {
+    cfg.bar.tray_pins.contains(key) || cfg.look.auto_tray && !cfg.look.hidden_tray.contains(key) && !cfg.look.notify_pins.contains(key)
 }
-
+pub(super) fn toggle_pin(key: String) -> Act {
+    Act::Set(Rc::new(move |cfg| {
+        let on = pinned(cfg, &key);
+        cfg.bar.tray_pins.retain(|k| k != &key);
+        cfg.look.hidden_tray.retain(|k| k != &key);
+        cfg.look.notify_pins.retain(|k| k != &key);
+        if on {
+            cfg.look.hidden_tray.push(key.clone())
+        } else {
+            pin_visible(cfg, &key)
+        }
+    }))
+}
+fn rows(n: usize, cols: usize, h: f32) -> f32 {
+    if n == 0 {
+        0.
+    } else {
+        n.div_ceil(cols) as f32 * (h + 8.) + 4.
+    }
+}
+fn bg_icons(st: &State) -> Vec<usize> {
+    if st.cfg.look.hide_background {
+        vec![]
+    } else {
+        tray(st)
+    }
+}
+fn grid(n: usize) -> (usize, usize) {
+    let cols = n.clamp(1, 5);
+    (cols, n.div_ceil(cols).max(1))
+}
 pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     let tip = tray_label(ui.st, i);
     let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
@@ -52,12 +82,24 @@ fn brightness_never_controls_a_different_screen() {
 
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
+        Quick::Calendar => return super::home::calendar_size(st),
+        Quick::Main if st.mixer => ctx.h - 24.,
         Quick::Main => {
-            let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
-            let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
-            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            let n = bg_icons(st).len().div_ceil(TRAY_COLS) as f32;
+            PAD * 2.
+                + rows(st.cfg.look.wide.len(), 2, 62.)
+                + 48.
+                + if !st.cfg.look.hide_brightness && brightness(st, ctx).is_some() { 48. } else { 0. }
+                + rows(st.cfg.look.tiles.len(), 4, 66.)
+                + if n > 0. { 36. + 42. * n } else { 0. }
+                + 36.
         }
-        Quick::Wifi | Quick::Bluetooth => 440.0,
+        Quick::Wifi | Quick::Bluetooth => 440.,
+        Quick::Overflow => {
+            let n = super::bar::split_tray(st, ctx).1.len();
+            let (cols, lines) = grid(n);
+            return (if n == 0 { 186. } else { cols as f32 * 40. + 20. }, (lines.min(8) as f32 * 40. + 20.).min(ctx.h - 24.));
+        }
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
@@ -69,6 +111,16 @@ pub fn draw(ui: &mut Ui, q: Quick) {
     let a = ui.p.area().inset(PAD, PAD);
     match q {
         Quick::Main => main(ui, a),
+        Quick::Calendar => super::home::clock_calendar(ui),
+        Quick::Overflow => {
+            let a = ui.p.area().inset(10., 10.);
+            let n = super::bar::split_tray(ui.st, ui.ctx).1.len();
+            if n == 0 {
+                ui.center("No hidden icons", a, 13., 400, ui.c.dim);
+            } else {
+                ui.out.body = Some((a, grid(n).1 as f32 * 40.));
+            }
+        }
         Quick::Tray => {
             let mut a = a;
             head(ui, &mut a, tr("Show on the bar"), None);
@@ -146,49 +198,64 @@ pub fn mode_name(m: Mode) -> &'static str {
 fn main(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let n = &st.net;
-    let row = a.cut_top(62.0).columns(2, 8.0);
-    let name = if n.name.is_empty() { tr("Not connected") } else { &n.name };
-    match n.wifi {
-        Some(on) if n.wireless || n.name.is_empty() => {
-            wide(ui, row[0], if on { net_glyph(st) } else { g::WIFI[0] }, "Wi-Fi", if on { name } else { tr("Off") }, on, Act::Wifi(!on), Some(Act::Open(What::Quick(Quick::Wifi))))
+    let mut slots = [None; 4];
+    let mut area = a.cut_top(rows(st.cfg.look.wide.len(), 2, 62.));
+    for chunk in st.cfg.look.wide.chunks(2) {
+        let cells = area.cut_top(62.).columns(2, 8.);
+        for (&ix, r) in chunk.iter().zip(cells) {
+            if ix < 4 {
+                slots[ix] = Some(r)
+            }
         }
-        w => wide(
-            ui,
-            row[0],
-            net_glyph(st),
-            tr("Network"),
-            name,
-            n.online,
-            if w.is_some() { Act::Open(What::Quick(Quick::Wifi)) } else { Act::Url("ms-settings:network".into()) },
-            w.map(|_| Act::Open(What::Quick(Quick::Wifi))),
-        ),
+        area.cut_top(8.);
     }
-    let bt = n.bluetooth.unwrap_or(false);
-    let sub = match n.devices.iter().find(|d| d.connected) {
-        _ if n.bluetooth.is_none() => tr("Not available"),
-        _ if !bt => tr("Off"),
-        Some(d) => &d.name,
-        None => tr("On"),
-    };
-    wide(ui, row[1], g::BLUETOOTH, "Bluetooth", sub, bt, Act::Bluetooth(!bt), n.bluetooth.map(|_| Act::Open(What::Quick(Quick::Bluetooth))));
-    a.cut_top(8.0);
-    let row = a.cut_top(62.0).columns(2, 8.0);
-    let out = st.sound.devices.iter().find(|d| d.id == st.sound.device);
-    wide(
-        ui,
-        row[0],
-        if out.is_some_and(|d| d.headphones) { g::HEADPHONES } else { g::SPEAKER },
-        tr("Sound"),
-        out.map_or(tr("No output"), |d| &d.name),
-        !st.sound.muted && out.is_some(),
-        Act::Mute,
-        Some(Act::Open(What::Quick(Quick::Sound))),
-    );
-    let plan = st.mode.map(mode_name).or(st.plans.iter().find(|p| p.active).map(|p| p.name.as_str())).unwrap_or("");
-    let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
-    wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
-    a.cut_top(12.0);
-    if let Some(s) = brightness(st, ui.ctx) {
+    if let Some(cell) = slots[0] {
+        let name = if n.name.is_empty() { tr("Not connected") } else { &n.name };
+        match n.wifi {
+            Some(on) if n.wireless || n.name.is_empty() => {
+                wide(ui, cell, if on { net_glyph(st) } else { g::WIFI[0] }, "Wi-Fi", if on { name } else { tr("Off") }, on, Act::Wifi(!on), Some(Act::Open(What::Quick(Quick::Wifi))))
+            }
+            w => wide(
+                ui,
+                cell,
+                net_glyph(st),
+                tr("Network"),
+                name,
+                n.online,
+                if w.is_some() { Act::Open(What::Quick(Quick::Wifi)) } else { Act::Url("ms-settings:network".into()) },
+                w.map(|_| Act::Open(What::Quick(Quick::Wifi))),
+            ),
+        }
+    }
+    if let Some(cell) = slots[1] {
+        let bt = n.bluetooth.unwrap_or(false);
+        let sub = match n.devices.iter().find(|d| d.connected) {
+            _ if n.bluetooth.is_none() => tr("Not available"),
+            _ if !bt => tr("Off"),
+            Some(d) => &d.name,
+            None => tr("On"),
+        };
+        wide(ui, cell, g::BLUETOOTH, "Bluetooth", sub, bt, Act::Bluetooth(!bt), n.bluetooth.map(|_| Act::Open(What::Quick(Quick::Bluetooth))));
+    }
+    if let Some(cell) = slots[2] {
+        let out = st.sound.devices.iter().find(|d| d.id == st.sound.device);
+        wide(
+            ui,
+            cell,
+            if out.is_some_and(|d| d.headphones) { g::HEADPHONES } else { g::SPEAKER },
+            tr("Sound"),
+            out.map_or(tr("No output"), |d| &d.name),
+            !st.sound.muted && out.is_some(),
+            Act::Mute,
+            Some(Act::Open(What::Quick(Quick::Sound))),
+        );
+    }
+    if let Some(cell) = slots[3] {
+        let plan = st.mode.map(mode_name).or(st.plans.iter().find(|p| p.active).map(|p| p.name.as_str())).unwrap_or("");
+        let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
+        wide(ui, cell, if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
+    }
+    if let Some(s) = brightness(st, ui.ctx).filter(|_| !st.cfg.look.hide_brightness) {
         ui.slider(a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
         a.cut_top(10.0);
     }
@@ -203,16 +270,13 @@ fn main(ui: &mut Ui, mut a: Rect) {
     toggle.role = Role::Toggle(st.mixer);
     toggle.tip = Some(label.into());
 
-    // Use the tile area so the volume control and the tray stay under the pointer.
-    let mut tiles = a.cut_top(152.0);
     if st.mixer {
-        ui.text(label, tiles.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
-        tiles.cut_bottom(12.0);
-        ui.out.body = Some((tiles, session_height(st)));
-    } else {
-        shortcuts(ui, tiles);
+        ui.text(label, a.cut_top(28.).inset(4., 0.), 12.5, 600, c.dim);
+        ui.out.body = Some((a, session_height(st)));
+        return;
     }
-    let icons = tray(st);
+    shortcuts(ui, a.cut_top(rows(st.cfg.look.tiles.len(), 4, 66.)));
+    let icons = bg_icons(st);
     if !icons.is_empty() {
         let mut heading = a.cut_top(28.0).inset(4.0, 0.0);
         let label = tr("Pin icons");
@@ -258,8 +322,8 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
         (g::CAST, tr("Cast"), None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
         (g::ACCESS, tr("Accessibility"), None, Act::Url("ms-settings:easeofaccess".into())),
     ];
-    let mut it = tiles.into_iter();
-    for _ in 0..2 {
+    let mut it = st.cfg.look.tiles.iter().filter_map(|&i| tiles.get(i).cloned());
+    for _ in 0..st.cfg.look.tiles.len().div_ceil(4) {
         for r in a.cut_top(66.0).columns(4, 8.0) {
             if let Some((gl, l, on, act)) = it.next() {
                 small(ui, r, gl, l, on, act);
@@ -366,18 +430,58 @@ pub fn body(ui: &mut Ui, q: Quick) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
     match q {
+        Quick::Overflow => {
+            let items = super::bar::split_tray(st, ui.ctx).1;
+            let cols = grid(items.len()).0;
+            for row in items.chunks(cols) {
+                let r = a.cut_top(40.);
+                for (&i, tile) in row.iter().zip(r.columns(cols, 0.)) {
+                    tray_icon(ui, i, tile.inset(2., 2.));
+                }
+            }
+        }
         Quick::Tray => {
             for i in tray(st) {
                 let r = a.cut_top(46.0).inset(0.0, 2.0);
                 let key = st.tray[i].pin_key.clone();
                 let label = tray_label(st, i);
-                let on = st.cfg.bar.tray_pins.contains(&key);
+                let on = pinned(&st.cfg, &key);
                 ui.p.fill(r, 13.0, c.card);
-                ui.toggle(r, 12.0, 13.0, on, &label, toggle_pin(key));
+                let alert = st.cfg.look.notify_pins.contains(&key);
+                let options = ["Flyout", "Pin", "Alert"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, name)| {
+                        let key = key.clone();
+                        (
+                            name.to_string(),
+                            idx == if on {
+                                1
+                            } else if alert {
+                                2
+                            } else {
+                                0
+                            },
+                            Act::Set(Rc::new(move |cfg| {
+                                cfg.bar.tray_pins.retain(|k| k != &key);
+                                cfg.look.notify_pins.retain(|k| k != &key);
+                                cfg.look.hidden_tray.retain(|k| k != &key);
+                                if idx == 0 {
+                                    cfg.look.hidden_tray.push(key.clone());
+                                }
+                                if idx == 1 {
+                                    pin_visible(cfg, &key)
+                                } else if idx == 2 {
+                                    cfg.look.notify_pins.push(key.clone())
+                                }
+                            })),
+                        )
+                    })
+                    .collect::<Vec<_>>();
                 let mut row = r.inset(12.0, 0.0);
                 ui.picture(&IconRef::File(format!("tray:{i}")), row.cut_left(22.0).center(16.0, 16.0));
                 row.cut_left(10.0);
-                row.cut_right(54.0);
+                ui.segments(row.cut_right(163.), &options);
                 ui.text(&label, row, 13.0, 500, c.text);
             }
         }
@@ -478,16 +582,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mixer_keeps_volume_and_tray_in_place() {
+    fn overflow_is_a_compact_grid() {
+        assert_eq!(grid(1), (1, 1));
+        assert_eq!(grid(5), (5, 1));
+        assert_eq!(grid(6), (5, 2));
+        assert_eq!(grid(42), (5, 9));
+    }
+    #[test]
+    fn pin_by_default_respects_exclusions() {
+        let mut cfg = smooth_core::config::Config::default();
+        cfg.look.auto_tray = true;
+        let key = "mail".to_string();
+        assert!(pinned(&cfg, &key));
+        cfg.look.hidden_tray.push(key.clone());
+        assert!(!pinned(&cfg, &key));
+        cfg.look.hidden_tray.clear();
+        cfg.look.notify_pins.push(key.clone());
+        assert!(!pinned(&cfg, &key));
+    }
+    #[test]
+    fn mixer_expands_to_available_height() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let closed = size(&st, ctx, Quick::Main);
         st.mixer = true;
-        assert_eq!(size(&st, ctx, Quick::Main), closed);
+        assert!(size(&st, ctx, Quick::Main).1 > closed.1);
+        assert_eq!(size(&st, ctx, Quick::Main).1, ctx.h - 24.);
         assert_eq!(session_height(&st), 56.0);
         st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
-        assert_eq!(size(&st, ctx, Quick::Main), closed);
+        assert!(size(&st, ctx, Quick::Main).1 > closed.1);
+        assert_eq!(size(&st, ctx, Quick::Main).1, ctx.h - 24.);
         assert_eq!(session_height(&st), 560.0);
+    }
+}
+
+fn pin_visible(cfg: &mut smooth_core::config::Config, key: &str) {
+    cfg.bar.toggle_tray_pin(key);
+    if cfg.bar.tray_pins.last().is_some_and(|p| p == key) {
+        cfg.bar.tray_pins.rotate_right(1);
+        if cfg.look.tray_limit == 0 {
+            cfg.look.tray_limit = 1;
+        }
     }
 }
