@@ -28,18 +28,16 @@ pub fn detach(pid: u32) {
 
 /// The guard itself.
 pub fn watch(pid: u32) {
-    let code = unsafe {
+    unsafe {
         let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
             return taskbar::restore();
         };
         // Holds almost nothing in memory while it waits.
         let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
-        let started = util::now();
+
         WaitForSingleObject(p, INFINITE);
-        let mut code = 0;
-        let _ = GetExitCodeProcess(p, &mut code);
+
         let _ = CloseHandle(p);
-        (code, util::now() - started)
     };
     // The next copy may be there already. It looks after the taskbar itself.
     if !running() {
@@ -48,14 +46,6 @@ pub fn watch(pid: u32) {
     let second = Duration::from_secs(1);
     std::thread::sleep(second * 2);
     taskbar::settle();
-    // Come back after a crash, but not in circles, and not when somebody ended it on purpose.
-    let (code, lived) = code;
-    if (code == PANIC || code >= 0xC000_0000) && lived > 60 {
-        if let Ok(exe) = std::env::current_exe() {
-            let _ = Command::new(exe).spawn();
-        }
-        return;
-    }
     // Explorer itself may be down, or just starting. Wait until there is a taskbar to give back,
     // unless another copy has taken over.
     for _ in 0..600 {
@@ -73,10 +63,18 @@ pub fn watch(pid: u32) {
 
 /// Each data folder has its own instance.
 fn name() -> HSTRING {
-    let id = util::data_dir().to_string_lossy().to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    name_for(&util::data_dir())
+}
+pub fn original_running() -> bool {
+    let Some(base) = std::env::var_os("LOCALAPPDATA") else { return false };
+    let key = name_for(&std::path::PathBuf::from(base).join("Smooth"));
+    unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &key).map(|m| CloseHandle(m)).is_ok() }
+}
+fn name_for(path: &std::path::Path) -> HSTRING {
+    let id = path.to_string_lossy().to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
     HSTRING::from(format!("Local\\SmoothShell-{id:016x}"))
 }
-fn running() -> bool {
+pub fn running() -> bool {
     unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name()).map(|m| CloseHandle(m)).is_ok() }
 }
 /// `true` when this is the only instance using this data folder.

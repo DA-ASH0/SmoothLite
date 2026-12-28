@@ -99,6 +99,10 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
 }
 
 fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), String> {
+    let config = smooth_platform::util::data_dir().join("config.toml");
+    if config.exists() {
+        std::fs::copy(&config, config.with_extension(format!("before-{}.bak", r.version))).map_err(|e| e.to_string())?;
+    }
     let (new, old) = (new(exe), old(exe));
     let write = || {
         use std::io::Write;
@@ -137,7 +141,7 @@ fn says(exe: &Path) -> Option<String> {
     // Whoever looks for viruses wants to see a new program first, and may take a while.
     let end = wait(&mut p, Duration::from_secs(20));
     if end.is_none() {
-        let _ = p.kill();
+        return None;
     }
     let out = p.wait_with_output().ok()?;
     end.filter(|ok| *ok).map(|_| String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -160,7 +164,7 @@ fn wait(p: &mut Child, time: Duration) -> Option<bool> {
 /// and take its place again if it ends badly or never gets anywhere.
 pub fn hand_over(pid: u32, version: &str, args: &[String]) {
     if !guard::ended(pid, Duration::from_secs(20)) {
-        smooth_platform::wins::end(pid);
+        return;
     }
     let me = exe();
     // smooth.old.exe → smooth.exe
@@ -173,10 +177,7 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
         // Somebody may have closed it already.
         Some(ok) => ok,
         None if win::there() => true,
-        None => {
-            let _ = p.kill();
-            false
-        }
+        None => true,
     });
     if ok {
         return;

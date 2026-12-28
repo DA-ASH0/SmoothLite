@@ -49,14 +49,15 @@ impl App {
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
             Act::Open(w) => {
-                let from = matches!(w, What::Windows(_)).then_some(at.from);
+                let from = if matches!(at.slot, Slot::Bar(_)) || matches!(w, What::Windows(_)) { Some(at.from) } else { self.shown.panel.as_ref().filter(|p| p.monitor == at.monitor).map(|p| p.from) };
                 self.open(w, Some(at.monitor), from)
             }
             Act::Toggle(w) => {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (matches!(at.slot, Slot::Bar(_)) || self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps)))
+                        .then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -64,6 +65,7 @@ impl App {
 
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
+            Act::ImportPins => self.import_pins(),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
             Act::NewWindow(id) => self.launch(id, false),
@@ -263,6 +265,7 @@ impl App {
                 self.save();
                 match s {
                     Session::Lock => util::session::lock(),
+                    Session::Hibernate => util::session::hibernate(),
                     Session::Sleep => util::session::sleep(),
                     Session::SignOut => util::session::sign_out(),
                     Session::Restart => util::session::restart(),
@@ -398,7 +401,6 @@ impl App {
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
-            Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
                     self.st.update.stage = Stage::Fetching(0.0);

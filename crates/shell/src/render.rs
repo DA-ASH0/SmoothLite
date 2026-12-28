@@ -41,6 +41,15 @@ pub fn run(args: &[String]) -> Result<()> {
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
+        if has("lite") {
+            st.cfg.look.hide_pill = true;
+            st.cfg.look.hide_home = true;
+            st.cfg.look.transition = 1;
+            st.cfg.look.style = smooth_core::config::MotionStyle::Calm;
+            st.cfg.look.speed = smooth_core::config::MotionSpeed::Snappy;
+            st.cfg.bar.order = vec![Island::Memory, Island::Cpu, Island::Network, Island::Apps, Island::Pill, Island::Ai, Island::Tray, Island::Status];
+            st.cfg.bar.magnify = false;
+        }
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
             let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
@@ -157,7 +166,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
-        "tray-quick" | "tray-pins" | "tray-bar" => {
+        "lite-clock" => {
+            st.month = true;
+            What::Quick(Quick::Calendar)
+        }
+        "lite-controls" => {
+            st.cfg.look.auto_tray = true;
+            What::Settings(Page::Desktop)
+        }
+        "lite-mixer" => {
+            st.mixer = true;
+            What::Quick(Quick::Main)
+        }
+        "lite-tray" | "lite-bar" | "tray-quick" | "tray-pins" | "tray-bar" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -170,6 +191,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 let i = st.tray.len();
                 st.icons.borrow_mut().insert(format!("tray:{i}"), Some(Bitmap::new(p.w, p.h, p.bgra.clone())));
                 let mut icon = os::tray::Icon::default();
+                icon.hwnd = -(i as isize) - 1;
                 icon.tip = label.into();
                 icon.pin_key = id.into();
                 icon.image = Some(Arc::new(p));
@@ -179,6 +201,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
             }
             match name {
+                "lite-tray" => What::Quick(Quick::Overflow),
+                "lite-bar" => {
+                    st.cfg.bar.order = vec![Island::Memory, Island::Cpu, Island::Network, Island::Apps, Island::Ai, Island::Tray, Island::Status];
+                    st.cfg.look.codex_activity = false;
+                    st.activity = 1;
+                    st.accounts.clear();
+                    st.tasks.retain(|t| t.id == "Microsoft.Windows.Explorer");
+                    for id in [r"C:\Windows\System32\notepad.exe", r"C:\Windows\System32\Taskmgr.exe", r"C:\Windows\System32\mstsc.exe"] {
+                        st.tasks.push(Task { id: id.into(), windows: vec![], pinned: true })
+                    }
+                    return Some(vec![]);
+                }
                 "tray-bar" => {
                     st.cfg.bar.order.retain(|i| !matches!(i, Island::Wallpaper | Island::Github | Island::Ai));
                     st.tasks.retain(|t| matches!(t.id.as_str(), "Microsoft.Windows.Explorer" | "MSEdge" | "Notes"));

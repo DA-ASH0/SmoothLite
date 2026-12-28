@@ -9,6 +9,7 @@ mod input;
 mod install;
 mod jobs;
 mod layout;
+mod lite;
 mod overlay;
 mod pick;
 mod render;
@@ -86,6 +87,12 @@ fn main() {
 }
 
 fn run(trial: bool) {
+    if guard::original_running() {
+        if let Err(e) = install::ready() {
+            install::failed(&e)
+        }
+        return;
+    }
     let since = Instant::now();
     while !guard::alone() {
         // The other copy may be about to end. Then this one takes its place.

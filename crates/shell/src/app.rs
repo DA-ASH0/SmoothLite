@@ -36,6 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    Sample,
     Minute,
     Second,
     Stats,
@@ -247,7 +248,8 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
-        let cfg = Config::load(&file("config.toml"));
+        let first = !file("config.toml").exists();
+        let cfg = crate::lite::config(&util::data_dir());
         let look = util::system_look();
         win::register()?;
         let host = win::host()?;
@@ -348,6 +350,9 @@ impl App {
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         a.refresh_apps();
+        if first {
+            a.import_pins();
+        }
         a.wallpaper();
         a.power();
         let now = Instant::now();
@@ -606,11 +611,36 @@ impl App {
                 }
             }
             Tick::Haul => self.haul(),
+            Tick::Sample => {
+                if matches!(self.panel(), Some(What::Settings(Page::General | Page::Look | Page::Bar))) {
+                    self.dirty |= topic::VIEW;
+                    if self.st.look.animations && self.st.sample_time.elapsed().as_millis() < 1850 {
+                        self.after(Tick::Sample, 33);
+                    }
+                }
+            }
             Tick::Look => {
+                let count = self.st.tray_attention.len();
+                self.st.tray_attention.retain(|_, t| t.elapsed().as_secs() < 12);
+                if count != self.st.tray_attention.len() {
+                    self.dirty |= topic::TRAY;
+                }
+                if !self.run.trial && self.st.cfg.general.replace_taskbar {
+                    taskbar::cover();
+                }
+                let activity = crate::lite::activity(self.st.cfg.look.codex_activity && self.st.cfg.bar.order.contains(&Island::Ai));
+                if activity != self.st.activity {
+                    self.st.activity = activity;
+                    self.dirty |= topic::LIMITS;
+                }
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
-            Tick::Cover => taskbar::cover_again(),
+            Tick::Cover => {
+                if !self.run.trial && self.st.cfg.general.replace_taskbar {
+                    taskbar::cover_again()
+                }
+            }
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -1027,6 +1057,11 @@ impl App {
                 st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
                 self.dirty |= topic::ICONS;
             }
+            Msg::StartLayout(ids) => {
+                st.pin_result = if ids.is_empty() { "No export available. Your existing pins are unchanged.".into() } else { format!("Read {} entries. Existing pins kept.", ids.len()) };
+                self.set(|c| crate::lite::merge(c, ids));
+                self.dirty |= topic::VIEW | topic::APPS;
+            }
             Msg::Apps(v) => {
                 if st.apps == v {
                     return;
@@ -1353,6 +1388,14 @@ impl App {
         }
     }
 
+    pub fn import_pins(&mut self) {
+        if self.st.pin_result == "Reading Windows Start..." {
+            return;
+        }
+        self.st.pin_result = "Reading Windows Start...".into();
+        self.dirty |= topic::VIEW;
+        crate::lite::import(&self.link);
+    }
     pub fn refresh_apps(&mut self) {
         if self.apps_at.is_none_or(|t| t.elapsed().as_secs() > 600) {
             self.apps_at = Some(Instant::now());
@@ -1524,7 +1567,7 @@ impl App {
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(full),
+                news: !self.st.cfg.look.hide_pill && (pointed || shot || self.news(full)),
             });
             if s.side != side {
                 let from = self.along(&self.screens[n]);
@@ -1618,6 +1661,9 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        if what == What::Home && (self.st.cfg.look.hide_home || self.st.cfg.look.hide_pill) {
+            return;
+        }
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
@@ -1628,19 +1674,20 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
+            What::Quick(Quick::Overflow) => Island::Tray,
             What::Weather | What::Quick(_) => Island::Status,
-            What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
+            What::Start => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
-        let from = from.or_else(|| {
+        let from = from.filter(|r| r.w > 0. && r.h > 0.).or_else(|| {
             let s = self.screen(monitor)?;
             if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
-            let target = if matches!(what, What::Quick(_)) { &What::Quick(Quick::Main) } else { &what };
-            let bar = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
+            let target = if matches!(what, What::Quick(q) if !matches!(q,Quick::Overflow|Quick::Calendar)) { &What::Quick(Quick::Main) } else { &what };
+            let bar = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill))).or_else(|| s.surface(Slot::Bar(Island::Status)))?;
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
@@ -1709,6 +1756,11 @@ impl App {
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
             }
+            What::Quick(Quick::Calendar) => {
+                self.st.month = true;
+                self.st.now = util::local_now();
+                self.st.day = self.st.today();
+            }
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
                 let _ = self.to.light.send(power::Cmd::Refresh);
@@ -1723,7 +1775,7 @@ impl App {
                     _ => {}
                 }
             }
-            What::Update if self.st.update.release.is_none() => self.look_for_update(),
+            What::Update => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
@@ -1735,6 +1787,9 @@ impl App {
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {
+                self.st.sample = None;
+                self.st.sample_time = Instant::now();
+                self.after(Tick::Sample, 33);
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
@@ -1809,7 +1864,10 @@ impl App {
     }
     /// Whether this is already open, in any of its variants.
     pub fn is_open(&self, w: &What, monitor: isize) -> bool {
-        self.shown.panel.as_ref().is_some_and(|p| p.monitor == monitor && (p.what == *w || matches!((&p.what, w), (What::Quick(_), What::Quick(_)))))
+        self.shown.panel.as_ref().is_some_and(|p| {
+            p.monitor == monitor
+                && (p.what == *w || matches!((&p.what, w), (What::Quick(a), What::Quick(b)) if !matches!(a,Quick::Calendar|Quick::Overflow) && !matches!(b,Quick::Calendar|Quick::Overflow)))
+        })
     }
 
     // Things that happen to the user.
@@ -1876,7 +1934,7 @@ impl App {
     }
     /// Whether the tray icons are shown in a panel, which has the keyboard. On the bar they leave it where it is.
     fn tray_in_panel(&self) -> bool {
-        self.panel() == Some(&What::Quick(Quick::Main))
+        matches!(self.panel(), Some(What::Quick(Quick::Main | Quick::Overflow)))
     }
     /// A tray app can only take focus for its menu if the foreground app grants it. Until the menu is gone the bar stays
     /// below it.
@@ -1951,6 +2009,10 @@ impl App {
                 self.dirty |= topic::TRAY;
             }
             tray::Event::Balloon { hwnd, title, body } => {
+                if let Some(t) = self.st.tray.iter().find(|t| t.hwnd == hwnd && self.st.cfg.look.notify_pins.contains(&t.pin_key)) {
+                    self.st.tray_attention.insert(t.pin_key.clone(), std::time::Instant::now());
+                    self.dirty |= topic::TRAY;
+                }
                 let exe = self.st.tray.iter().find(|i| i.hwnd == hwnd).and_then(|i| util::process_path(tray::owner_pid(i))).unwrap_or_default();
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
@@ -2063,7 +2125,10 @@ impl App {
         u.stage = Stage::Rest;
         match a {
             Answer::Newest(r) => (u.release, u.looked) = (Some(r), Some(util::local_now())),
-            Answer::Nothing => u.looked = Some(util::local_now()),
+            Answer::Nothing => {
+                u.release = None;
+                u.looked = Some(util::local_now());
+            }
             Answer::Silence => {
                 if asked {
                     u.stage = Stage::Failed(tr("GitHub does not answer").into());
@@ -2105,6 +2170,9 @@ impl App {
 
     /// Change the settings and do whatever follows from the change.
     pub fn set(&mut self, f: impl FnOnce(&mut Config)) {
+        if self.st.sample.take().is_some() {
+            self.dirty |= topic::VIEW;
+        }
         let was = self.st.cfg.clone();
         f(&mut self.st.cfg);
         self.st.cfg.repair();

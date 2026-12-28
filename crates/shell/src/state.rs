@@ -49,7 +49,9 @@ pub enum What {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quick {
+    Calendar,
     Main,
+    Overflow,
     Tray,
     Wifi,
     Bluetooth,
@@ -75,6 +77,7 @@ pub enum Menu {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    Desktop,
     General,
     Look,
     Bar,
@@ -88,7 +91,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Desktop, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -132,6 +135,7 @@ pub enum Slide {
 pub enum Session {
     Lock,
     Sleep,
+    Hibernate,
     SignOut,
     Restart,
     ShutDown,
@@ -151,6 +155,7 @@ pub enum Claude {
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    ImportPins,
     None,
     Open(What),
     Toggle(What),
@@ -227,7 +232,6 @@ pub enum Act {
     Autostart(bool),
     Claude(Claude),
     /// Ask for a new version now.
-    LookForUpdate,
     Update,
     ColorPicker,
     Quit,
@@ -347,6 +351,11 @@ pub enum Pill {
 
 pub struct State {
     pub cfg: Config,
+    pub sample: Option<Config>,
+    pub sample_time: std::time::Instant,
+    pub tray_attention: std::collections::HashMap<String, std::time::Instant>,
+    pub activity: u8,
+    pub pin_result: String,
     pub look: os::util::SystemLook,
     pub pal: Palette,
     /// Taken from the wallpaper.
@@ -443,6 +452,11 @@ impl State {
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
+            sample: None,
+            sample_time: std::time::Instant::now(),
+            tray_attention: Default::default(),
+            activity: 0,
+            pin_result: "Merge Windows pins with your existing Start pins".into(),
             look,
             accent,
             now,

@@ -46,7 +46,7 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    if st.cfg.bar.floating_panels {
+    if matches!(w, What::Quick(Quick::Overflow)) || st.cfg.bar.floating_panels || st.cfg.look.hide_pill && panel_owner(w) == Some(Island::Pill) {
         None
     } else {
         panel_owner(w)
@@ -57,6 +57,7 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
         What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
+        What::Quick(Quick::Overflow) => Some(Island::Tray),
         What::Quick(_) => Some(Island::Status),
         _ => None,
     }
@@ -175,6 +176,7 @@ pub struct Overlay {
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
     hide_at: Option<Instant>,
+    reveal_at: Option<Instant>,
 }
 
 impl Overlay {
@@ -236,6 +238,7 @@ impl Overlay {
             unseen: false,
             kept_off: false,
             hide_at: None,
+            reveal_at: None,
         };
         win::visible(show, true);
         win::visible(input, true);
@@ -414,7 +417,7 @@ impl Overlay {
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
-                w if st.cfg.bar.floating_panels && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
+                w if st.cfg.bar.floating_panels && (panel_owner(w).is_some() || matches!(w, What::Weather | What::Widget(_) | What::Windows(_))) => layout::popover(st, cx.ctx, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
@@ -438,7 +441,8 @@ impl Overlay {
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
                     };
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
-                    s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
+                    let wait = if in_the_middle(&p.what) { Duration::ZERO } else { self.reveal_at.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now())) };
+                    s.glass.pop_after((at.0 * self.scale, at.1 * self.scale), time, wait)?;
                     *slot = Some(s);
                 }
                 (Some(_), None) => {
@@ -604,7 +608,7 @@ impl Overlay {
         }
         for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
-            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
+            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (crate::surface::corners(st, &s.what, s.rect.h) * k) as i32));
         }
         if v != self.region {
             let bounds = smooth_core::layout::input_bounds(&v, self.m.w, self.m.h);
@@ -727,27 +731,43 @@ impl Overlay {
         let far = |r: Rect| if self.alone { 0.0 } else { (r.x - x).max(x - r.right()).max(0.0) };
         let list: Vec<_> = self.bar.iter().filter_map(|(i, s)| Some((*i, s, &self.carriers.iter().find(|c| c.0 == *i)?.1, which(*i)?))).collect();
         let (first, last) = list.iter().map(|l| far(l.1.rect)).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
+        let look = &st.cfg.look;
+        let speed = look.pace.clamp(60, 160) as f32 / 100.;
+        let tune = |s: Option<smooth_motion::Spring>| {
+            s.map(|mut s| {
+                s.omega /= speed;
+                s.zeta = match look.bounce {
+                    0 => 1.,
+                    2 => 0.62,
+                    _ => s.zeta,
+                };
+                s
+            })
+        };
+        let delay = if motion.popover().is_zero() { Duration::ZERO } else { Duration::from_millis(look.delay as u64) };
         let mut longest = Duration::ZERO;
         for (i, s, c, on) in list {
             let f = far(s.rect);
             // Gathered under the pointer, from where they spread out.
             let pull = if self.alone { 0.0 } else { ((x - s.rect.cx()) * 0.24).clamp(-150.0, 150.0) * self.scale };
             let _ = if on {
-                let after = motion.wave(f - first);
-                if i == Island::Apps {
+                let mode = st.cfg.look.transition;
+                let after = delay + if mode == 0 { motion.wave(f - first) } else { Duration::ZERO };
+                if mode == 0 && i == Island::Apps {
                     let _ = s.page.emerge(&cx, x - s.rect.x, after);
                 }
                 // What grows from less swings further, so the place of the pointer stands out.
                 let near = (1.0 - f / 600.0).max(0.0);
-                c.enter(Away { x: pull, y: dy, scale: 0.66 - 0.36 * near }, motion.emerge(near), after, motion.content_out())
+                c.enter(transition(mode, dy, pull, 0.66 - 0.36 * near), tune(motion.emerge(near)), after, motion.content_out().mul_f32(speed))
             } else {
                 // The furthest go first, the last one is where the pointer was.
-                let after = motion.wave((last - f) * 0.4);
+                let mode = st.cfg.look.transition;
+                let after = delay + if mode == 0 { motion.wave((last - f) * 0.4) } else { Duration::ZERO };
                 longest = longest.max(after);
-                c.leave(Away { x: pull * 0.6, y: dy, scale: 0.72 }, motion.sink(), after, motion.popover())
+                c.leave(transition(mode, dy, pull * 0.6, 0.72), tune(motion.sink()), after, motion.popover().mul_f32(speed))
             };
         }
-        longest + motion.popover()
+        longest + motion.popover().mul_f32(speed)
     }
 
     /// Step aside, or come back. `from`: where along the bar the pointer is, if it is on this screen.
@@ -762,6 +782,8 @@ impl Overlay {
             self.alone = alone;
         }
         let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
+        self.reveal_at =
+            (side == Side::Here && !time.is_zero()).then(|| Instant::now() + Duration::from_millis(st.cfg.look.delay as u64) + motion.popover().mul_f32(st.cfg.look.pace.clamp(60, 160) as f32 / 160.));
         if side == Side::Gone {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
@@ -1008,5 +1030,15 @@ mod tests {
         assert_eq!(Side::of(Scene { news: true, middle: true, ..away }), Side::Pill);
         assert_eq!(Side::of(Scene { middle: true, ..away }), Side::Panel);
         assert!(Side::Pill.shows(Island::Pill) && !Side::Pill.shows(Island::Apps));
+    }
+}
+
+// Shared end poses for arrival and departure. The carrier also animates opacity.
+pub(crate) fn transition(mode: u8, dy: f32, pull: f32, zoom: f32) -> Away {
+    match mode {
+        1 => Away { x: 0., y: dy, scale: 1. },
+        2 => Away { x: 0., y: 0., scale: 1. },
+        3 => Away { x: 0., y: dy * 0.18, scale: 0.48 },
+        _ => Away { x: pull, y: dy, scale: zoom },
     }
 }

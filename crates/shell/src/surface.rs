@@ -796,7 +796,7 @@ impl Surface {
         if matches!(what, What::Menu(_)) {
             glass.over()?;
         }
-        glass.style(style, &cx.st.pal)?;
+        glass.style(style, &finish(cx.st, what))?;
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
@@ -804,7 +804,7 @@ impl Surface {
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
+        Shape { rect: px(r, cx.scale), radius: corners(cx.st, &self.what, r.h) * cx.scale }
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
@@ -857,7 +857,7 @@ impl Surface {
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
-        self.glass.style(style, &cx.st.pal)?;
+        self.glass.style(style, &finish(cx.st, &self.what))?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }
@@ -904,4 +904,36 @@ mod tests {
             }
         }
     }
+}
+
+pub fn corners(st: &State, w: &What, h: f32) -> f32 {
+    if let What::Island(i) = w {
+        if let Some(f) = st.cfg.look.finish.get(i) {
+            return views::radius(w, h).min(f.radius as f32);
+        }
+    }
+    views::radius(w, h)
+}
+pub fn finish(st: &State, w: &What) -> smooth_core::color::Palette {
+    let mut p = st.pal;
+    if let What::Island(i) = w {
+        if let Some(f) = st.cfg.look.finish.get(i) {
+            let col = match f.color {
+                1 => p.accent,
+                2 => smooth_core::color::rgb(0x56b9ee),
+                3 => smooth_core::color::rgb(0xac82ef),
+                _ => p.solid,
+            };
+            let tint = |c: Color| {
+                let v = if f.color == 0 { c } else { c.mix(col, 0.32) };
+                v.alpha(if f.opacity == 0 { c.a } else { f.opacity.min(100) as f32 / 100. })
+            };
+            p.tint = (tint(p.tint.0), tint(p.tint.1));
+            p.rim = p.rim.alpha((p.rim.a * f.border as f32).min(1.));
+            if f.color != 0 {
+                p.solid = p.solid.mix(col, 0.24);
+            }
+        }
+    }
+    p
 }

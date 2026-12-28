@@ -138,7 +138,7 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::ShowDesktop && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -227,6 +227,20 @@ impl App {
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
+        if let (Some((_, slot, Some(place))), Some((x, _))) = (hit, at) {
+            if let Some((spot, r)) = self.screens[n].spot(slot, place) {
+                if let Act::Slide(slide @ (Slide::Tint | Slide::IconSize)) = &spot.act {
+                    let v = ((x - r.x - r.h / 2.) / (r.w - r.h).max(1.)).clamp(0., 1.);
+                    let mut cfg = self.st.cfg.clone();
+                    match slide {
+                        Slide::Tint => cfg.look.tint = 0.3 + 0.65 * v,
+                        _ => cfg.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round(),
+                    }
+                    self.st.sample = Some(cfg);
+                    self.after(Tick::Sample, 1);
+                }
+            }
+        }
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
                 self.screens[n].lens_to(x);
@@ -264,6 +278,22 @@ impl App {
                     self.st.selected = i;
                     self.dirty |= topic::VIEW;
                 }
+            }
+        }
+        if matches!(self.panel(), Some(What::Settings(Page::General | Page::Look | Page::Bar))) {
+            let candidate = match spot.as_ref().map(|s| &s.act) {
+                Some(Act::Set(f)) => {
+                    let mut cfg = self.st.cfg.clone();
+                    f(&mut cfg);
+                    Some(cfg)
+                }
+                Some(Act::Slide(_)) => self.st.sample.clone(),
+                _ => None,
+            };
+            if self.st.sample != candidate {
+                self.st.sample = candidate;
+                self.st.sample_time = Instant::now();
+                self.after(Tick::Sample, 1);
             }
         }
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
@@ -598,8 +628,15 @@ impl App {
         order.retain(|o| *o != i);
         let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
         order.insert(at, i);
-        if order != self.st.cfg.bar.order {
-            self.set(|c| c.bar.order = order);
+        let zone = ((x * self.screens[n].scale * 3. / self.screens[n].m.w.max(1) as f32) as u8).min(2);
+        let zoned = self.st.cfg.look.zones && i != Island::ShowDesktop;
+        if order != self.st.cfg.bar.order || zoned && zone != self.st.cfg.look.zone(i) {
+            self.set(|c| {
+                c.bar.order = order;
+                if zoned {
+                    c.look.align.insert(i, zone);
+                }
+            });
         }
     }
 
