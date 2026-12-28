@@ -221,7 +221,30 @@ fn item(id: &str) -> Result<IShellItem> {
 }
 
 /// The program behind a shortcut, and the arguments it is started with.
+fn shortcut_target(id: &str) -> Result<(String, String)> {
+    unsafe {
+        let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        l.cast::<IPersistFile>()?.Load(&HSTRING::from(id), STGM_READ)?;
+        let mut path = vec![0u16; 32768];
+        let mut args = vec![0u16; 32768];
+        l.GetPath(&mut path, std::ptr::null_mut(), 0)?;
+        l.GetArguments(&mut args)?;
+        let expand = |input: &[u16]| {
+            let mut out = vec![0u16; 32768];
+            ExpandEnvironmentStringsW(&HSTRING::from(crate::util::text(input)), Some(&mut out));
+            crate::util::text(&out)
+        };
+        Ok((expand(&path), expand(&args)))
+    }
+}
 fn behind(id: &str) -> (String, String) {
+    if id.to_ascii_lowercase().ends_with(".lnk") && std::path::Path::new(id).is_absolute() {
+        if let Ok(pair) = shortcut_target(id) {
+            if !pair.0.is_empty() {
+                return pair;
+            }
+        }
+    }
     let Some(i) = item(id).ok().and_then(|i| i.cast::<IShellItem2>().ok()) else { return Default::default() };
     // Windows fills in `%windir%` and the like for a shortcut, but not for a program.
     let mut args = vec![0u16; 32_768];

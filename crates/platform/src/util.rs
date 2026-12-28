@@ -358,6 +358,14 @@ pub mod session {
             r
         }
     }
+    pub fn can_hibernate() -> bool {
+        unsafe { IsPwrHibernateAllowed() }
+    }
+    pub fn hibernate() {
+        if can_hibernate() && allow().is_ok() {
+            std::thread::spawn(|| unsafe { SetSuspendState(true, false, false) });
+        }
+    }
     pub fn sleep() {
         let _ = allow();
         std::thread::spawn(|| unsafe { SetSuspendState(false, false, false) });
