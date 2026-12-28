@@ -22,4 +22,4 @@ windows-core.workspace = true
 windows-numerics.workspace = true
 
 [build-dependencies]
-winresource = "0.1"
+winresource = { package = "tauri-winres", version = "0.3" }
