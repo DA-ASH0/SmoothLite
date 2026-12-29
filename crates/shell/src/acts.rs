@@ -26,6 +26,13 @@ pub struct At {
 }
 
 impl App {
+    pub fn switch_tree(&mut self, m: Menu) {
+        if let Some(p) = self.shown.menu.as_mut() {
+            p.what = What::Menu(m);
+            self.focus = None;
+            self.dirty |= topic::VIEW;
+        }
+    }
     pub fn show_desktop(&mut self) {
         self.close(false);
         if !taskbar::toggle_desktop() {
@@ -34,11 +41,26 @@ impl App {
     }
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
-        if at.slot == Slot::Menu && !matches!(&a, Act::Adjust(_)) {
+        let editing = self.shown.menu.as_ref().is_some_and(|p| matches!(&p.what, What::Menu(Menu::Branch(..) | Menu::Widgets(_) | Menu::TraySettings(_))));
+        if at.slot == Slot::Menu && !matches!(&a, Act::Adjust(_) | Act::Tree(_) | Act::UndoBar | Act::BarLock(false, _)) {
             self.close_menu();
         }
         match a {
             Act::None | Act::Slide(_) => {}
+            Act::Tree(m) => self.switch_tree(m),
+            Act::BarLock(lock, k) => {
+                self.set(|c| c.bar.locked = lock);
+                if !lock {
+                    self.switch_tree(Menu::EditBar(k));
+                }
+            }
+            Act::UndoBar => {
+                if !self.st.cfg.bar.locked {
+                    if let Some(old) = self.st.bar_undo.pop_back() {
+                        self.set(|c| old.apply(c));
+                    }
+                }
+            }
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -383,6 +405,13 @@ impl App {
                 self.st.drafts.insert(Field::Town, TextBox::default());
                 self.set_field(None);
                 self.set(|c| c.weather.town = Some(t));
+            }
+            Act::Adjust(f) if editing => {
+                if !self.st.cfg.bar.locked {
+                    let old = BarLayout::capture(&self.st.cfg);
+                    self.set(|c| f(c));
+                    self.st.remember_layout(old);
+                }
             }
             Act::Set(f) | Act::Adjust(f) => self.set(|c| f(c)),
             Act::NewFolder(id) => {

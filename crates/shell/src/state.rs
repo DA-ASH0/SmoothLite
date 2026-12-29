@@ -65,7 +65,10 @@ pub enum Menu {
     StartApp(String),
     SystemTools,
     EditBar(Island),
-    Widgets,
+    Branch(Island, Section),
+    Widgets(Island),
+    TraySettings(Island),
+    WindowsTools,
     Layout,
     Folder(String, usize),
     /// Asks first: many uninstallers do not.
@@ -81,7 +84,38 @@ pub enum Menu {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Appearance,
+    Functionality,
+    Features,
+    System,
+}
+impl Section {
+    pub const ALL: [Self; 4] = [Self::Appearance, Self::Functionality, Self::Features, Self::System];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Appearance => "Appearance",
+            Self::Functionality => "Functionality",
+            Self::Features => "Features",
+            Self::System => "System",
+        }
+    }
+    pub fn pages(self) -> &'static [Page] {
+        use Page::*;
+        match self {
+            Self::Appearance => &[Look, Bar, Motion],
+            Self::Functionality => &[Behaviour, Search, Keys],
+            Self::Features => &[Widgets, Tray, Desktop, Home, Alerts, Ai, Feeds],
+            Self::System => &[General, Privacy, About],
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    Motion,
+    Behaviour,
+    Widgets,
+    Tray,
     Desktop,
     General,
     Look,
@@ -96,7 +130,27 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Desktop, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub fn section(self) -> Section {
+        Section::ALL.into_iter().find(|g| g.pages().contains(&self)).expect("settings page has a category")
+    }
+    pub const ALL: [Page; 16] = [
+        Page::Motion,
+        Page::Behaviour,
+        Page::Widgets,
+        Page::Tray,
+        Page::General,
+        Page::Look,
+        Page::Bar,
+        Page::Desktop,
+        Page::Home,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Feeds,
+        Page::Privacy,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -161,6 +215,9 @@ pub enum Claude {
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    Tree(Menu),
+    BarLock(bool, Island),
+    UndoBar,
     ImportPins,
     None,
     Open(What),
@@ -360,6 +417,8 @@ pub enum Pill {
 
 pub struct State {
     pub cfg: Config,
+    pub bar_undo: VecDeque<BarLayout>,
+    pub drag_origin: Option<BarLayout>,
     pub sample: Option<Config>,
     pub sample_time: std::time::Instant,
     pub tray_attention: std::collections::HashMap<String, std::time::Instant>,
@@ -463,6 +522,8 @@ impl State {
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
+            bar_undo: VecDeque::new(),
+            drag_origin: None,
             sample: None,
             sample_time: std::time::Instant::now(),
             tray_attention: Default::default(),
@@ -739,5 +800,81 @@ mod tests {
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
+    }
+}
+
+// Undo only taskbar layout and style, never account or application preferences.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BarLayout {
+    order: Vec<Island>,
+    align: BTreeMap<Island, u8>,
+    zones: bool,
+    finish: BTreeMap<Island, smooth_core::config::Finish>,
+    gap: u8,
+    hide_pill: bool,
+    icon_size: f32,
+    magnify: bool,
+    labels: bool,
+    floating: bool,
+    hide: smooth_core::config::Hide,
+    reserve: bool,
+    edge: smooth_core::config::Edge,
+    auto_tray: bool,
+    tray_limit: u8,
+    background: bool,
+    transition: u8,
+}
+impl BarLayout {
+    pub fn capture(c: &Config) -> Self {
+        let (b, l) = (&c.bar, &c.look);
+        Self {
+            order: b.order.clone(),
+            align: l.align.clone(),
+            zones: l.zones,
+            finish: l.finish.clone(),
+            gap: l.gap,
+            hide_pill: l.hide_pill,
+            icon_size: b.icon_size,
+            magnify: b.magnify,
+            labels: b.labels,
+            floating: b.floating_panels,
+            hide: b.hide,
+            reserve: b.reserve_space,
+            edge: b.edge,
+            auto_tray: l.auto_tray,
+            tray_limit: l.tray_limit,
+            background: l.hide_background,
+            transition: l.transition,
+        }
+    }
+    pub fn apply(self, c: &mut Config) {
+        let (b, l) = (&mut c.bar, &mut c.look);
+        b.order = self.order;
+        l.align = self.align;
+        l.zones = self.zones;
+        l.finish = self.finish;
+        l.gap = self.gap;
+        l.hide_pill = self.hide_pill;
+        b.icon_size = self.icon_size;
+        b.magnify = self.magnify;
+        b.labels = self.labels;
+        b.floating_panels = self.floating;
+        b.hide = self.hide;
+        b.reserve_space = self.reserve;
+        b.edge = self.edge;
+        l.auto_tray = self.auto_tray;
+        l.tray_limit = self.tray_limit;
+        l.hide_background = self.background;
+        l.transition = self.transition;
+    }
+}
+impl State {
+    pub fn remember_layout(&mut self, old: BarLayout) {
+        if !self.cfg.bar.locked && old != BarLayout::capture(&self.cfg) {
+            if self.bar_undo.len() >= 16 {
+                self.bar_undo.pop_front();
+            }
+            self.bar_undo.push_back(old);
+        }
     }
 }

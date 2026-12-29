@@ -110,7 +110,7 @@ pub fn install() -> Done {
             MessageBoxW(
                 None,
                 w!("Start Smooth Lite automatically at sign-in? It will launch now and replace the Windows taskbar either way."),
-                w!("Smooth Lite | Preview 04"),
+                w!("Smooth Lite | Preview 05"),
                 MB_YESNO | MB_ICONQUESTION,
             )
         } == IDYES

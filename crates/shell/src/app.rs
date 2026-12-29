@@ -612,7 +612,7 @@ impl App {
             }
             Tick::Haul => self.haul(),
             Tick::Sample => {
-                if matches!(self.panel(), Some(What::Settings(Page::General | Page::Look | Page::Bar))) {
+                if matches!(self.panel(), Some(What::Settings(Page::General | Page::Look | Page::Bar | Page::Motion | Page::Widgets))) {
                     self.dirty |= topic::VIEW;
                     if self.st.look.animations && self.st.sample_time.elapsed().as_millis() < 1850 {
                         self.after(Tick::Sample, 33);
@@ -2181,6 +2181,9 @@ impl App {
         let now = self.st.cfg.clone();
         if was == now {
             return;
+        }
+        if was.bar.locked != now.bar.locked {
+            self.st.bar_undo.clear();
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);

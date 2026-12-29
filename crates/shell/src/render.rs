@@ -258,7 +258,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
         "system-tools" => What::Menu(Menu::SystemTools),
-        "edit-bar" => What::Menu(Menu::EditBar(Island::Apps)),
+        "locked-bar" => What::Menu(Menu::EditBar(Island::Apps)),
+        "edit-bar" | "edit-style" | "edit-behaviour" | "edit-features" | "edit-system" => {
+            st.cfg.bar.locked = false;
+            What::Menu(match name {
+                "edit-style" => Menu::Branch(Island::Network, Section::Appearance),
+                "edit-behaviour" => Menu::Branch(Island::Apps, Section::Functionality),
+                "edit-features" => Menu::Branch(Island::Apps, Section::Features),
+                "edit-system" => Menu::Branch(Island::Apps, Section::System),
+                _ => Menu::EditBar(Island::Apps),
+            })
+        }
         "layout-start" => What::Menu(Menu::Layout),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),

@@ -131,14 +131,14 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
-                    (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
+                    (Slot::Bar(Island::Apps), Some(key)) if !self.st.cfg.bar.locked && far > APP_DRAG => {
                         let place = *place;
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::ShowDesktop && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if !self.st.cfg.bar.locked && far > ISLAND_DRAG && *i != Island::ShowDesktop && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -280,7 +280,7 @@ impl App {
                 }
             }
         }
-        if matches!(self.panel(), Some(What::Settings(Page::General | Page::Look | Page::Bar))) {
+        if matches!(self.panel(), Some(What::Settings(Page::General | Page::Look | Page::Bar | Page::Motion | Page::Widgets))) {
             let candidate = match spot.as_ref().map(|s| &s.act) {
                 Some(Act::Set(f)) => {
                     let mut cfg = self.st.cfg.clone();
@@ -515,6 +515,9 @@ impl App {
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
             Grab::Island(..) => {
+                if let Some(old) = self.st.drag_origin.take() {
+                    self.st.remember_layout(old);
+                }
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
@@ -543,6 +546,9 @@ impl App {
                 }
             }
             Grab::Island(..) => {
+                if let Some(old) = self.st.drag_origin.take() {
+                    self.st.remember_layout(old);
+                }
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
@@ -629,6 +635,13 @@ impl App {
         }
     }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
+        if self.st.cfg.bar.locked {
+            return;
+        }
+        let first = self.shown.held.is_none();
+        if first {
+            self.st.drag_origin = Some(BarLayout::capture(&self.st.cfg));
+        }
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
         // The first island to the right of the pointer comes after it.
@@ -845,7 +858,18 @@ impl App {
         let menu = self.shown.menu.is_some();
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
-            VK_ESCAPE if menu => return self.close_menu(),
+            VK_LEFT | VK_ESCAPE if menu => {
+                let parent = self.shown.menu.as_ref().and_then(|p| match &p.what {
+                    What::Menu(m) => crate::views::menu::parent(m),
+                    _ => None,
+                });
+                if let Some(m) = parent {
+                    self.switch_tree(m);
+                } else {
+                    self.close_menu();
+                }
+                return;
+            }
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
