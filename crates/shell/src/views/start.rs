@@ -198,7 +198,11 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
         return;
     }
-    for (i, h) in st.results.iter().take(ROWS).enumerate() {
+    // High scaling can leave room for fewer rows above the dock. Keep the
+    // selected result visible, including when keyboard navigation wraps.
+    let capacity = ((a.h / ROW).floor() as usize).clamp(1, ROWS);
+    let offset = (st.selected + 1).saturating_sub(capacity);
+    for (i, h) in st.results.iter().take(ROWS).enumerate().skip(offset).take(capacity) {
         let r = a.cut_top(ROW);
         let q = r.inset(0.0, 1.5);
         if i == st.selected {

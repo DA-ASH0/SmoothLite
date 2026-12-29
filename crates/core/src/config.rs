@@ -168,6 +168,9 @@ pub struct General {
 #[serde(default)]
 pub struct Look {
     pub preview04: bool,
+    pub start_mark: u8,
+    pub actions_first: bool,
+    pub shared_strip: bool,
     pub start_width: u16,
     pub start_height: u16,
     pub folders: BTreeMap<String, String>,
@@ -280,6 +283,8 @@ pub struct WeatherCfg {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SearchCfg {
+    /// Explicit local pins by app. Shell history is never copied here automatically.
+    pub app_files: BTreeMap<String, Vec<String>>,
     pub engine: Engine,
     pub files: bool,
     pub recent: bool,
@@ -360,6 +365,9 @@ impl Default for Look {
             accent: String::new(),
             font: String::new(),
             preview04: false,
+            start_mark: 0,
+            actions_first: false,
+            shared_strip: false,
             start_width: 640,
             start_height: 680,
             folders: BTreeMap::new(),
@@ -430,9 +438,23 @@ impl Default for WeatherCfg {
         Self { town: None, units: Units::Celsius }
     }
 }
+impl SearchCfg {
+    pub const MAX_APP_PINS: usize = 4;
+    pub fn set_pin(&mut self, id: &str, path: &str, pinned: bool) {
+        let pins = self.app_files.entry(id.to_owned()).or_default();
+        pins.retain(|p| !p.eq_ignore_ascii_case(path));
+        if pinned && pins.len() < Self::MAX_APP_PINS {
+            pins.insert(0, path.to_owned());
+        }
+        if pins.is_empty() {
+            self.app_files.remove(id);
+        }
+    }
+}
+
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { app_files: BTreeMap::new(), engine: Engine::Google, files: true, recent: true, all_apps: true }
     }
 }
 impl Default for Alerts {
@@ -517,6 +539,9 @@ impl Config {
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        if self.look.start_mark > 3 {
+            self.look.start_mark = 0;
+        }
         self.look.start_width = self.look.start_width.clamp(420, 1100);
         self.look.start_height = self.look.start_height.clamp(360, 1100);
         self.look.start_cols = self.look.start_cols.clamp(4, 8);
@@ -545,6 +570,33 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn explicit_file_pins_are_unique_and_never_evict_other_files() {
+        let mut c = SearchCfg::default();
+        for path in ["A", "B", "C", "D", "E", "b"] {
+            c.set_pin("Excel", path, true);
+        }
+        assert_eq!(c.app_files["Excel"], ["b", "D", "C", "A"]);
+        for path in ["A", "B", "C", "D"] {
+            c.set_pin("Excel", path, false);
+        }
+        assert!(c.app_files.is_empty());
+    }
+    #[test]
+    fn start_options_upgrade_and_round_trip() {
+        let mut c = Config::parse("[look]\nstart_icon = 32\n[search]\nrecent = false");
+        assert_eq!((c.look.start_mark, c.look.actions_first, c.look.shared_strip), (0, false, false));
+        assert_eq!(c.look.start_icon, 32);
+        assert!(c.search.app_files.is_empty() && !c.search.recent);
+        c.look.actions_first = true;
+        c.look.shared_strip = true;
+        c.search.app_files.insert("Office.Excel".into(), vec![r"C:\Demo\Book.xlsx".into()]);
+        for n in 0..4 {
+            c.look.start_mark = n;
+            assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        }
+        assert_eq!(Config::parse("[look]\nstart_mark = 99").look.start_mark, 0);
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

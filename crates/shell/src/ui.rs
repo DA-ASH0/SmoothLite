@@ -140,7 +140,7 @@ pub enum Drawn {
     Letter(String),
     Dot(Color),
     /// The mark of Start.
-    Mark,
+    Mark(u8),
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -148,7 +148,7 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
-            (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Mark(a), Drawn::Mark(b)) => a == b,
             _ => false,
         }
     }
@@ -405,12 +405,24 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
-        // Four drops around a point.
-        Drawn::Mark => {
+        Drawn::Mark(2) => p.icon(g::HOME, r, r.h * 0.72, c.accent),
+        Drawn::Mark(3) => {
+            let d = r.h * 0.62;
+            p.stroke(r.center(d, d), d / 2., 2., c.accent);
+            p.fill(r.center(d * 0.38, d * 0.38), d, c.accent);
+            p.fill(r.center(d * 0.27, d * 0.27).offset(d * 0.35, -d * 0.35), d, c.text);
+        }
+        Drawn::Mark(mark) => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
                 let s = r.h * 0.285;
                 let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-                p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
+                if *mark == 1 {
+                    p.fill(q, 0.8, c.accent);
+                } else {
+                    let col = if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) };
+                    p.fill(q, s / 2., col);
+                    p.fill(rect(q.cx() - (1. + dx) * s / 4., q.cy() - (1. + dy) * s / 4., s / 2., s / 2.), 0., col);
+                }
             }
         }
     }

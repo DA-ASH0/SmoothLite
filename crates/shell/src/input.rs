@@ -341,7 +341,7 @@ impl App {
     pub fn show_tip(&mut self) {
         let Some((win, slot, Some(place))) = self.hover else { return };
         let Some(n) = self.index(win) else { return };
-        if !matches!(self.grab, Grab::None) || self.shown.menu.is_some() {
+        if !matches!(self.grab, Grab::None) || self.shown.menu.is_some() != (slot == Slot::Menu) {
             return;
         }
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
@@ -901,6 +901,11 @@ impl App {
                     self.dirty |= topic::SEARCH;
                 }
                 return;
+            }
+            VK_RETURN | VK_SPACE if menu && self.focus.is_none() => {
+                // A context menu must never submit a search or launch the item behind it.
+                self.key_used = true;
+                return self.step(1);
             }
             VK_RETURN if self.focus.is_none() => {
                 if searching {

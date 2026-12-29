@@ -27,7 +27,10 @@ pub struct At {
 
 impl App {
     pub fn switch_tree(&mut self, m: Menu) {
+        self.shown.tip = None;
+        self.cancel(Tick::Tip);
         if let Some(p) = self.shown.menu.as_mut() {
+            self.st.defer_destinations = false;
             p.what = What::Menu(m);
             self.focus = None;
             self.dirty |= topic::VIEW;
@@ -139,17 +142,51 @@ impl App {
                     wins::close(h);
                 }
             }
-            Act::EndTask(id) => {
-                let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
+            Act::PickDocument(id) => {
+                self.close(false);
+                let link = self.link.clone();
+                util::thread("pin document", move || {
+                    if let Some(path) = crate::pick::file(true) {
+                        link.send(jobs::Msg::PinDocument(id, path));
+                    }
+                });
+            }
+            Act::OpenDocument(path) => {
+                self.close(false);
+                let link = self.link.clone();
+                util::thread("open document", move || {
+                    if !apps::document(&path) || !std::path::Path::new(&path).is_file() || !util::open(&path) {
+                        link.send(jobs::Msg::ActionFailed("Could not open this document. Check its location or default app."));
+                    }
+                });
+            }
+            Act::EndTask(id, target) => {
+                if !self.valid_target(&id, &target) {
+                    return;
+                }
+                let mut pids: Vec<_> = target.iter().map(|w| w.1).collect();
                 pids.sort_unstable();
                 pids.dedup();
-                let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
-                if failed > 0 {
+                if pids.into_iter().filter(|p| !wins::end_task(*p)).count() > 0 {
                     self.say(tr("Windows did not allow it"), &self.st.app_name(&id));
                 }
             }
-            Act::EndProcess(pid) => {
-                if !wins::end_task(pid) {
+            Act::RestartTask(id, target) => {
+                if !self.valid_target(&id, &target) {
+                    return;
+                }
+                let link = self.link.clone();
+                util::thread("restart app", move || {
+                    if !wins::close_and_wait(&target) {
+                        link.send(jobs::Msg::ActionFailed("App did not exit. Restart cancelled."));
+                    } else if !apps::launch(&id, false) {
+                        link.send(jobs::Msg::ActionFailed("App closed but could not reopen."));
+                    }
+                });
+            }
+            Act::EndProcess(pid, key) => {
+                let current = self.st.tray.iter().any(|icon| icon.pin_key == key && tray::owner_pid(icon) == pid);
+                if !current || pid == std::process::id() || !wins::end_task(pid) {
                     self.say(tr("Windows did not allow it"), "");
                 }
             }
@@ -462,9 +499,12 @@ impl App {
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
+                pids.sort_unstable();
                 pids.dedup();
                 for p in pids {
-                    wins::end(p);
+                    if p != 0 && wins::is_shell(p) {
+                        wins::end(p);
+                    }
                 }
                 // Windows usually starts it again by itself.
                 std::thread::sleep(Duration::from_secs(3));
@@ -473,6 +513,16 @@ impl App {
                 }
             }),
         }
+    }
+
+    fn valid_target(&mut self, id: &str, target: &[(isize, u32)]) -> bool {
+        if target.is_empty() || id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) || self.st.process_windows(id) != target
+            || target.iter().any(|&(h, pid)| wins::is_shell(pid) || pid == std::process::id() || wins::pid(util::hwnd(h)) != pid
+                || self.st.wins.iter().any(|w| w.pid == pid && self.st.owner.get(&w.hwnd).is_none_or(|o| o != id))) {
+            self.say("Action cancelled", "The process changed or is shared with another app.");
+            return false;
+        }
+        true
     }
 
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
@@ -520,8 +570,11 @@ impl App {
         self.expect();
         self.close(false);
         self.starts(&id);
+        let link = self.link.clone();
         util::thread("launch", move || {
-            apps::launch(&id, admin);
+            if !apps::launch(&id, admin) {
+                link.send(jobs::Msg::ActionFailed(if admin { "Administrator launch cancelled or unavailable." } else { "Windows could not launch this app." }));
+            }
         });
     }
     fn timer(&mut self, secs: i64, focus: bool) {

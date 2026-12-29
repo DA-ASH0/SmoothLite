@@ -198,6 +198,9 @@ impl Body {
         glide(&self.scroller, 0.0, -(to * cx.scale).round(), spring)?;
         // Show for a moment where we are.
         self.mark(cx.scale, spring)?;
+        if matches!(w, What::Settings(_)) {
+            return Ok(());
+        }
         let a = cx.gfx.compositor.CreateScalarKeyFrameAnimation()?;
         for (t, v) in [(0.1, 1.0), (0.6, 1.0), (1.0, 0.0)] {
             a.InsertKeyFrame(t, v)?;
@@ -341,6 +344,9 @@ impl Page {
                     }
                     // It must be in its place before it is seen for the first time.
                     b.mark(k, None)?;
+                    if matches!(w, What::Settings(_)) && b.limit() > 0. {
+                        b.thumb.SetOpacity(1.)?;
+                    }
                     self.body = Some(b);
                 }
                 self.body.as_mut().unwrap().paint(cx, w, true)?;
@@ -491,7 +497,7 @@ impl Page {
                     }
                     if fresh {
                         // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if s.draw == Drawn::Mark { r.h / 2.0 } else { self.ground(cx, r.h) };
+                        let ground = if matches!(s.draw, Drawn::Mark(_)) { r.h / 2.0 } else { self.ground(cx, r.h) };
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                     }
                     if fresh && s.magnify {
@@ -577,7 +583,7 @@ impl Page {
         if std::mem::replace(&mut self.turned, on) == on {
             return Ok(());
         }
-        match self.sprites.values().find(|l| l.sprite.draw == Drawn::Mark).and_then(|l| l.pic.as_ref()) {
+        match self.sprites.values().find(|l| matches!(l.sprite.draw, Drawn::Mark(_))).and_then(|l| l.pic.as_ref()) {
             Some((_, l)) => go(&l.visual, h!("RotationAngleInDegrees"), None, if on { 90.0 } else { 0.0 }, cx.motion.panel(), Duration::ZERO),
             None => Ok(()),
         }

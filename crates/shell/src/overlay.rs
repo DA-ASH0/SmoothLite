@@ -4,7 +4,7 @@ use crate::layout;
 use crate::state::*;
 use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
-use crate::views;
+use crate::views::{self, topic};
 use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
@@ -367,7 +367,8 @@ impl Overlay {
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
-                    s.update(&cx, &what, *r, dirty, spring)?;
+                    let refresh = views::bar::strip(st, *i) && dirty & (topic::LIMITS | topic::STATS | topic::CLOCK) != 0;
+                    s.update(&cx, &what, *r, if refresh { topic::ALL } else { dirty }, spring)?;
                     if opens || held {
                         s.glass.lift(0.0, motion.feedback())?;
                         // Panels lie above the other islands.
@@ -413,6 +414,7 @@ impl Overlay {
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
+                What::Start => layout::start(st, cx.ctx, p.from, s),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
@@ -433,21 +435,32 @@ impl Overlay {
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
+                    let anchor = if p.what == What::Start { edge } else { anchor };
                     let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
                     self.panels.Children()?.InsertAtTop(&s.glass.root)?;
                     let at = match &p.what {
+                        What::Start => p.from.center_point(),
                         What::Menu(_) => (p.from.x, p.from.y),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
                     };
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
-                    let wait = if in_the_middle(&p.what) { Duration::ZERO } else { self.reveal_at.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now())) };
-                    s.glass.pop_after((at.0 * self.scale, at.1 * self.scale), time, wait)?;
+                    let wait = if in_the_middle(&p.what) && p.what != What::Start { Duration::ZERO } else { self.reveal_at.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now())) };
+                    let origin = (at.0 * self.scale, at.1 * self.scale);
+                    if p.what == What::Start {
+                        s.glass.grow_from(origin, motion.start_open(), wait, 0.12)?;
+                    } else {
+                        s.glass.pop_after(origin, time, wait)?;
+                    }
                     *slot = Some(s);
                 }
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
-                    s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                    if s.what == What::Start {
+                        s.glass.shrink_to(motion.start_close(), 0.12)?;
+                    } else {
+                        s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                    }
                     self.leaving.push((s, None));
                 }
                 (None, None) => {}
@@ -1006,6 +1019,14 @@ mod tests {
         // If the preview device is lost (`shown == false`), a refresh schedules recovery immediately.
         assert_eq!(plan_thumbs(&a, false, None, &[], t0 + Duration::from_secs(5), delay), ThumbPlan::Wait(t0 + Duration::from_secs(5) + delay));
         assert_eq!(plan_thumbs(&[], false, Some(t0 + delay), &a, t0, delay), ThumbPlan::Clear);
+    }
+    #[test]
+    fn start_respects_motion_preferences() {
+        let mut motion = smooth_motion::Motion::default();
+        assert!(motion.start_open().abs_diff(Duration::from_millis(225)) < Duration::from_micros(1));
+        assert!(motion.start_close().abs_diff(Duration::from_millis(160)) < Duration::from_micros(1));
+        motion.reduced = true;
+        assert!(motion.start_open().is_zero() && motion.start_close().is_zero());
     }
     #[test]
     fn floating_panels_leave_their_islands_in_place() {

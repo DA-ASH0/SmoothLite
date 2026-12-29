@@ -189,6 +189,12 @@ impl Motion {
     pub fn content_out(&self) -> Duration {
         self.time(80.0)
     }
+    pub fn start_open(&self) -> Duration {
+        self.time(225.)
+    }
+    pub fn start_close(&self) -> Duration {
+        self.time(160.)
+    }
     pub fn popover(&self) -> Duration {
         self.time(140.0)
     }

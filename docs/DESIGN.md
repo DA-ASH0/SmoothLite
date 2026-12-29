@@ -2,6 +2,24 @@
 
 SmoothLite builds on Smooth 0.6.0. The fork-specific status below takes precedence over inherited architecture notes. See the [local workflow](../tools/WORKFLOW.md) for verification and releases.
 
+## 0.6.6 in development
+
+The installed version and release metadata remain at 0.6.5 during implementation. The following changes supersede the corresponding baseline rows below.
+
+| Area | Behaviour | Desktop verification still required |
+| --- | --- | --- |
+| Start | Horizontally centred on the active monitor, clear of the dock on either edge. The opening and closing origin is the Start button. Normal speed uses 225 ms in and 160 ms out. Reduced motion uses zero. | Check mouse and Win key, rapid reversals, hidden dock, left and centre layouts, search, mixed DPI and display changes. |
+| Settings | Functionality → Start and search offers Petals by default, Tiles, Home and Orbit. Files first shows up to three files. Actions first keeps them under Files and pins. Appearance → Widget layout offers Separate pills by default or Shared strip. | Verify keyboard focus and persistence across a normal user-initiated relaunch. Check scrolling and screen reader names. |
+| App files | Where an app ID is available, a worker requests recent Shell documents when Show recent files is on. Results stay in memory for that menu. They carry no reliable Windows pin flag. Explicit SmoothLite pins persist separately in local settings, up to four per app. Supported drive-letter documents open through their Windows default handler. | Compare Excel with the native Jump List, including a workbook absent from recent history. Check missing files, duplicate names, default handlers and disabled history. Network paths and arbitrary commands are excluded. |
+| App actions | Open and Run as administrator precede organisation controls in Start. Locked dock menus retain launch, window and process actions. Manage process confirms the target across displays. Restart requests normal closure for a single process, then waits up to 15 seconds for exit. End is forceful. Start → More Windows tools has a separate Restart Explorer confirmation. | Verify PowerShell consent and cancellation. Use disposable apps to test changed targets, blocked exits, unsaved prompts and timeout. Test Explorer recovery separately with approval and no file operations in progress. |
+| Shared strip | Enabled CPU, RAM, traffic, disk and AI readings share the first metric's position while locked. Each opens its own details. Unlocking restores the individual widgets for editing. | Check narrow widths, multiple AI accounts, both traffic rates, individual hit targets, unlock and relock. |
+
+### Sample review
+
+The native renderer accepts start-dock, menu-excel, menu-files, menu-powershell, menu-process, menu-end and menu-explorer. Optional arguments include mark=0 through mark=3, actions and strip. Fixtures use sample data. The preview uses initials for packaged apps. No fixture performs an app action.
+
+Review A found ambiguous process targets and a missing upload rate in the strip. Review B restored the upload rate, named the target and action, added icon samples and clarified Files and pins. Static renders cannot establish motion, Windows data availability or real input behaviour. Owner acceptance remains open.
+
 ## Feature status at 0.6.5
 
 These are source and sample-render findings. The last column needs separate desktop verification or further work.

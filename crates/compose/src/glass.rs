@@ -371,22 +371,28 @@ impl Glass {
         self.pop_after(from, time, Duration::ZERO)
     }
     pub fn pop_after(&self, from: (f32, f32), time: Duration, delay: Duration) -> Result<()> {
+        self.grow_from(from, time, delay, 0.93)
+    }
+    pub fn grow_from(&self, from: (f32, f32), time: Duration, delay: Duration, scale: f32) -> Result<()> {
         self.show()?;
         if time.is_zero() {
             return Ok(());
         }
         self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0.0 })?;
         fade(&self.root, Some(0.0), 1.0, time, delay)?;
-        zoom_after(&self.root, Some(0.93), 1.0, time, delay)
+        zoom_after(&self.root, Some(scale), 1.0, time, delay)
     }
     pub fn pop_out(&self, time: Duration) -> Result<()> {
+        self.shrink_to(time, 0.96)
+    }
+    pub fn shrink_to(&self, time: Duration, scale: f32) -> Result<()> {
         if time.is_zero() || !self.visible() {
             return self.hide();
         }
         self.visible.set(false);
         self.fade_until.set(Some(Instant::now() + time));
         fade(&self.root, None, 0.0, time, Duration::ZERO)?;
-        zoom(&self.root, None, 0.96, time)
+        zoom(&self.root, None, scale, time)
     }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {

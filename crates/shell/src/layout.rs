@@ -20,6 +20,9 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let gap = st.cfg.look.gap.clamp(2, 18) as f32;
     let order = &st.cfg.bar.order;
     let mut visible: Vec<_> = order.iter().copied().filter(|i| *i != Island::Pill || !st.cfg.look.hide_pill).collect();
+    if let Some(host) = visible.iter().copied().find(|i| bar::strip(st, *i)) {
+        visible.retain(|i| *i == host || !bar::strip(st, *i));
+    }
     if st.cfg.look.zones {
         visible.sort_by_key(|i| if *i == Island::ShowDesktop { 3 } else { st.cfg.look.zone(*i) });
     }
@@ -120,6 +123,13 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     rect(x, y, w, h)
 }
 
+/// Centre the panel on this monitor, independently of the button used as its animation origin.
+pub fn start(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
+    let mut r = popover(st, ctx, from, size);
+    r.x = (ctx.w - r.w) * 0.5;
+    r
+}
+
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
@@ -151,6 +161,22 @@ mod tests {
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
     }
+    #[test]
+    fn shared_strip_preserves_order_and_unlock_restores_individual_widgets() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920., 1080.);
+        let order = vec![Island::Network, Island::Cpu, Island::Apps, Island::Pill, Island::Memory, Island::Ai, Island::Disk, Island::Status];
+        st.cfg.bar.order = order.clone();
+        let metrics = |st: &State, ctx: &mut Ctx| islands(st, &sh, ctx, None).into_iter().map(|(i, _)| i).filter(|i| bar::metric(*i)).collect::<Vec<_>>();
+        let separate = metrics(&st, &mut ctx);
+        assert_eq!(separate.len(), 5);
+        st.cfg.look.shared_strip = true;
+        assert_eq!(metrics(&st, &mut ctx), [Island::Network]);
+        st.cfg.bar.locked = false;
+        assert_eq!(metrics(&st, &mut ctx), separate);
+        assert_eq!(st.cfg.bar.order, order);
+    }
+
     #[test]
     fn lite_hidden_pill_and_tray_limit() {
         let sh = shared();
@@ -270,7 +296,10 @@ mod tests {
                 let row = islands(&st, &sh, &mut ctx, None);
                 for (_, from) in &row {
                     for size in [(640.0, 740.0), (800.0, 478.0), (384.0, 500.0)] {
+                        let menu = start(&st, ctx, *from, size);
+                        assert_eq!(menu.cx(), w / 2.);
                         let r = popover(&st, ctx, *from, size);
+                        assert_eq!((menu.y, menu.h), (r.y, r.h));
                         assert!(r.x >= MARGIN && r.right() <= w - MARGIN && r.y >= MARGIN && r.bottom() <= h - MARGIN, "{r:?} on {w}x{h}");
                         for (_, island) in &row {
                             match edge {

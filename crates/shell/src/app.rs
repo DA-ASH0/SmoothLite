@@ -1114,6 +1114,26 @@ impl App {
                 st.names.insert(exe, name);
                 self.dirty |= topic::APPS | topic::STATS;
             }
+            Msg::Destinations(request, paths) => {
+                if request == st.document_request && st.cfg.search.recent && self.shown.menu.is_some() {
+                    // Do not insert new files under a pointer or a keyboard selection.
+                    let active = self.focus.is_some() || matches!(self.hover, Some((_, Slot::Menu, _)));
+                    let root = self.shown.menu.as_ref().is_some_and(|p| matches!(p.what, What::Menu(Menu::App(_) | Menu::StartApp(_))));
+                    if root || !active {
+                        st.defer_destinations = active;
+                        st.destinations = paths;
+                        self.dirty |= topic::VIEW;
+                    }
+                }
+            }
+            Msg::ActionFailed(reason) => self.say("SmoothLite", reason),
+            Msg::PinDocument(id, path) => {
+                if !smooth_platform::apps::document(&path) {
+                    self.say("Unsupported document", "Choose a local document or image.");
+                } else {
+                    self.set(move |c| c.search.set_pin(&id, &path, true));
+                }
+            }
             Msg::Recent(v) => {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
@@ -1555,7 +1575,7 @@ impl App {
                 self.after(Tick::Look, 400);
             }
             let s = &self.screens[n];
-            let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
+            let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| p.what != What::Start && in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
             // A screenshot preview can float above the pill while the other islands stay hidden.
@@ -1682,7 +1702,7 @@ impl App {
         };
         let from = from.filter(|r| r.w > 0. && r.h > 0.).or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
+            if what != What::Start && (!self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none()) {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -1844,6 +1864,10 @@ impl App {
     }
     pub fn close_menu(&mut self) {
         if self.shown.menu.take().is_some() {
+            self.shown.tip = None;
+            self.cancel(Tick::Tip);
+            self.st.document_request = self.st.document_request.wrapping_add(1);
+            self.st.destinations.clear();
             self.focus = None;
             self.dirty |= topic::VIEW;
         }
@@ -1853,6 +1877,20 @@ impl App {
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.focus = None;
+        self.st.destinations.clear();
+        self.st.defer_destinations = false;
+        self.st.document_request = self.st.document_request.wrapping_add(1);
+        if let What::Menu(Menu::App(id) | Menu::StartApp(id)) = &what {
+            if self.st.cfg.search.recent && !id.starts_with("steam:") {
+                let key = self.st.document_key(id).to_owned();
+                let request = self.st.document_request;
+                let link = self.link.clone();
+                smooth_platform::util::thread("app files", move || {
+                    let files = smooth_platform::apps::destinations(&key).unwrap_or_default();
+                    link.send(Msg::Destinations(request, files));
+                });
+            }
+        }
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {

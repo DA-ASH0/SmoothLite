@@ -69,7 +69,7 @@ pub fn pill_height(st: &State) -> f32 {
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
     let sh = ui.p.shared();
-    if let Some(whole) = whole(st, i) {
+    if let Some(whole) = whole(st, i).filter(|_| !strip(st, i)) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
         s.alt = Act::Open(What::Menu(Menu::EditBar(i)));
@@ -300,7 +300,57 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(4.);
 }
 
+pub fn strip(st: &State, i: Island) -> bool {
+    st.cfg.bar.locked && st.cfg.look.shared_strip && metric(i)
+}
+
+pub fn metric(i: Island) -> bool {
+    matches!(i, Island::Cpu | Island::Memory | Island::Disk | Island::Network | Island::Ai)
+}
+
+fn metrics(f: &mut Flow, st: &State) {
+    for k in st.cfg.bar.order.iter().copied().filter(|i| strip(st, *i)) {
+        let (title, value, width) = match k {
+            Island::Cpu => ("CPU", percent(st.stats.cpu), 64.),
+            Island::Memory => ("RAM", if st.stats.mem_total == 0 { String::new() } else { percent(st.stats.mem_used as f32 / st.stats.mem_total as f32) }, 64.),
+            Island::Disk => match st.cfg.bar.disk {
+                DiskShows::Free => ("Disk free", st.stats.disks.first().map_or(String::new(), |d| bytes(d.free)), 90.),
+                DiskShows::Activity => ("Disk", st.stats.disks.first().map_or(String::new(), |d| percent(d.busy)), 64.),
+            },
+            Island::Network => ("Network", String::new(), 110.),
+            Island::Ai => (if st.cfg.ai.count == Count::Left { "AI left" } else { "AI used" }, on_bar(st).next().map_or(String::new(), |(_, w)| percent(st.cfg.ai.shown(w.used / 100.))), 74.),
+            _ => continue,
+        };
+        let first = f.x == 0.;
+        f.add(width, |ui, r| {
+            let c = ui.c;
+            if !first {
+                ui.p.fill(rect(r.x, 9., 1., r.h - 18.), 0., c.line);
+            }
+            if k == Island::Network {
+                for (n, (arrow, rate)) in [("↓", st.stats.down), ("↑", st.stats.up)].into_iter().enumerate() {
+                    let y = r.y + 3. + n as f32 * 17.;
+                    ui.center(arrow, rect(r.x + 5., y, 18., 17.), 12., 600, c.accent);
+                    ui.text(&speed(rate), rect(r.x + 24., y, r.w - 27., 17.), 11.5, 600, c.text);
+                }
+            } else {
+                ui.center(title, rect(r.x, 2., r.w, 17.), 11., 500, c.dim);
+                ui.center(if value.is_empty() { "—" } else { &value }, rect(r.x, 17., r.w, 20.), 13., 600, c.text);
+            }
+            if let Some((name, act)) = whole(st, k) {
+                let spot = ui.spot(r, &name, 12., act);
+                spot.alt = Act::Open(What::Menu(Menu::EditBar(k)));
+                spot.detail = detail(st, k);
+                spot.tip = Some(spot.detail.clone()).filter(|v| !v.is_empty());
+            }
+        });
+    }
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
+    if strip(st, i) {
+        return metrics(f, st);
+    }
     let c = f.c;
     let day = Date::of(st.now);
     match i {
@@ -519,7 +569,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
     f.add(SLOT, |ui, r| {
         let a = r.center(36.0, 32.0);
-        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
+        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark(st.cfg.look.start_mark), magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
         s.alt = Act::Open(What::Menu(Menu::SystemTools));
         s.pic = Some(START.into());

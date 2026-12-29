@@ -4,7 +4,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Config, Edge, Island};
+use smooth_core::config::{Config, Edge, Island, SearchCfg};
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
@@ -24,6 +24,12 @@ pub fn parent(m: &Menu) -> Option<Menu> {
         Menu::Branch(k, _) => Some(Menu::EditBar(*k)),
         Menu::Widgets(k) | Menu::TraySettings(k) => Some(Menu::Branch(*k, Section::Features)),
         Menu::WindowsTools => Some(Menu::SystemTools),
+        Menu::AppFiles(root) => Some(*root.clone()),
+        Menu::ManageFiles(root) => Some(Menu::AppFiles(root.clone())),
+        Menu::Process(id) => Some(Menu::App(id.clone())),
+        Menu::ConfirmEnd(id, _) | Menu::ConfirmRestart(id, _) => Some(Menu::Process(id.clone())),
+        Menu::ConfirmExplorer => Some(Menu::WindowsTools),
+        Menu::ConfirmTray(pid, key) => Some(Menu::Tray(Some(*pid), key.clone())),
         _ => None,
     }
 }
@@ -53,6 +59,45 @@ pub fn question(st: &State, id: &str) -> String {
     };
     tr("Uninstall {}?").replace("{}", &name)
 }
+fn documents<'a>(st: &'a State, id: &str) -> Vec<(&'a String, bool)> {
+    let mut list: Vec<_> = st.cfg.search.app_files.get(st.document_key(id)).into_iter().flatten().map(|p| (p, true)).collect();
+    if st.cfg.search.recent {
+        for p in &st.destinations {
+            if !list.iter().any(|(path, _)| path.eq_ignore_ascii_case(p)) {
+                list.push((p, false));
+            }
+        }
+    }
+    list
+}
+
+fn filename(path: &str) -> &str {
+    path.rsplit(['\\', '/']).next().unwrap_or(path)
+}
+
+fn file_row(path: &str, pinned: bool) -> Option<Item> {
+    Some(Item { glyph: if pinned { g::PIN } else { g::CLOCK }, label: filename(path).into(), act: Act::OpenDocument(path.into()), bad: false })
+}
+
+fn with_files(st: &State, root: &Menu, id: &str, mut rows: Vec<Option<Item>>) -> Vec<Option<Item>> {
+    if id.starts_with("steam:") {
+        return rows;
+    }
+    let list = documents(st, id);
+    let inline = if st.cfg.look.actions_first { 0 } else { 3 };
+    let mut files: Vec<_> = list.into_iter().filter(|(_, pin)| *pin || !st.defer_destinations).take(inline).map(|(p, pin)| file_row(p, pin)).collect();
+    let more = Some(Item { glyph: g::FILE, label: "Files and pins".into(), act: Act::Tree(Menu::AppFiles(Box::new(root.clone()))), bad: false });
+    if files.is_empty() {
+        let at = rows.iter().position(Option::is_none).unwrap_or(rows.len());
+        rows.insert(at, more);
+        rows
+    } else {
+        files.extend([more, None]);
+        files.extend(rows);
+        files
+    }
+}
+
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
@@ -94,6 +139,8 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 link(g::GLOBE, "Network connections", "ms-settings:network"),
                 link(g::WINDOW, "Display settings", "ms-settings:display"),
                 link(g::POWER, "Power options", "ms-settings:powersleep"),
+                None,
+                i(g::RESTART, "Restart Explorer…", Act::Tree(Menu::ConfirmExplorer)),
             ]
         }
         Menu::EditBar(k) | Menu::Branch(k, _) | Menu::Widgets(k) | Menu::TraySettings(k) if st.cfg.bar.locked => {
@@ -382,6 +429,71 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             rows
         }
+        Menu::AppFiles(root) | Menu::ManageFiles(root) => {
+            let (Menu::App(id) | Menu::StartApp(id)) = &**root else { return vec![] };
+            let key = st.document_key(id);
+            let manage = matches!(m, Menu::ManageFiles(_));
+            let mut rows = vec![i(g::BACK, if manage { "Manage pins" } else { "Files and pins" }, Act::Tree(parent(m).unwrap())), None];
+            let docs = documents(st, id);
+            let room = docs.iter().filter(|(_, pin)| *pin).count() < SearchCfg::MAX_APP_PINS;
+            for (p, pinned) in docs.iter().take(6).copied() {
+                if !manage {
+                    rows.push(file_row(p, pinned));
+                } else {
+                    let (key, path) = (key.to_owned(), p.clone());
+                    let change = Act::Set(Rc::new(move |cfg| cfg.search.set_pin(&key, &path, !pinned)));
+                    if pinned {
+                        rows.push(i(g::UNPIN, &format!("Unpin {}", filename(p)), change));
+                    } else if room {
+                        rows.push(i(g::PIN, &format!("Pin {}", filename(p)), change));
+                    }
+                }
+            }
+            if !manage {
+                if !docs.is_empty() {
+                    rows.push(None);
+                    rows.push(i(g::EDIT, "Manage pins", Act::Tree(Menu::ManageFiles(root.clone()))));
+                }
+                if room {
+                    rows.push(i(g::PIN, "Pin a file to SmoothLite…", Act::PickDocument(key.to_owned())));
+                }
+            }
+            rows
+        }
+        Menu::Process(id) => {
+            let target = st.process_windows(id);
+            let mut rows = vec![i(g::BACK, &format!("Manage {}", st.app_name(id)), Act::Tree(Menu::App(id.clone()))), None];
+            if !target.is_empty() && !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
+                if !id.starts_with("steam:") && target.iter().all(|w| w.1 == target[0].1) {
+                    rows.push(i(g::RESTART, "Restart process…", Act::Tree(Menu::ConfirmRestart(id.clone(), target.clone()))));
+                }
+                rows.push(bad(g::STOP, "End process…", Act::Tree(Menu::ConfirmEnd(id.clone(), target))));
+            }
+            rows
+        }
+        Menu::ConfirmRestart(id, target) | Menu::ConfirmEnd(id, target) => {
+            let restart = matches!(m, Menu::ConfirmRestart(..));
+            vec![
+                i(QUESTION, &format!("{} {}?", if restart { "Restart" } else { "End" }, st.app_name(id)), Act::None),
+                i(QUESTION, if restart { "Close all windows and reopen on exit?" } else { "All windows close. Unsaved work may be lost." }, Act::None),
+                None,
+                i(g::CLOSE, "Cancel", Act::None),
+                if restart { i(g::RESTART, "Restart process", Act::RestartTask(id.clone(), target.clone())) }
+                else { bad(g::STOP, "End process", Act::EndTask(id.clone(), target.clone())) },
+            ]
+        }
+        Menu::ConfirmTray(pid, key) => vec![
+            i(QUESTION, &format!("End tray process {pid}?"), Act::None),
+            i(QUESTION, "Unsaved work may be lost.", Act::None),
+            None,
+            i(g::CLOSE, "Cancel", Act::None),
+            bad(g::STOP, "End process", Act::EndProcess(*pid, key.clone())),
+        ],
+        Menu::ConfirmExplorer => vec![
+            i(QUESTION, "Restart Windows Explorer?", Act::None),
+            i(QUESTION, "File transfers may be interrupted.", Act::None),
+            None, i(g::CLOSE, "Cancel", Act::None), bad(g::RESTART, "Restart Explorer", Act::RestartExplorer)
+        ],
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, monitor).len();
@@ -419,23 +531,23 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::CLOSE, if windows > 1 { tr("Close all windows") } else { tr("Close") }, Act::CloseApp(id.clone())));
                 // Explorer is also the desktop.
                 if !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
-                    v.push(bad(g::STOP, tr("End task"), Act::EndTask(id.clone())));
+                    v.insert(v.len() - 1, i(g::SPEED, "Manage process", Act::Tree(Menu::Process(id.clone()))));
                 }
             }
-            v
+            with_files(st, m, id, v)
         }
         Menu::StartApp(id) => {
             let [run, pins, gone] = search::with_app(st, id);
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
-            v.push(i(g::FOLDER, "Move to folder", menu(Menu::Folder(id.clone(), 0))));
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
+            v.push(i(g::FOLDER, "Move to folder", menu(Menu::Folder(id.clone(), 0))));
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));
             }
-            v
+            with_files(st, m, id, v)
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
@@ -474,7 +586,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 vec![i(glyph, label, super::quick::toggle_pin(key.clone())), i(g::EDIT, "Edit tray", Act::Tree(Menu::TraySettings(Island::Tray)))]
             };
             if let Some(pid) = pid {
-                rows.push(bad(g::STOP, tr("End task"), Act::EndProcess(*pid)));
+                rows.push(bad(g::STOP, "End process…", Act::Tree(Menu::ConfirmTray(*pid, key.clone()))));
             }
             rows
         }
@@ -508,23 +620,32 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     }
 }
 
+fn row_height(ctx: Ctx, rows: &[Option<Item>]) -> f32 {
+    let count = rows.iter().flatten().count();
+    let space = ctx.h - crate::layout::STRIP - 26. - (rows.len() - count) as f32 * GAP;
+    (space / count.max(1) as f32).clamp(24., ROW)
+}
+
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let v = items(st, ctx.monitor, m);
+    let row = row_height(ctx, &v);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(if matches!(m, Menu::EditBar(_) | Menu::Branch(..) | Menu::TraySettings(_) | Menu::Widgets(_) | Menu::SystemTools | Menu::WindowsTools) { 208. } else { 120. }, f32::max).min(320.0);
-    (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)
+    (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { row } else { GAP }).sum::<f32>() + 14.0)
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
     let c = ui.c;
     let mut a = ui.p.area().inset(7.0, 7.0);
-    for i in items(ui.st, ui.ctx.monitor, m) {
+    let rows = items(ui.st, ui.ctx.monitor, m);
+    let height = row_height(ui.ctx, &rows);
+    for i in rows {
         let Some(i) = i else {
             let r = a.cut_top(GAP);
             ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, c.line);
             continue;
         };
-        let r = a.cut_top(ROW);
+        let r = a.cut_top(height);
         if i.glyph == QUESTION {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
@@ -536,7 +657,12 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         if header || lock {
             ui.p.fill(r, 10., c.card);
         }
-        ui.spot(r, &i.label, 10.0, i.act);
+        let path = if let Act::OpenDocument(p) = &i.act { Some(p.clone()) } else { None };
+        let spot = ui.spot(r, &i.label, 10.0, i.act);
+        if let Some(path) = path {
+            spot.detail = path.clone();
+            spot.tip = Some(path);
+        }
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
@@ -567,6 +693,56 @@ mod editor_tests {
         State::new(Config::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
     }
     #[test]
+    fn files_first_is_per_app_and_recent_is_optional() {
+        let mut st = state();
+        let id = "Office.Excel";
+        st.apps.push(smooth_platform::apps::App { id: id.into(), target: r"C:\Demo\EXCEL.EXE".into(), ..Default::default() });
+        st.cfg.search.app_files.insert(id.into(), vec![r"C:\Demo\Budget.xlsx".into()]);
+        st.destinations = vec![r"C:\demo\budget.xlsx".into(), r"C:\Demo\Summary.xlsx".into()];
+        let root = Menu::App(r"C:\Demo\excel.exe".into());
+        let files = Menu::AppFiles(Box::new(root.clone()));
+        let rows = items(&st, 1, &root);
+        assert_eq!(rows[0].as_ref().unwrap().label, "Budget.xlsx");
+        assert_eq!(rows[1].as_ref().unwrap().label, "Summary.xlsx");
+        assert_eq!(parent(&files), Some(root.clone()));
+        assert_eq!(parent(&Menu::ManageFiles(Box::new(root.clone()))), Some(files.clone()));
+        st.defer_destinations = true;
+        assert!(!items(&st, 1, &root).iter().flatten().any(|i| i.label == "Summary.xlsx"));
+        st.cfg.look.actions_first = true;
+        st.cfg.search.recent = false;
+        assert!(matches!(items(&st, 1, &root)[0].as_ref().unwrap().act, Act::Launch(_)));
+        assert_eq!(items(&st, 1, &files).iter().flatten().filter(|i| matches!(i.act, Act::OpenDocument(_))).count(), 1);
+        assert!(documents(&st, "Word").is_empty());
+    }
+    #[test]
+    fn locked_start_exposes_admin_without_editor_controls() {
+        let st = state();
+        let rows = items(&st, 1, &Menu::StartApp("PowerShell".into()));
+        assert!(matches!(&rows[1].as_ref().unwrap().act, Act::Admin(id) if id == "PowerShell"));
+        assert!(!rows.iter().flatten().any(|i| matches!(i.act, Act::Pin(_) | Act::Unpin(_))));
+        assert!(!items(&st, 1, &Menu::StartApp("steam:1".into())).iter().flatten().any(|i| matches!(i.act, Act::Admin(_) | Act::Tree(Menu::AppFiles(_)))));
+    }
+    #[test]
+    fn process_confirmations_default_to_cancel_and_keep_the_original_target() {
+        let mut st = state();
+        let root = Menu::Process("Notes".into());
+        for (hwnd, pid) in [(7, 42), (8, 42)] {
+            st.owner.insert(hwnd, "Notes".into());
+            st.wins.push(smooth_platform::wins::Win { hwnd, pid, monitor: hwnd, title: String::new(), exe: String::new(), aumid: String::new(), minimized: false });
+        }
+        let rows = items(&st, 1, &root);
+        let Some(Item { act: Act::Tree(Menu::ConfirmRestart(id, snapshot)), .. }) = &rows[2] else { panic!() };
+        assert_eq!(snapshot, &[(7, 42), (8, 42)]);
+        st.wins[1].pid = 99;
+        assert_ne!(st.process_windows(id), *snapshot);
+        assert!(!items(&st, 1, &root).iter().flatten().any(|i| matches!(i.act, Act::Tree(Menu::ConfirmRestart(..)))));
+        for m in [Menu::ConfirmRestart(id.clone(), snapshot.clone()), Menu::ConfirmEnd(id.clone(), snapshot.clone()), Menu::ConfirmExplorer, Menu::ConfirmTray(42, "Demo".into())] {
+            let rows = items(&st, 1, &m);
+            assert!(matches!(rows.iter().flatten().find(|i| i.glyph != QUESTION).unwrap().act, Act::None));
+            assert!(parent(&m).is_some());
+        }
+    }
+    #[test]
     fn old_config_locks_and_explicit_unlock_survives() {
         assert!(Config::parse("[bar]\nicon_size = 24.0").bar.locked);
         assert!(!Config::parse("[bar]\nlocked = false").bar.locked);
@@ -581,7 +757,7 @@ mod editor_tests {
         {
             let list = items(&st, 0, &m);
             assert!(list.iter().flatten().any(|i| matches!(i.act, Act::BarLock(false, _))));
-            assert!(!list.iter().flatten().any(|i| matches!(i.act, Act::Adjust(_) | Act::Tree(_) | Act::Pin(_) | Act::Unpin(_))));
+            assert!(!list.iter().flatten().any(|i| matches!(i.act, Act::Adjust(_) | Act::Tree(Menu::EditBar(_) | Menu::Branch(..) | Menu::Widgets(_) | Menu::TraySettings(_)) | Act::Pin(_) | Act::Unpin(_))));
         }
     }
     #[test]

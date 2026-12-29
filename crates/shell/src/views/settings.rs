@@ -110,7 +110,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     }
     // Measure the page by laying it out without painting.
     let h = {
-        let mut l = List { ui, a: rect(0.0, 0.0, a.w, 1e5), dry: true };
+        let mut l = List { ui, a: rect(0.0, 0.0, a.w - 10., 1e5), dry: true };
         rows(&mut l, p);
         1e5 - l.a.h
     };
@@ -118,7 +118,8 @@ pub fn draw(ui: &mut Ui, p: Page) {
 }
 
 pub fn body(ui: &mut Ui, p: Page) {
-    let a = ui.p.area();
+    let mut a = ui.p.area();
+    a.cut_right(10.);
     rows(&mut List { ui, a, dry: false }, p);
 }
 
@@ -155,7 +156,7 @@ impl List<'_, '_, '_> {
             self.ui.text(title, rect(q.x, q.y, w, q.h), 13.5, 400, c.text);
         } else {
             self.ui.text(title, rect(q.x, q.y + 9.0, w, 20.0), 13.5, 400, c.text);
-            self.ui.text(sub, rect(q.x, q.y + 29.0, w, 18.0), 12.0, 400, c.faint);
+            self.ui.text(sub, rect(q.x, q.y + 29.0, w, 18.0), 12.0, 400, c.dim);
         }
         Some(r)
     }
@@ -165,6 +166,31 @@ impl List<'_, '_, '_> {
     fn switch(&mut self, title: &str, sub: &str, on: bool, act: Act) {
         if let Some(r) = self.card(title, sub, 44.0) {
             self.ui.toggle(r, ROW_PAD, ROW_RADIUS, on, title, act);
+        }
+    }
+    fn start_marks(&mut self, selected: u8) {
+        let w = 352f32.min(self.a.w - 2. * ROW_PAD - 106.);
+        let Some(q) = self.row("Start button", "", w) else { return };
+        let r = rect(q.right() - w, q.cy() - 17., w, 34.);
+        let ui = &mut self.ui;
+        ui.p.fill(r, 12., ui.c.well);
+        for (n, (name, cell)) in ["Petals", "Tiles", "Home", "Orbit"].into_iter().zip(r.inset(3., 3.).columns(4, 3.)).enumerate() {
+            let mark = n as u8;
+            let on = selected == mark;
+            if on {
+                ui.p.fill(cell, 9.5, ui.c.raised);
+            }
+            let mut label = cell.inset(4., 0.);
+            let icon_only = cell.w < 70.;
+            let icon = if icon_only { cell } else { label.cut_left(24.) };
+            draw_sprite(ui.p, &ui.c, &Drawn::Mark(mark), icon.center(20., 20.));
+            if !icon_only {
+                ui.center(name, label, 12.5, if on { 600 } else { 400 }, if on { ui.c.text } else { ui.c.dim });
+            }
+            let s = ui.spot(cell, name, 9.5, Act::Set(Rc::new(move |cfg| cfg.look.start_mark = mark)));
+            s.role = Role::Radio(on);
+            s.detail = "Start button".into();
+            s.tip = icon_only.then(|| name.into());
         }
     }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
@@ -360,6 +386,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Bar => {
             l.section("Layout editor");
+            l.pick("System widgets", "When locked", picks!(cfg.look.shared_strip,look.shared_strip;"Separate pills"=>false,"Shared strip"=>true));
             l.note(if cfg.bar.locked {
                 "Direct editing is locked. Use these controls or unlock the taskbar to drag widgets."
             } else {
@@ -490,6 +517,8 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Search => {
             l.section("Start menu");
+            l.start_marks(cfg.look.start_mark);
+            l.pick("App menus", if cfg.look.actions_first { "Files in submenu" } else { "Show files above app actions" }, picks!(cfg.look.actions_first,look.actions_first;"Files first"=>false,"Actions first"=>true));
             l.pick("App icons", "Size in pixels", picks!(cfg.look.start_icon,look.start_icon;"20"=>20,"24"=>24,"28"=>28,"32"=>32,"40"=>40));
             l.pick("Columns", "Pinned and all apps", picks!(cfg.look.start_cols,look.start_cols;"4"=>4,"5"=>5,"6"=>6,"7"=>7,"8"=>8));
             l.button("Windows Start pins", &st.pin_result, "Import again", Act::ImportPins);
@@ -501,7 +530,7 @@ fn rows(l: &mut List, p: Page) {
             );
             l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
             l.section(tr("Start"));
-            l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
+            l.toggle(tr("Show recent files"), "Start and app menus", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
@@ -765,7 +794,15 @@ fn preview(ui: &mut Ui, a: Rect) {
         _ => 1.,
     };
     let mut pieces = Vec::new();
+    let mut grouped = false;
     for piece in &cfg.bar.order {
+        if cfg.bar.locked && look.shared_strip && super::bar::metric(*piece) {
+            if !grouped {
+                pieces.push((*piece, "Metrics"));
+                grouped = true;
+            }
+            continue;
+        }
         let text = match piece {
             Island::Cpu => "CPU",
             Island::Memory => "RAM",

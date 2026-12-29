@@ -50,6 +50,9 @@ pub fn run(args: &[String]) -> Result<()> {
             st.cfg.bar.order = vec![Island::Memory, Island::Cpu, Island::Network, Island::Apps, Island::Pill, Island::Ai, Island::Tray, Island::Status];
             st.cfg.bar.magnify = false;
         }
+        st.cfg.look.start_mark = val("mark").and_then(|v| v.parse().ok()).unwrap_or_default();
+        st.cfg.look.shared_strip = has("strip");
+        st.cfg.look.actions_first = has("actions");
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
             let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
@@ -80,7 +83,8 @@ pub fn run(args: &[String]) -> Result<()> {
             let (w, h, px) = paint(&gfx, &st, &list, scale)?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
-                let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
+                // Packaged apps in the synthetic catalogue may have no installed icon. Use their initials.
+                let i = (!k.contains('!')).then(|| crate::icons::load(&k, None)).flatten().map(|p| Bitmap::new(p.w, p.h, p.bgra));
                 st.icons.borrow_mut().insert(k, i);
             }
             os::image::save_png(std::path::Path::new(&out), &Pixels { w, h, bgra: px })?;
@@ -107,7 +111,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tab = Tab::Notes;
             What::Home
         }
-        "start" => {
+        "start" | "start-dock" => {
             if let Some(id) = crate::views::start::pinned(st).last() {
                 st.cfg.look.folders.insert(id.clone(), "Tools".into());
             }
@@ -256,6 +260,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
+        "menu-excel" | "menu-files" => {
+            let id = "Notes".to_string();
+            st.apps[6].name = "Excel".into();
+            st.apps[6].target = r"C:\Office\Excel.exe".into();
+            st.cfg.search.app_files.insert(id.clone(), vec![r"C:\Demo\Monthly budget.xlsx".into()]);
+            st.destinations = vec![r"C:\Demo\Forecast.xlsx".into(), r"C:\Demo\Inventory.xlsx".into()];
+            let root = Menu::App(id);
+            What::Menu(if name == "menu-files" { Menu::AppFiles(Box::new(root)) } else { root })
+        }
+        "menu-powershell" => What::Menu(Menu::StartApp(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe".into())),
+        "menu-process" => What::Menu(Menu::Process("Notes".into())),
+        "menu-end" => What::Menu(Menu::ConfirmEnd("Notes".into(), st.process_windows("Notes"))),
+        "menu-explorer" => What::Menu(Menu::ConfirmExplorer),
         "menu" => What::Menu(Menu::App("Notes".into())),
         "system-tools" => What::Menu(Menu::SystemTools),
         "locked-bar" => What::Menu(Menu::EditBar(Island::Apps)),
@@ -305,7 +322,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             _ => return None,
         },
-    }])
+    }].into_iter().chain((name == "start-dock").then_some(What::Island(Island::Apps))).collect())
 }
 
 /// Somebody has been copying for a while; the pictures are the ones Windows comes with.
@@ -510,6 +527,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                 }
             });
             p.unclip();
+            if matches!(w, What::Settings(_)) && h > r.h {
+                p.fill(rect(r.right() - 4., r.y, 3., (r.h * r.h / h).max(24.)), 1.5, st.pal.faint);
+            }
         }
     });
     out
@@ -517,7 +537,13 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let dock = matches!(list, [What::Start, What::Island(Island::Apps)]);
     let (w, h) = match list.first() {
+        _ if dock => {
+            ctx.w = 1366.;
+            ctx.h = 768.;
+            (ctx.w, ctx.h)
+        }
         None => (1920.0, 130.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
@@ -531,7 +557,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
             None => p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x3a4a7a)), (1.0, rgb(0xb0688c))], true),
         }
         match list.first() {
-            None => {
+            _ if list.is_empty() || dock => {
                 let all = layout::islands(st, sh, &mut ctx, None);
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
@@ -539,7 +565,13 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                     glass(p, st, r, views::radius(&what, r.h));
                     view(p, st, ctx, &what, r);
                 }
+                if dock {
+                    let r = layout::start(st, ctx, rect(0., 0., 0., 0.), views::size(st, sh, ctx, &What::Start));
+                    glass(p, st, r, views::radius(&What::Start, r.h));
+                    view(p, st, ctx, &What::Start, r);
+                }
             }
+            None => unreachable!(),
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
                 glass(p, st, r, views::radius(x, r.h));

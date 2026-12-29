@@ -388,6 +388,36 @@ pub fn launch(id: &str, admin: bool) -> bool {
     crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin)
 }
 
+/// Shell history is a list of destinations, not a set of pin flags. Never invoke
+/// links or commands from that list. Keep the picker and the reader in sync.
+pub const DOCUMENTS: &str = "*.xlsx;*.xls;*.xlsm;*.xlsb;*.csv;*.docx;*.doc;*.pptx;*.ppt;*.pdf;*.txt;*.md;*.rtf;*.ods;*.odt;*.odp;*.png;*.jpg;*.jpeg;*.webp";
+
+pub fn document(path: &str) -> bool {
+    let p = Path::new(path);
+    p.is_absolute() && path.as_bytes().get(1) == Some(&b':') && !path[2..].contains([':', '\0', '"'])
+        && p.extension().and_then(|s| s.to_str()).is_some_and(|ext| DOCUMENTS.split(';').any(|pat| pat[2..].eq_ignore_ascii_case(ext)))
+}
+
+pub fn destinations(id: &str) -> Result<Vec<String>> {
+    let mut files = vec![];
+    if id.is_empty() || id.contains([':', '\\', '/']) {
+        return Ok(files);
+    }
+    unsafe {
+        let lists: IApplicationDocumentLists = CoCreateInstance(&ApplicationDocumentLists, None, CLSCTX_INPROC_SERVER)?;
+        lists.SetAppID(&HSTRING::from(id))?;
+        let items: Common::IObjectArray = lists.GetList(ADLT_RECENT, 12)?;
+        for n in 0..items.GetCount()?.min(12) {
+            let Ok(item) = items.GetAt::<IShellItem>(n) else { continue };
+            let Ok(path) = item.GetDisplayName(SIGDN_FILESYSPATH).map(take) else { continue };
+            if document(&path) && !files.iter().any(|f: &String| f.eq_ignore_ascii_case(&path)) {
+                files.push(path);
+            }
+        }
+    }
+    Ok(files)
+}
+
 /// What is pinned to the Windows taskbar, in its order.
 pub fn taskbar_pins() -> Vec<Shortcut> {
     let blob = reg_bytes(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband", "Favorites").unwrap_or_default();
@@ -581,6 +611,13 @@ pub fn watch(post: Post<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn destinations_only_allow_local_documents() {
+        assert!(document(r"C:\Demo\Budget 2026.XLSX"));
+        for path in [r"relative\file.csv", r"\\server\book.xlsx", "https://example.org/doc.pdf", r"C:\Demo\book.xlsx.lnk", r"C:\Bad.exe", r"C:\Bad.cmd:book.csv", "shell:AppsFolder"] {
+            assert!(!document(path), "{path}");
+        }
+    }
     #[test]
     fn a_shortcut_with_arguments_does_not_own_the_program() {
         let a = |n: &str, t: &str| App { id: n.into(), name: n.into(), target: t.into(), ..Default::default() };

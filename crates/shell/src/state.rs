@@ -63,6 +63,13 @@ pub enum Quick {
 pub enum Menu {
     App(String),
     StartApp(String),
+    AppFiles(Box<Menu>),
+    ManageFiles(Box<Menu>),
+    Process(String),
+    ConfirmEnd(String, Vec<(isize, u32)>),
+    ConfirmRestart(String, Vec<(isize, u32)>),
+    ConfirmExplorer,
+    ConfirmTray(u32, String),
     SystemTools,
     EditBar(Island),
     Branch(Island, Section),
@@ -236,8 +243,11 @@ pub enum Act {
     ChooseIcon(String),
     ResetIcon(String),
     CloseApp(String),
-    EndTask(String),
-    EndProcess(u32),
+    EndTask(String, Vec<(isize, u32)>),
+    RestartTask(String, Vec<(isize, u32)>),
+    PickDocument(String),
+    OpenDocument(String),
+    EndProcess(u32, String),
     Window(isize),
     ShowDesktop,
     CloseWindow(isize),
@@ -490,6 +500,9 @@ pub struct State {
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
+    pub document_request: u64,
+    pub defer_destinations: bool,
+    pub destinations: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
 
@@ -584,6 +597,9 @@ impl State {
             update: Update::default(),
             wallpaper: None,
             wallpapers: vec![],
+            document_request: 0,
+            defer_destinations: false,
+            destinations: vec![],
             recent: vec![],
             timer: None,
             tab: Tab::Stash,
@@ -644,6 +660,21 @@ impl State {
         let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
         let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
+    }
+    /// Pinned executables can use a path on the dock and an AppUserModelID in Start.
+    pub fn document_key<'a>(&'a self, id: &'a str) -> &'a str {
+        if id.contains(":\\") {
+            let mut matching = self.apps.iter().filter(|a| a.target.eq_ignore_ascii_case(id));
+            if let (Some(a), None) = (matching.next(), matching.next()) {
+                return &a.id;
+            }
+        }
+        id
+    }
+    pub fn process_windows(&self, id: &str) -> Vec<(isize, u32)> {
+        let mut windows: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| (w.hwnd, w.pid)).collect();
+        windows.sort_unstable();
+        windows
     }
     pub fn app_name(&self, id: &str) -> String {
         if let Some(a) = self.app(id) {

@@ -354,6 +354,26 @@ pub fn is_shell(pid: u32) -> bool {
     unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut p)) };
     pid == 0 || pid == p
 }
+/// Hold the original handle before asking windows to close. A prompt, a veto,
+/// or a background process staying alive must never cause a duplicate launch.
+pub fn close_and_wait(windows: &[(isize, u32)]) -> bool {
+    let Some(&(_, owner)) = windows.first() else { return false };
+    if is_shell(owner) || owner == std::process::id() {
+        return false;
+    }
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, owner) else { return false };
+        let valid = windows.iter().all(|&(h, p)| p == owner && pid(hwnd(h)) == owner);
+        if valid {
+            for &(h, _) in windows {
+                close(h);
+            }
+        }
+        let exited = valid && WaitForSingleObject(handle, 15000) == WAIT_OBJECT_0;
+        let _ = CloseHandle(handle);
+        exited
+    }
+}
 /// End a program, but never the desktop.
 pub fn end_task(pid: u32) -> bool {
     !is_shell(pid) && end(pid)
