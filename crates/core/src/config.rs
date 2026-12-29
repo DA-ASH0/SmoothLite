@@ -167,6 +167,11 @@ pub struct General {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Look {
+    pub preview04: bool,
+    pub start_width: u16,
+    pub start_height: u16,
+    pub folders: BTreeMap<String, String>,
+    pub collapsed: Vec<String>,
     pub preview03: bool,
     pub auto_tray: bool,
     pub hidden_tray: Vec<String>,
@@ -352,6 +357,11 @@ impl Default for Look {
             tint: 0.62,
             accent: String::new(),
             font: String::new(),
+            preview04: false,
+            start_width: 640,
+            start_height: 680,
+            folders: BTreeMap::new(),
+            collapsed: vec![],
             preview03: false,
             auto_tray: false,
             hidden_tray: vec![],
@@ -504,6 +514,10 @@ impl Config {
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.start_width = self.look.start_width.clamp(420, 1100);
+        self.look.start_height = self.look.start_height.clamp(360, 1100);
+        self.look.start_cols = self.look.start_cols.clamp(4, 8);
+        self.look.start_icon = self.look.start_icon.clamp(20, 40);
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
