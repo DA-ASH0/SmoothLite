@@ -37,7 +37,7 @@ Full Settings remains available while locked. Select a group in the sidebar to r
 
 ## Build and test
 
-Use Windows x64, Rust MSVC, Visual Studio C++ Build Tools and the Windows SDK. Run `cargo test --locked --workspace` and `cargo build --locked --release`. The release asset is `target/release/smooth.exe` renamed to `SmoothLite.exe`. Use a numeric version tag such as `v0.6.5`. Do not publish personal settings, local logs or signing keys.
+Use Windows x64, Rust MSVC, Visual Studio C++ Build Tools and the Windows SDK. In the repository, follow the [local workflow](tools/WORKFLOW.md) for isolated tests, sample renders and packaging. For a source-only ZIP, set `SMOOTH_HOME` to a new empty temporary directory for the test session before running `cargo test --locked --workspace`. Build with `cargo build --locked --release`. The release asset is `target/release/smooth.exe` renamed to `SmoothLite.exe`. Do not publish personal settings, local logs or signing keys.
 
 ## Credits and changes
 

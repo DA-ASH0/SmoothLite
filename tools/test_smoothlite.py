@@ -1,6 +1,7 @@
 """Offline release checks. No test may contact GitHub or start the application."""
 from contextlib import ExitStack
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -32,8 +33,12 @@ class ReleaseTests(unittest.TestCase):
         self.run = stack.enter_context(patch.object(sl, "run"))
         self.run.return_value = json.dumps({"isDraft": True, "targetCommitish": self.head, "databaseId": 2})
         self.api = stack.enter_context(patch.object(sl, "api"))
-        self.live = {"assets": self.assets, "tag_name": sl.TAG, "prerelease": False, "html_url": "test"}
-        self.api.side_effect = [{"tag_name": "v0.0.1"}, {"sha": self.head}, {"assets": self.assets}, self.live]
+        self.live = {"assets": self.assets, "tag_name": sl.TAG, "prerelease": False,
+                     "html_url": "test", "id": 2, "draft": False, "target_commitish": self.head}
+        self.draft = dict(self.live, draft=True)
+        self.tag = {"sha": self.head}
+        self.api.side_effect = [{"tag_name": "v0.0.1"}, [], {"sha": self.head},
+                                self.draft, self.live, self.tag]
         stack.enter_context(patch.object(sl, "clean_head", return_value=self.head))
         self.check = stack.enter_context(patch.object(sl, "online_check", return_value="a" * 40))
 
@@ -60,6 +65,31 @@ class ReleaseTests(unittest.TestCase):
             sl.publish(self.notes, sl.TAG)
         self.run.assert_not_called()
 
+    def test_untagged_draft_on_second_page_blocks_push(self):
+        self.api.side_effect = [{"tag_name": "v0.0.1"}, [{"tag_name": "older"}] * 100, [self.draft]]
+        with self.assertRaisesRegex(RuntimeError, "draft already"):
+            sl.publish(self.notes, sl.TAG)
+        self.api.assert_called_with("releases?per_page=100&page=2")
+        self.assertFalse(any("push" in c.args for c in self.remote.call_args_list))
+        self.run.assert_not_called()
+
+    def test_tag_created_during_upload_blocks_publication(self):
+        self.remote.side_effect = ["", "", "unexpected-tag"]
+        with self.assertRaisesRegex(RuntimeError, "during upload"):
+            sl.publish(self.notes, sl.TAG)
+        self.assertFalse(any("edit" in c.args for c in self.run.call_args_list))
+
+    def test_modified_draft_stays_unpublished(self):
+        self.draft["target_commitish"] = "different"
+        with self.assertRaisesRegex(RuntimeError, "draft metadata"):
+            sl.publish(self.notes, sl.TAG)
+        self.assertFalse(any("edit" in c.args for c in self.run.call_args_list))
+
+    def test_wrong_live_commit_is_reported(self):
+        self.tag["sha"] = "different"
+        with self.assertRaisesRegex(RuntimeError, "different commit"):
+            sl.publish(self.notes, sl.TAG)
+
     def test_wrong_digest_stays_draft(self):
         self.assets[0]["digest"] = "sha256:wrong"
         with self.assertRaisesRegex(RuntimeError, "checksums"):
@@ -69,7 +99,20 @@ class ReleaseTests(unittest.TestCase):
     def test_publish_checks_live_assets(self):
         sl.publish(self.notes, sl.TAG)
         self.assertIn("--draft=false", self.run.call_args_list[-1].args)
-        self.api.assert_called_with("releases/latest")
+        self.assertEqual(self.api.call_args_list[-2].args, ("releases/latest",))
+        self.api.assert_called_with(f"commits/{sl.TAG}")
+
+    def test_cargo_cannot_use_installed_config(self):
+        def fake_cargo(*args, env, **kwargs):
+            home = Path(env["SMOOTH_HOME"])
+            self.assertEqual(home.parent, self.root / "temp")
+            self.assertTrue(home.is_dir())
+            self.assertEqual(os.environ["SMOOTH_HOME"], "existing")
+            (home / "config.toml").write_text("test", "utf8")
+        self.run.side_effect = fake_cargo
+        with patch.object(sl, "CACHE", self.root), patch.dict(os.environ, SMOOTH_HOME="existing"):
+            sl.test()
+        self.assertFalse(Path(self.run.call_args.kwargs["env"]["SMOOTH_HOME"]).exists())
 
     def test_profile_in_wide_string_is_detected(self):
         with self.assertRaisesRegex(RuntimeError, "profile path"):

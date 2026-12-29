@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 import zipfile
 
@@ -30,8 +31,8 @@ def require(condition, reason):
         raise RuntimeError(reason)
 
 
-def run(*args, stream=False, timeout=60):
-    result = subprocess.run(args, cwd=ROOT, check=True, timeout=timeout,
+def run(*args, stream=False, timeout=60, env=None):
+    result = subprocess.run(args, cwd=ROOT, check=True, timeout=timeout, env=env,
                             stdout=None if stream else subprocess.PIPE)
     return "" if stream else result.stdout.decode("utf8").strip()
 
@@ -45,8 +46,8 @@ def api(path):
 
 
 def verify_repo():
-    require(git("remote", "get-url", "origin") == ORIGIN and
-            git("remote", "get-url", "--push", "origin") == ORIGIN,
+    require(git("remote", "get-url", "--all", "origin") == ORIGIN and
+            git("remote", "get-url", "--push", "--all", "origin") == ORIGIN,
             "Expected the SmoothLite fork on origin for both fetch and push.")
     require(re.fullmatch(r"\d+\.\d+\.\d+", VERSION), "Use a numeric release version.")
     print(f"SmoothLite {TAG} | {git('rev-parse', '--short', 'HEAD')}")
@@ -56,7 +57,8 @@ def verify_repo():
 
 def remote_git(*args):
     # Use the same GitHub CLI identity for Git and releases. No stored token or global changes.
-    return git("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", *args)
+    return git("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+               "-c", "push.followTags=false", *args)
 
 
 def online_check():
@@ -77,12 +79,14 @@ def online_check():
 def cargo(*args):
     scratch = CACHE / "temp"
     scratch.mkdir(parents=True, exist_ok=True)
-    os.environ.update(TEMP=str(scratch), TMP=str(scratch))
-    os.environ["CARGO_TARGET_DIR"] = str(CACHE)
+    env = dict(os.environ, TEMP=str(scratch), TMP=str(scratch), CARGO_TARGET_DIR=str(CACHE))
     home = str(Path.home())
-    os.environ["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(
         "--remap-path-prefix=" + p + "=build" for p in (home, home.replace("\\", "/")))
-    run("cargo", *args, "--locked", "--offline", stream=True, timeout=3600)
+    # The invalid-update test reaches the config backup before rejecting its fake executable.
+    with tempfile.TemporaryDirectory(dir=scratch, prefix="smooth-home-") as data:
+        env["SMOOTH_HOME"] = data
+        run("cargo", *args, "--locked", "--offline", stream=True, timeout=3600, env=env)
 
 
 def test():
@@ -160,6 +164,18 @@ def verify_assets(release, sums):
             "GitHub has not finished processing release assets.")
 
 
+def check_unused_version():
+    require(not remote_git("ls-remote", "--tags", "origin", "refs/tags/" + TAG), "Tag already exists.")
+    # A previous interrupted upload can leave a draft without a Git tag.
+    page = 1
+    while True:
+        releases = api(f"releases?per_page=100&page={page}")
+        require(all(r["tag_name"] != TAG for r in releases), "Release or draft already exists.")
+        if len(releases) < 100:
+            return
+        page += 1
+
+
 def publish(notes, confirmed):
     require(confirmed == TAG, f"Specify --confirm {TAG} only after release approval.")
     require(git("branch", "--show-current") == "main", "Publish from main.")
@@ -176,7 +192,7 @@ def publish(notes, confirmed):
     require(tuple(map(int, VERSION.split("."))) >
             tuple(map(int, latest["tag_name"].removeprefix("v").split("."))),
             "Version is already released or older than Latest.")
-    require(not remote_git("ls-remote", "--tags", "origin", "refs/tags/" + TAG), "Tag already exists.")
+    check_unused_version()
     require(clean_head() == head, "HEAD changed during checks.")
     if remote != head:
         git("merge-base", "--is-ancestor", remote, head)
@@ -188,10 +204,17 @@ def publish(notes, confirmed):
         f"SmoothLite {VERSION}", "--notes-file", notes, out / EXE, out / ARCHIVE, timeout=600)
     draft = json.loads(run(*gh, "view", TAG, *repo, "--json", "databaseId,isDraft,targetCommitish"))
     require(draft["isDraft"] and draft["targetCommitish"] == head, "Review the draft manually.")
-    verify_assets(api(f"releases/{draft['databaseId']}"), sums)
+    uploaded = api(f"releases/{draft['databaseId']}")
+    require(uploaded["draft"] and not uploaded["prerelease"] and uploaded["tag_name"] == TAG
+            and uploaded["target_commitish"] == head, "Unexpected draft metadata.")
+    verify_assets(uploaded, sums)
+    require(not remote_git("ls-remote", "--tags", "origin", "refs/tags/" + TAG),
+            "Tag appeared during upload. Inspect the draft.")
     run(*gh, "edit", TAG, *repo, "--draft=false", "--latest")
     live = api("releases/latest")
-    require(live["tag_name"] == TAG and not live["prerelease"], "Verify the Latest release.")
+    require(live["id"] == draft["databaseId"] and live["tag_name"] == TAG and
+            not live["draft"] and not live["prerelease"], "Verify the Latest release.")
+    require(api(f"commits/{TAG}")["sha"] == head, "Published tag points at a different commit.")
     verify_assets(live, sums)
     print(live["html_url"])
 

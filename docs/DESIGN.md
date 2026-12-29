@@ -1,6 +1,29 @@
-# How Smooth works
+# How SmoothLite works
 
-This is the map: what the parts are, which rules hold them together, and the reasons that cannot be read from the code.
+SmoothLite builds on Smooth 0.6.0. The fork-specific status below takes precedence over inherited architecture notes. See the [local workflow](../tools/WORKFLOW.md) for verification and releases.
+
+## Feature status at 0.6.5
+
+These are source and sample-render findings. The last column needs separate desktop verification or further work.
+
+| Area | Implemented | Limits and checks |
+| --- | --- | --- |
+| Taskbar | Per-display overlays, Explorer hide/restore and a detached watcher. Lock defaults on. Unlock enables drag, zones, spacing, app icon size and per-widget colour, corners, tint and outline. | Layout is shared. Test mixed DPI, reconnects and recovery. Undo covers up to 16 in-session layout/style snapshots and clears on lock. Pins and general settings are outside its scope. |
+| Settings | The sidebar and editor group Appearance, Functionality, Features and System. Full Settings is available while locked. The sample strip previews presets, type and motion. | Direct edits can take effect immediately. The strip approximates glass. Check keyboard access, scroll cues and dim helper text. Some new strings bypass localization. |
+| Motion and placement | Wave, Slide, Fade and Zoom, Windows animation preference, panel anchors and an entrance delay for flyouts. Start uses the centre of its display. | Centred sheets bypass the reveal delay. Test rapid reversals, top and bottom edges, reduced motion and focus across displays. |
+| Tray | Five-column maximum overflow, owner count, Pin/Flyout/Alert, registration refresh, forwarded clicks and a management list. | Multiple icons can share an owner. Check real third-party menus, elevated apps and refresh on each screen. See [diagnostics](#notification-area-icons). |
+| Start | Search, adjustable dimensions, 4–8 columns, 20–40 px icons, folders, recent files, app list, Windows tools and conditional Hibernate. | Windows export depends on OS support. Import flattens native folders and merges unique IDs ahead of existing pins. Check local folders and order after repeated imports. Sample app icons can fall back to blank document glyphs. |
+| Clock and controls | Independent monthly calendar with events. Quick controls include configurable shortcuts, audio devices, expanding mixer, network, Bluetooth, power and display brightness. | Battery and display controls depend on hardware. Check a desktop without a battery, a long session list, month navigation and small work areas. |
+| Widgets | Two-line traffic rates, CPU, RAM, disk, AI limits, visibility options, custom icons and Steam fallback. The fork disables Codex activity at config load. | Check long values and disabled integration activity. Keep usage limits independent of activity tracking. |
+
+## Priorities for review
+
+1. **Recovery first.** Prove startup readiness, prevent competing installs and make rollback preserve configuration. Test the existing watcher before considering extra recovery machinery. Remove the unused `RestartExplorer` action and its termination handler together. Tray refresh already requests registration without restarting Explorer.
+2. **Desktop reliability.** Exercise tray callbacks, popup timing, keyboard focus, mixed scaling and accessibility. Measure idle CPU/GPU, memory and wakeups with hidden widgets, auto-hide and reduced motion before adding OLED options. Improve sample icon fidelity and reuse shared panel styles.
+3. **Editing clarity.** Compare a temporary unlocked indicator and drag handles, setting search and per-section reset with undo. Consider favourites, recent changes and shortcut remapping only after observing navigation problems.
+4. **Portable layouts.** Design versioned backup and restore with a preview and sensitive fields excluded from exports. Use this foundation for optional profiles and display overrides with a safe fallback when hardware changes.
+
+These are candidates for planning. No release scope is implied.
 
 ## Rules
 
@@ -203,6 +226,8 @@ The live picture is moved, not registered again, or it would blink with every st
 
 ## Notification-area icons
 
+The overflow count uses distinct owners of usable overflow icons. A running process alone does not establish that it registered an icon. In **Manage tray icons**, check registered versus usable, hidden state and missing images before refreshing. Refresh asks owners to register again. A missing match can also mean a missed registration. The iCloud hint matches a tooltip, key or transient owner PID on open or refresh. It can miss aliases or pick the first of several matches. Avoid persistent process inventories or logging icon text.
+
 Programs send their icons to the window of class `Shell_TrayWnd`. Smooth has one of the same name in front of Explorer's, reads each request, and
 passes it on unchanged, so Explorer stays up to date and takes over without a gap when Smooth ends. The layout of those requests is
 not documented by Microsoft; the notes of the [ManagedShell](https://github.com/cairoshell/ManagedShell) project (Apache-2.0) were the source.
@@ -241,30 +266,22 @@ process means nothing. An app counts as gone when its entry is, and only then do
 
 ## Updating
 
-`shell/update.rs` does it, `core/release.rs` reads what GitHub says. Smooth looks for a new version 40 seconds after it starts and every six hours, and tells about each
-version once. It never installs anything by itself.
+The fork disables automatic checks in `crates/shell/src/lite.rs`. A manual check reads Latest from DA-ASH0/SmoothLite. `crates/core/src/release.rs` checks the stable numeric version, fork URL prefixes, size (1 byte through 64 MiB) and SHA-256 metadata for `SmoothLite.exe`. The shell offers only newer versions. A missing response can trigger a local GitHub CLI fallback.
 
-A release counts if it is neither a draft nor a preview, its number is higher, and it has a file `smooth.exe` in this repository with a
-SHA-256 sum. The sum is the one GitHub works out for every uploaded file, and nothing is run before it matches. It guards against a broken download, not
-against somebody who can publish releases here; that would take a signature.
+After confirmation, `crates/shell/src/update.rs` verifies length and digest before executing the download. The unsigned executable and digest depend on the same publishing account. Independent signature verification would require a separate trust anchor.
 
-A running program cannot be overwritten, but it can be renamed. So:
+### Handover and failure cases
 
-1. The download goes next to the program as `smooth.new.exe`, and has to answer `--version` with `Smooth x.y.z`, the version it was announced as.
-   A file for another processor, or one that a virus scanner took away, fails here, while nothing has changed yet.
-2. The program is renamed to `smooth.old.exe`, the new one to `smooth.exe`.
-3. `smooth.old.exe --handover` waits for the running copy to end, starts the new one and watches it for 20 seconds. If it ends badly or has no
-   windows by then, the names are changed back, the old version starts, and says what happened.
-4. The new copy deletes `smooth.old.exe` once that is over.
+1. Copy an existing config to `config.before-X.Y.Z.bak`. Write the sibling `SmoothLite.new.exe`, flush and require the exact `--version` response `SmoothLite X.Y.Z`.
+2. Rename the running binary to `SmoothLite.old.exe`, promote the new one and start the old file with `--handover`. Rename and spawn errors have best-effort recovery.
+3. Wait up to 20 seconds for the original process. A timeout returns after the swap. Otherwise start the promoted executable. A spawn failure or early unsuccessful exit attempts binary rollback. A successful exit or survival for 20 seconds counts as success even without a window. A hung launch can therefore pass.
+4. Normal startup schedules cleanup of the old and staged files. A failed launch does not automatically restore the config. A retry of the same version can overwrite its backup.
 
-So two things have to stay as they are, because older versions rely on them: the name of the file in a release, and the answer to `--version`.
-
-GitHub answers “not found” for a repository that is not public. In that case Smooth asks `gh`, GitHub's own command line tool, if it is installed;
-it signs in by itself, and Smooth never sees a token.
+The app mutex is per data directory. The installer checks for running copies and the UI blocks repeated downloads while busy. Neither is a shared installation lock. Future validation should cover concurrent operations, failed backup, rename failure, a stalled launch and configuration migration. Preserve the asset name and version response for earlier clients.
 
 ## Files
 
-In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
+In `%LOCALAPPDATA%\SmoothLite` (or the folder in `SMOOTH_HOME`):
 
 | | |
 |---|---|
@@ -277,11 +294,11 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `claude.json` | the last plan limits Claude Code reported |
 | `crash.txt` | the last panic, if there was one; it is not sent anywhere |
 
-Every file is written next to the old one and then swapped in, so a power cut leaves either the old or the new version.
+The shared store uses atomic replacement. Configuration backups and executable handover are separate operations.
 
 ## Trying things
 
-- `smooth --try` starts beside the taskbar and takes no keys.
+- Use the off-screen renderer for development. `--try` starts a live shell and is outside routine testing.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
   `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
