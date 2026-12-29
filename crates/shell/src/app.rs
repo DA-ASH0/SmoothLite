@@ -1743,6 +1743,7 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
+                self.st.folder_target = None;
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));
@@ -1765,6 +1766,7 @@ impl App {
                 let _ = self.to.power.send(power::Pick::Refresh);
                 let _ = self.to.light.send(power::Cmd::Refresh);
                 match q {
+                    Quick::Tray => self.st.icloud_pids = tray::icloud_pids(),
                     Quick::Wifi | Quick::Bluetooth => {
                         self.forget_password();
                         self.after(Tick::Rescan, 0);

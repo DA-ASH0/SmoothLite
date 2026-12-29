@@ -34,7 +34,7 @@ impl App {
     }
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
-        if at.slot == Slot::Menu {
+        if at.slot == Slot::Menu && !matches!(&a, Act::Adjust(_)) {
             self.close_menu();
         }
         match a {
@@ -85,9 +85,14 @@ impl App {
                 let mut v = crate::views::start::pinned(&self.st);
                 v.retain(|p| *p != id);
                 if on {
-                    v.push(id);
+                    v.push(id.clone());
                 }
-                self.set(|c| c.bar.start_pins = Some(v));
+                self.set(|c| {
+                    if !on {
+                        c.look.folders.remove(&id);
+                    }
+                    c.bar.start_pins = Some(v);
+                });
             }
             Act::Uninstall(id) => {
                 self.expect();
@@ -379,7 +384,20 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.weather.town = Some(t));
             }
-            Act::Set(f) => self.set(|c| f(c)),
+            Act::Set(f) | Act::Adjust(f) => self.set(|c| f(c)),
+            Act::NewFolder(id) => {
+                self.st.drafts.insert(Field::Search, TextBox::default());
+                self.st.drafts.insert(Field::FolderName, TextBox::default());
+                self.st.folder_target = Some(id);
+                self.set_field(Some(Field::FolderName));
+                self.dirty |= topic::VIEW | topic::SEARCH | topic::EDIT;
+            }
+            Act::RefreshTray => {
+                self.st.icloud_pids = tray::icloud_pids();
+                self.dirty |= topic::TRAY;
+                tray::refresh();
+                self.say("Tray icons", "Asked apps to register their icons again");
+            }
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());
@@ -534,6 +552,18 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
+            Field::FolderName => {
+                let name: String = text.chars().filter(|c| !c.is_control()).take(32).collect();
+                if let Some(id) = self.st.folder_target.take() {
+                    if !name.is_empty() {
+                        let pins = crate::views::start::pinned(&self.st);
+                        self.set(|c| crate::views::start::assign(c, &pins, &id, &name));
+                    }
+                }
+                clear(self);
+                self.set_field(Some(Field::Search));
+                self.dirty |= topic::VIEW;
+            }
             Field::Search | Field::Filter | Field::Clips => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();

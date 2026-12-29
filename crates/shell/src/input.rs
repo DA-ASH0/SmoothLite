@@ -387,7 +387,15 @@ impl App {
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
-                self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+                self.open_menu(
+                    What::Menu(match slot {
+                        Slot::Bar(i) => Menu::EditBar(i),
+                        _ => Menu::Bar,
+                    }),
+                    self.screens[n].m.id,
+                    x,
+                    y,
+                );
             } else {
                 self.set_field(self.home_field());
             }
@@ -480,6 +488,7 @@ impl App {
                             self.dirty |= topic::SEARCH;
                         }
                         let act = match (&spot.alt, slot) {
+                            (Act::None, Slot::Bar(i)) => Act::Open(What::Menu(Menu::EditBar(i))),
                             (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
                             (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
                                 let Some(icon) = self.st.tray.get(*i) else { return };
@@ -682,6 +691,7 @@ impl App {
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
         match self.panel()? {
+            What::Start if self.st.folder_target.is_some() => Some(Field::FolderName),
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             _ => None,
@@ -842,6 +852,11 @@ impl App {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
+                    }
+                    Some(Field::FolderName) => {
+                        self.st.folder_target = None;
+                        self.set_field(Some(Field::Search));
+                        self.dirty |= topic::VIEW;
                     }
                     Some(Field::WifiPassword) => {
                         self.set_field(None);

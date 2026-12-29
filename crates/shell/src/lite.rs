@@ -53,7 +53,15 @@ pub fn config(dir: &Path) -> Config {
         c.look.preview02 = true;
         c.general.replace_taskbar = true;
     }
-    if first || migrate {
+    let upgrade = !c.look.preview04;
+    if upgrade {
+        c.look.preview04 = true;
+        // Move automatically collected icons to overflow. Keep deliberate pins.
+        if c.look.auto_tray && c.look.tray_limit == 255 {
+            c.look.auto_tray = false;
+        }
+    }
+    if first || migrate || upgrade {
         let _ = c.save(&path);
     }
     c

@@ -107,7 +107,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tab = Tab::Notes;
             What::Home
         }
-        "start" => What::Start,
+        "start" => {
+            if let Some(id) = crate::views::start::pinned(st).last() {
+                st.cfg.look.folders.insert(id.clone(), "Tools".into());
+            }
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
@@ -200,6 +205,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     st.cfg.bar.toggle_tray_pin(id);
                 }
             }
+            if name == "lite-tray" && !st.tray.is_empty() {
+                st.cfg.bar.tray_pins.clear();
+                st.cfg.look.auto_tray = false;
+                let count = st.tray.len();
+                for n in count..13 {
+                    let mut t = st.tray[n % count].clone();
+                    t.hwnd = -(n as isize) - 1;
+                    t.pin_key = format!("example{n}");
+                    let p = t.image.as_ref().unwrap();
+                    st.icons.borrow_mut().insert(format!("tray:{n}"), Some(Bitmap::new(p.w, p.h, p.bgra.clone())));
+                    st.tray.push(t);
+                }
+            }
             match name {
                 "lite-tray" => What::Quick(Quick::Overflow),
                 "lite-bar" => {
@@ -239,6 +257,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "system-tools" => What::Menu(Menu::SystemTools),
+        "edit-bar" => What::Menu(Menu::EditBar(Island::Apps)),
+        "layout-start" => What::Menu(Menu::Layout),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),

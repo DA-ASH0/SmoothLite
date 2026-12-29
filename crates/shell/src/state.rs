@@ -63,6 +63,11 @@ pub enum Quick {
 pub enum Menu {
     App(String),
     StartApp(String),
+    SystemTools,
+    EditBar(Island),
+    Widgets,
+    Layout,
+    Folder(String, usize),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
@@ -104,6 +109,7 @@ pub enum Tab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
+    FolderName,
     Search,
     Todo,
     Agenda,
@@ -229,6 +235,9 @@ pub enum Act {
     Copy(String),
     Town(Town),
     Set(Change),
+    Adjust(Change),
+    NewFolder(String),
+    RefreshTray,
     Autostart(bool),
     Claude(Claude),
     /// Ask for a new version now.
@@ -384,6 +393,8 @@ pub struct State {
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
+    pub icloud_pids: Option<Vec<u32>>,
+    pub folder_target: Option<String>,
     pub mixer: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
@@ -479,6 +490,8 @@ impl State {
             cover: None,
             levels: Default::default(),
             sound: Default::default(),
+            icloud_pids: None,
+            folder_target: None,
             mixer: false,
             net: Default::default(),
             battery: None,

@@ -46,7 +46,7 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    if matches!(w, What::Quick(Quick::Overflow)) || st.cfg.bar.floating_panels || st.cfg.look.hide_pill && panel_owner(w) == Some(Island::Pill) {
+    if matches!(w, What::Start | What::Quick(Quick::Overflow)) || st.cfg.bar.floating_panels || st.cfg.look.hide_pill && panel_owner(w) == Some(Island::Pill) {
         None
     } else {
         panel_owner(w)
@@ -63,7 +63,7 @@ pub fn panel_owner(w: &What) -> Option<Island> {
     }
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
+    matches!(w, What::Start | What::Settings(_) | What::Welcome(_) | What::Switcher)
 }
 
 /// How much of the bar a screen shows.
@@ -1013,7 +1013,9 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
-            for what in [What::Start, What::Home, What::Clips, What::Code, What::Shot, What::Update] {
+            assert!(in_the_middle(&What::Start));
+            assert_eq!(grows_from(&st, &What::Start), None);
+            for what in [What::Home, What::Clips, What::Code, What::Shot, What::Update] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
