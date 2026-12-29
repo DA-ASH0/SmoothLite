@@ -162,7 +162,11 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             false
         }),
         ADD | MODIFY => {
-            if r.what == MODIFY && at.is_none() {
+            // An app may have registered with Explorer before this listener existed.
+            // A complete update is enough to reconstruct the icon. Partial updates
+            // still fail, so the owner can fall back to a real ADD.
+            let required = NIF_MESSAGE.0 | NIF_ICON.0;
+            if r.what == MODIFY && at.is_none() && (r.hwnd == 0 || r.flags & required != required || r.callback == 0 || r.hicon == 0) {
                 return None;
             }
             let i = at.unwrap_or_else(|| {
@@ -481,6 +485,37 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
+/// Only on demand in the tray manager. Keep matching PIDs in memory, never save names or paths.
+pub fn icloud_pids() -> Option<Vec<u32>> {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut ok = Process32FirstW(snap, &mut entry).is_ok();
+        let mut found = ok.then(Vec::new);
+        while ok {
+            if text(&entry.szExeFile).to_ascii_lowercase().starts_with("icloud") {
+                if let Some(ids) = found.as_mut() {
+                    ids.push(entry.th32ProcessID);
+                }
+            }
+            ok = Process32NextW(snap, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snap);
+        found
+    }
+}
+/// Ask notification owners to re-register without restarting Explorer.
+pub fn refresh() {
+    if WINDOW.load(Relaxed) != 0 {
+        crate::util::thread("tray-refresh", move || unsafe {
+            let msg = RegisterWindowMessageW(w!("TaskbarCreated"));
+            if msg != 0 {
+                let _ = SendNotifyMessageW(HWND_BROADCAST, msg, WPARAM(0), LPARAM(0));
+            }
+        });
+    }
+}
 /// Start collecting icons. Programs are asked to send theirs again.
 pub fn start(post: Post<Event>) {
     if WINDOW.load(Relaxed) != 0 {
@@ -606,6 +641,16 @@ mod tests {
             b[8 + 24 + i * 2..][..2].copy_from_slice(&u.to_le_bytes());
         }
         b
+    }
+    #[test]
+    fn recovers_complete_modification_only_once() {
+        let mut r = parse(&wire(MODIFY, 7, NIF_ICON.0 | NIF_MESSAGE.0, "")).unwrap();
+        r.hicon = 5;
+        let mut list = vec![];
+        assert_eq!(apply(&mut list, &r, |_| None, drop), Some(true));
+        r.what = ADD;
+        apply(&mut list, &r, |_| None, drop);
+        assert_eq!(list.len(), 1);
     }
     #[test]
     fn life_of_an_icon() {
