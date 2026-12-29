@@ -212,6 +212,8 @@ pub struct Look {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
+    /// Protect on-bar editing and drag gestures. Explicit settings remain accessible.
+    pub locked: bool,
     pub edge: Edge,
     pub order: Vec<Island>,
     pub all_screens: bool,
@@ -397,6 +399,7 @@ impl Default for Bar {
     fn default() -> Self {
         use Island::*;
         Self {
+            locked: true,
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
