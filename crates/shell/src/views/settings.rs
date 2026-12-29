@@ -613,7 +613,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::About => {
             l.section(smooth_core::APP);
-            l.button("Smooth Lite 0.6.3", "DA-ASH0/SmoothLite on GitHub", "Check for updates", Act::Open(What::Update));
+            l.button(concat!("Smooth Lite ", env!("CARGO_PKG_VERSION")), "DA-ASH0/SmoothLite on GitHub", "Check for updates", Act::Open(What::Update));
             l.note("Only stable releases of this fork are eligible. Choose Update to install and restart Smooth Lite.");
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);

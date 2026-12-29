@@ -1,12 +1,15 @@
 //! Right-click menus.
+use super::settings::island_name;
 use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_core::config::{Config, Edge, Island};
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
+use std::rc::Rc;
 
 struct Item {
     glyph: char,
@@ -32,7 +35,209 @@ pub fn question(st: &State, id: &str) -> String {
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
+    let menu = |m| Act::Open(What::Menu(m));
+    let adjust = |label: &str, f: Change| i(g::EDIT, label, Act::Adjust(f));
+    let toggle = |label: &str, on: bool, f: Change| i(if on { g::CHECK } else { NONE }, &format!("{label}    {}", if on { "On" } else { "Off" }), Act::Adjust(f));
     match m {
+        Menu::SystemTools => {
+            let link = |gl, label, path: &str| i(gl, label, Act::Url(path.into()));
+            vec![
+                i(g::EDIT, "Edit taskbar", menu(Menu::EditBar(Island::Apps))),
+                i(g::APPS, "Add or remove widgets", menu(Menu::Widgets)),
+                i(g::PIN, "Manage tray icons", Act::Open(What::Quick(Quick::Tray))),
+                i(g::SETTINGS, "SmoothLite settings", Act::Open(What::Settings(Page::General))),
+                i(g::DOWNLOAD, "Check for updates", Act::Open(What::Update)),
+                None,
+                link(g::SPEED, "Task Manager", "taskmgr.exe"),
+                link(g::SETTINGS, "Control Panel", "control.exe"),
+                link(g::SETTINGS, "Windows Settings", "ms-settings:"),
+                link(g::FOLDER, "File Explorer", "explorer.exe"),
+                link(g::WINDOW, "Windows Terminal", "wt.exe"),
+                link(g::APPS, "Installed apps", "ms-settings:appsfeatures"),
+                link(g::WINDOW, "Device Manager", "devmgmt.msc"),
+                link(g::GLOBE, "Network connections", "ms-settings:network"),
+                link(g::WINDOW, "Display settings", "ms-settings:display"),
+                link(g::POWER, "Power options", "ms-settings:powersleep"),
+                None,
+                i(g::POWER, "Power and sign out", menu(Menu::Power)),
+            ]
+        }
+        Menu::EditBar(which) => {
+            let k = *which;
+            let l = &st.cfg.look;
+            let f = l.finish.get(&k).copied().unwrap_or_default();
+            let zone = ["Left", "Centre", "Right"][l.zone(k) as usize];
+            let mut rows = vec![i(QUESTION, island_name(k), Act::None)];
+            if k == Island::Tray {
+                rows.push(i(g::PIN, "Manage tray icons", Act::Open(What::Quick(Quick::Tray))));
+                rows.push(toggle(
+                    "Pin new icons automatically",
+                    l.auto_tray,
+                    Rc::new(|c| {
+                        c.look.auto_tray ^= true;
+                        if c.look.auto_tray {
+                            c.look.tray_limit = 255;
+                        }
+                    }),
+                ));
+                rows.push(i(g::REFRESH, "Refresh tray icons", Act::RefreshTray));
+            }
+            if k == Island::Apps {
+                rows.push(adjust(&format!("App icons    {} px", st.cfg.bar.icon_size), Rc::new(|c| c.bar.icon_size = if c.bar.icon_size >= 32. { 18. } else { c.bar.icon_size + 2. })));
+                rows.push(toggle("Magnify on hover", st.cfg.bar.magnify, Rc::new(|c| c.bar.magnify ^= true)));
+            }
+            for (name, delta) in [("Move left", -1isize), ("Move right", 1)] {
+                rows.push(adjust(
+                    name,
+                    Rc::new(move |c| {
+                        let z = c.look.zone(k);
+                        let order = &mut c.bar.order;
+                        if let Some(at) = order.iter().position(|v| *v == k) {
+                            let mut j = at as isize + delta;
+                            while let Some(&next) = order.get(j as usize) {
+                                if c.look.zone(next) == z && !(next == Island::Pill && c.look.hide_pill) {
+                                    order.swap(at, j as usize);
+                                    break;
+                                }
+                                j += delta;
+                            }
+                        }
+                    }),
+                ));
+            }
+            rows.push(adjust(
+                &format!("Alignment    {zone}"),
+                Rc::new(move |c| {
+                    let z = c.look.zone(k);
+                    c.look.zones = true;
+                    c.look.align.insert(k, (z + 1) % 3);
+                }),
+            ));
+            rows.push(adjust(
+                &format!("Colour    {}", ["Auto", "Accent", "Ice", "Iris"][f.color.min(3) as usize]),
+                Rc::new(move |c| c.look.finish.entry(k).or_default().color = (f.color.min(3) + 1) % 4),
+            ));
+            rows.push(adjust(
+                &format!(
+                    "Corners    {}",
+                    match f.radius {
+                        0 => "Square",
+                        255 => "Round",
+                        _ => "Soft",
+                    }
+                ),
+                Rc::new(move |c| {
+                    c.look.finish.entry(k).or_default().radius = match f.radius {
+                        0 => 10,
+                        10 => 255,
+                        _ => 0,
+                    }
+                }),
+            ));
+            rows.push(adjust(
+                &format!("Tint    {}", if f.opacity == 0 { "Auto".into() } else { format!("{}%", f.opacity) }),
+                Rc::new(move |c| {
+                    c.look.finish.entry(k).or_default().opacity = match f.opacity {
+                        0 => 40,
+                        40 => 70,
+                        70 => 95,
+                        _ => 0,
+                    }
+                }),
+            ));
+            rows.push(adjust(
+                "Reset widget style",
+                Rc::new(move |c| {
+                    c.look.finish.remove(&k);
+                }),
+            ));
+            if !matches!(k, Island::Status | Island::Apps) {
+                rows.push(i(g::HIDE, "Hide this widget", Act::Set(Rc::new(move |c| if k == Island::Pill { c.look.hide_pill = true } else { c.bar.order.retain(|v| *v != k) }))));
+            }
+            rows.extend([
+                None,
+                i(g::APPS, "Add or remove widgets", menu(Menu::Widgets)),
+                adjust(&format!("Spacing    {} px", l.gap), Rc::new(|c| c.look.gap = if c.look.gap >= 16 { 0 } else { c.look.gap + 2 })),
+                toggle("Top of screen", st.cfg.bar.edge == Edge::Top, Rc::new(|c| c.bar.edge = if c.bar.edge == Edge::Top { Edge::Bottom } else { Edge::Top })),
+                i(g::SETTINGS, "More options", menu(Menu::Bar)),
+            ]);
+            rows
+        }
+        Menu::Widgets => {
+            let mut rows = vec![i(QUESTION, "Show on taskbar", Act::None)];
+            for &k in Island::ALL {
+                if matches!(k, Island::Apps | Island::Status) {
+                    continue;
+                }
+                let on = st.cfg.bar.order.contains(&k) && !(k == Island::Pill && st.cfg.look.hide_pill);
+                rows.push(toggle(
+                    island_name(k),
+                    on,
+                    Rc::new(move |c| {
+                        if k == Island::Pill {
+                            c.look.hide_pill = on;
+                        } else if on {
+                            c.bar.order.retain(|v| *v != k);
+                        } else {
+                            c.bar.order.push(k);
+                        }
+                    }),
+                ));
+            }
+            rows
+        }
+        Menu::Layout => {
+            let l = &st.cfg.look;
+            let mut rows = vec![i(QUESTION, &format!("Start    {} × {}", l.start_width, l.start_height), Act::None)];
+            for (label, wide, d) in [("Wider", true, 60), ("Narrower", true, -60), ("Taller", false, 60), ("Shorter", false, -60)] {
+                rows.push(adjust(
+                    label,
+                    Rc::new(move |c| {
+                        let v = if wide { &mut c.look.start_width } else { &mut c.look.start_height };
+                        *v = v.saturating_add_signed(d);
+                    }),
+                ));
+            }
+            rows.extend([
+                adjust(&format!("Columns    {}", l.start_cols), Rc::new(|c| c.look.start_cols = if c.look.start_cols >= 8 { 4 } else { c.look.start_cols + 1 })),
+                adjust(&format!("Icon size    {} px", l.start_icon), Rc::new(|c| c.look.start_icon = if c.look.start_icon >= 40 { 20 } else { c.look.start_icon + 4 })),
+                toggle("Recent files", st.cfg.search.recent, Rc::new(|c| c.search.recent ^= true)),
+                toggle("All apps", st.cfg.search.all_apps, Rc::new(|c| c.search.all_apps ^= true)),
+                i(g::PIN, "Import Windows pins", Act::ImportPins),
+                adjust(
+                    "Reset size and grid",
+                    Rc::new(|c| {
+                        c.look.start_width = 640;
+                        c.look.start_height = 680;
+                        c.look.start_cols = 6;
+                        c.look.start_icon = 28;
+                    }),
+                ),
+            ]);
+            rows
+        }
+        Menu::Folder(id, page) => {
+            let mut rows = vec![i(g::ADD, "New folder…", Act::NewFolder(id.clone()))];
+            let groups = super::start::groups(st);
+            let assign = |name: String| {
+                let id = id.clone();
+                let pins = super::start::pinned(st);
+                Act::Set(Rc::new(move |c: &mut Config| super::start::assign(c, &pins, &id, &name)))
+            };
+            if st.cfg.look.folders.contains_key(id) {
+                rows.push(i(g::PIN, "Move to Pinned", assign(String::new())));
+            }
+            for name in groups.keys().skip(page * 8).take(8) {
+                rows.push(i(g::FOLDER, name, assign(name.clone())));
+            }
+            if *page > 0 {
+                rows.push(i(g::UP, "Previous folders", menu(Menu::Folder(id.clone(), page - 1))));
+            }
+            if groups.len() > (page + 1) * 8 {
+                rows.push(i(g::DOWN, "More folders", menu(Menu::Folder(id.clone(), page + 1))));
+            }
+            rows
+        }
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, monitor).len();
@@ -55,6 +260,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
             v.push(if st.cfg.bar.icons.contains_key(id) { i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())) } else { i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())) });
+            v.push(i(g::EDIT, "Edit taskbar", menu(Menu::EditBar(Island::Apps))));
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
             if open {
                 v.push(None);
@@ -69,6 +275,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::StartApp(id) => {
             let [run, pins, gone] = search::with_app(st, id);
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
+            v.push(i(g::FOLDER, "Move to folder", menu(Menu::Folder(id.clone(), 0))));
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
@@ -92,6 +299,8 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
             }
             v.extend([
+                i(g::APPS, "Add or remove widgets", menu(Menu::Widgets)),
+                i(g::PIN, "Manage tray icons", Act::Open(What::Quick(Quick::Tray))),
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
                 None,

@@ -72,7 +72,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
-        s.alt = Act::Open(What::Menu(Menu::Bar));
+        s.alt = Act::Open(What::Menu(Menu::EditBar(i)));
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
@@ -290,6 +290,7 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
             ui.center(&n.to_string(), rect(q.x + 21., q.y, 26., q.h), 12., 600, ui.c.accent);
             let label = format!("{} background apps, {} icons", n, hidden.len());
             let s = ui.spot(q, &label, 11., Act::Toggle(What::Quick(Quick::Overflow)));
+            s.alt = Act::Open(What::Menu(Menu::EditBar(Island::Tray)));
             s.tip = Some(label);
         });
     }
@@ -318,7 +319,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let r = rect(from, 4.0, f.x - from, f.h - 8.0);
                 if let Some(ui) = &mut f.ui {
                     let s = ui.spot(r, label, 16.0, act);
-                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.alt = Act::Open(What::Menu(Menu::EditBar(i)));
                     s.detail = detail;
                 }
             };
@@ -520,7 +521,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         let a = r.center(36.0, 32.0);
         ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
-        s.alt = Act::Open(What::Menu(Menu::Power));
+        s.alt = Act::Open(What::Menu(Menu::SystemTools));
         s.pic = Some(START.into());
     });
     let tasks = st.tasks_on(ctx.monitor);

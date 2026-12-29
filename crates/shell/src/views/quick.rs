@@ -15,10 +15,13 @@ fn tray(st: &State) -> Vec<usize> {
     st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
 }
 
+fn registered(st: &State) -> Vec<usize> {
+    st.tray.iter().enumerate().filter(|(_, t)| !t.of_windows()).map(|(i, _)| i).collect()
+}
 fn tray_label(st: &State, i: usize) -> String {
     let tip = &st.tray[i].tip;
     if tip.is_empty() {
-        tr("App in the background").to_string()
+        st.tray[i].pin_key.strip_prefix("app:").and_then(|key| key.rsplit_once(':')).map(|(name, _)| name.to_string()).unwrap_or_else(|| tr("App in the background").to_string())
     } else {
         tip.replace(['\r', '\n'], " ")
     }
@@ -63,7 +66,7 @@ pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
     s.alt = Act::TrayMenu(i);
     s.tip = Some(tip);
-    ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
+    ui.picture(&IconRef::File(format!("tray:{i}")), q.center(if q.w > 40. { 20. } else { 16. }, if q.w > 40. { 20. } else { 16. }));
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     st.screens.iter().find(|s| s.monitor == ctx.monitor)
@@ -98,9 +101,9 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Overflow => {
             let n = super::bar::split_tray(st, ctx).1.len();
             let (cols, lines) = grid(n);
-            return (if n == 0 { 186. } else { cols as f32 * 40. + 20. }, (lines.min(8) as f32 * 40. + 20.).min(ctx.h - 24.));
+            return (if n == 0 { 186. } else { cols as f32 * 50. + 12. }, (lines.min(8) as f32 * 50. + 12.).min(ctx.h - 24.));
         }
-        Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
+        Quick::Tray => (PAD * 2.0 + 48.0 + 104. + registered(st).len().max(1) as f32 * 46.0).min(620.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
@@ -113,18 +116,36 @@ pub fn draw(ui: &mut Ui, q: Quick) {
         Quick::Main => main(ui, a),
         Quick::Calendar => super::home::clock_calendar(ui),
         Quick::Overflow => {
-            let a = ui.p.area().inset(10., 10.);
+            let a = ui.p.area().inset(6., 6.);
             let n = super::bar::split_tray(ui.st, ui.ctx).1.len();
             if n == 0 {
                 ui.center("No hidden icons", a, 13., 400, ui.c.dim);
             } else {
-                ui.out.body = Some((a, grid(n).1 as f32 * 40.));
+                ui.out.body = Some((a, grid(n).1 as f32 * 50.));
             }
         }
         Quick::Tray => {
             let mut a = a;
             head(ui, &mut a, tr("Show on the bar"), None);
-            let n = tray(ui.st).len();
+            let n = registered(ui.st).len();
+            let mut tools = a.cut_top(40.);
+            ui.button(tools.cut_left(148.).inset(2., 2.), Some(g::REFRESH), "Refresh icons", Kind::Normal, Act::RefreshTray);
+            ui.button(tools.inset(2., 2.), None, "Windows tray settings", Kind::Quiet, Act::Url("ms-settings:taskbar".into()));
+            let label = format!("{} registered  ·  {} usable  ·  Tray icons only", n, tray(ui.st).len());
+            ui.text(&label, a.cut_top(34.), 12., 400, ui.c.dim);
+            let cloud = ui.st.tray.iter().filter(|t| !t.of_windows()).find(|t| {
+                t.tip.to_ascii_lowercase().contains("icloud")
+                    || t.pin_key.starts_with("app:icloud")
+                    || ui.st.icloud_pids.as_ref().is_some_and(|ids| !ids.is_empty() && ids.contains(&smooth_platform::tray::owner_pid(t)))
+            });
+            let note = match cloud {
+                Some(t) if t.hidden => "iCloud hid its own icon",
+                Some(t) if t.image.is_none() => "iCloud registered without an icon image",
+                Some(_) => "iCloud icon available below",
+                None if ui.st.icloud_pids.as_ref().is_some_and(|ids| !ids.is_empty()) => "iCloud process detected · No matching tray icon",
+                _ => "Only apps that register icons can appear here",
+            };
+            ui.text(note, a.cut_top(30.), 12., 400, ui.c.dim);
             if n == 0 {
                 ui.center(tr("No tray icons"), a, 13.0, 400, ui.c.dim);
             } else {
@@ -434,14 +455,14 @@ pub fn body(ui: &mut Ui, q: Quick) {
             let items = super::bar::split_tray(st, ui.ctx).1;
             let cols = grid(items.len()).0;
             for row in items.chunks(cols) {
-                let r = a.cut_top(40.);
+                let r = a.cut_top(50.);
                 for (&i, tile) in row.iter().zip(r.columns(cols, 0.)) {
                     tray_icon(ui, i, tile.inset(2., 2.));
                 }
             }
         }
         Quick::Tray => {
-            for i in tray(st) {
+            for i in registered(st) {
                 let r = a.cut_top(46.0).inset(0.0, 2.0);
                 let key = st.tray[i].pin_key.clone();
                 let label = tray_label(st, i);
@@ -481,7 +502,11 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 let mut row = r.inset(12.0, 0.0);
                 ui.picture(&IconRef::File(format!("tray:{i}")), row.cut_left(22.0).center(16.0, 16.0));
                 row.cut_left(10.0);
-                ui.segments(row.cut_right(163.), &options);
+                if st.tray[i].available() {
+                    ui.segments(row.cut_right(163.), &options);
+                } else {
+                    ui.center(if st.tray[i].hidden { "Hidden by app" } else { "No icon image" }, row.cut_right(132.), 12., 500, c.dim);
+                }
                 ui.text(&label, row, 13.0, 500, c.text);
             }
         }
