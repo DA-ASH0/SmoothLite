@@ -39,8 +39,30 @@ fn trouble(st: &State, sh: &Shared) -> f32 {
     }
 }
 
+fn notes_release(u: &Update) -> Option<&Release> {
+    u.release.as_ref().filter(|_| u.stage == Stage::Rest)
+}
+
+pub fn status(st: &State) -> String {
+    let u = &st.update;
+    let own = Version::own();
+    match &u.stage {
+        Stage::Looking => tr("Looking for a new version…").into(),
+        Stage::Failed(_) if u.newer().is_some() => format!("Update stopped  ·  Still running {own}"),
+        Stage::Failed(_) => "Update check failed".into(),
+        Stage::Fetching(_) => "SmoothLite will restart after verification".into(),
+        Stage::Ready => "Restarting SmoothLite…".into(),
+        Stage::Rest if u.newer().is_some() => format!("Update available  ·  Installed {own}"),
+        Stage::Rest if u.release.is_none() => "No compatible stable release found".into(),
+        Stage::Rest => match u.looked {
+            Some(at) => format!("Up to date  ·  Checked at {}", st.clock(smooth_core::date::minutes(at))),
+            None => "Up to date".into(),
+        },
+    }
+}
+
 pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
-    let notes = st.update.release.as_ref().map_or(0.0, |r| places(sh, r, W - 2.0 * PAD).1);
+    let notes = notes_release(&st.update).map_or(0.0, |r| places(sh, r, W - 2.0 * PAD).1);
     let notes = if notes > 0.0 { notes.min(NOTES) + 16.0 } else { 0.0 };
     (W, (PAD + HEAD + notes + trouble(st, sh) + 18.0 + FOOT + PAD - 4.0).min(ctx.h - 24.0))
 }
@@ -51,20 +73,16 @@ pub fn draw(ui: &mut Ui) {
     let mut a = ui.p.area().inset(PAD, PAD);
     a.h += 4.0;
     let mut head = a.cut_top(HEAD);
-    ui.icon_button(rect(head.right() - 26.0, head.y - 4.0, 30.0, 30.0), g::CLOSE, tr("Close"), Act::Close);
+    let (glyph, action) = if u.busy() { (g::HIDE, "Hide progress. Update continues.") } else { (g::CLOSE, tr("Close")) };
+    ui.icon_button(rect(head.right() - 26.0, head.y - 4.0, 30.0, 30.0), glyph, action, Act::Close).tip = Some(action.into());
     head.cut_right(34.0);
     mark(ui, head.cut_left(40.0).center(38.0, 38.0));
     head.cut_left(14.0);
     let own = Version::own();
     let newer = u.newer().is_some();
-    let shown = u.release.as_ref().map_or(own, |r| r.version);
+    let shown = u.newer().map_or(own, |r| r.version);
     ui.text(&format!("{} {shown}", smooth_core::APP), rect(head.x, head.y + 1.0, head.w, 25.0), 19.0, 600, c.text);
-    let sub = match (&u.stage, newer) {
-        (_, true) => tr("You have {}").replace("{}", &own.to_string()),
-        (Stage::Looking, _) => tr("Looking for a new version…").into(),
-        _ if u.release.is_none() => "No compatible release available".into(),
-        _ => tr("This is the newest version").into(),
-    };
+    let sub = status(st);
     ui.text(&sub, rect(head.x, head.y + 26.0, head.w, 18.0), 12.5, 400, c.dim);
 
     let mut foot = a.cut_bottom(FOOT);
@@ -73,7 +91,7 @@ pub fn draw(ui: &mut Ui) {
         let r = a.cut_bottom(trouble(st, ui.p.shared()));
         ui.para(e, rect(r.x, r.y + 16.0, r.w, r.h - 16.0), 12.5, c.bad);
     }
-    if let Some(r) = &u.release {
+    if let Some(r) = notes_release(u) {
         a.cut_top(16.0);
         let h = places(ui.p.shared(), r, a.w).1;
         if h > 0.0 {
@@ -89,8 +107,8 @@ pub fn draw(ui: &mut Ui) {
         }
     }
     let part = match u.stage {
-        Stage::Fetching(v) => Some((v, tr("Fetching the new version"))),
-        Stage::Ready => Some((1.0, tr("Starting it"))),
+        Stage::Fetching(v) => Some((v, format!("Downloading  ·  {:.0}%", v * 100.))),
+        Stage::Ready => Some((1.0, tr("Starting it").to_owned())),
         _ => None,
     };
     if let Some((v, label)) = part {
@@ -100,10 +118,10 @@ pub fn draw(ui: &mut Ui) {
         for (x, w, back, ink) in [(done, r.w - done, c.track, c.text), (0.0, done, c.accent, c.on_accent)] {
             ui.p.clip(rect(r.x + x, r.y, w, r.h));
             ui.p.fill(r, 14.0, back);
-            ui.center(label, r, 13.0, 600, ink);
+            ui.center(&label, r, 13.0, 600, ink);
             ui.p.unclip();
         }
-        ui.spot(r, label, 14.0, Act::None).glow = None;
+        ui.spot(r, &label, 14.0, Act::None).glow = None;
         return;
     }
     let mut last = |label: &str, kind, act| {
@@ -112,10 +130,39 @@ pub fn draw(ui: &mut Ui) {
         foot.cut_right(6.0);
     };
     if newer {
-        last(if matches!(u.stage, Stage::Failed(_)) { tr("Try again") } else { "Update and restart" }, Kind::Primary, Act::Update);
+        last(if matches!(u.stage, Stage::Failed(_)) { "Retry update and restart" } else { "Update and restart" }, Kind::Primary, Act::Update);
         last(tr("Not now"), Kind::Quiet, Act::Close);
-    } else {
+    } else if u.stage == Stage::Looking {
         last(tr("Close"), Kind::Normal, Act::Close);
+    } else if u.release.is_none() {
+        if matches!(u.stage, Stage::Failed(_)) {
+            last("Retry check", Kind::Primary, Act::CheckUpdate);
+        } else {
+            last(tr("Close"), Kind::Normal, Act::Close);
+        }
+        last("View releases", Kind::Quiet, Act::Url(format!("https://github.com/{}/releases", smooth_core::release::REPO)));
+    } else {
+        last("Check again", Kind::Normal, Act::CheckUpdate);
+        last(tr("Close"), Kind::Quiet, Act::Close);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn failure_replaces_notes_and_a_recheck_clears_the_offer() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.update.release = Some(Release { version: Version(99, 0, 0), notes: vec![], url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() });
+        assert!(notes_release(&st.update).is_some());
+        st.update.stage = Stage::Failed(crate::update::MISMATCH.into());
+        assert!(notes_release(&st.update).is_none());
+        assert!(status(&st).contains("Still running"));
+        assert!(st.update.begin_check());
+        st.update.stage = Stage::Failed("offline".into());
+        assert_eq!(status(&st), "Update check failed");
+        assert!(st.update.newer().is_none());
     }
 }
 

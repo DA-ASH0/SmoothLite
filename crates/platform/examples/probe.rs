@@ -15,6 +15,17 @@ fn main() {
         let t = Instant::now();
         println!("== {a}");
         match a.as_str() {
+            "release" => {
+                // Use the public updater path without saving or executing any downloaded bytes.
+                use smooth_core::release::{read, Version, LARGEST, REPO};
+                let json = web::get(&format!("https://api.github.com/repos/{REPO}/releases/latest")).expect("release metadata");
+                let r = read(&json).expect("no compatible stable release");
+                println!("Build {} | published {} | newer {}", Version::own(), r.version, r.version > Version::own());
+                let bytes = web::fetch(&r.url, LARGEST as usize, |_| {}).expect("release asset");
+                assert_eq!(bytes.len() as u64, r.size, "size mismatch");
+                assert_eq!(util::sha256(&bytes), r.sum, "digest mismatch");
+                println!("SmoothLite.exe verified in memory ({} bytes, SHA-256 {})", r.size, r.sum);
+            }
             "sys" => {
                 println!("{:?}", util::system_look());
                 for m in util::monitors() {

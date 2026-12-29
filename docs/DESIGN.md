@@ -13,12 +13,18 @@ The installed version and release metadata remain at 0.6.5 during implementation
 | App files | Where an app ID is available, a worker requests recent Shell documents when Show recent files is on. Results stay in memory for that menu. They carry no reliable Windows pin flag. Explicit SmoothLite pins persist separately in local settings, up to four per app. Supported drive-letter documents open through their Windows default handler. | Compare Excel with the native Jump List, including a workbook absent from recent history. Check missing files, duplicate names, default handlers and disabled history. Network paths and arbitrary commands are excluded. |
 | App actions | Open and Run as administrator precede organisation controls in Start. Locked dock menus retain launch, window and process actions. Manage process confirms the target across displays. Restart requests normal closure for a single process, then waits up to 15 seconds for exit. End is forceful. Start → More Windows tools has a separate Restart Explorer confirmation. | Verify PowerShell consent and cancellation. Use disposable apps to test changed targets, blocked exits, unsaved prompts and timeout. Test Explorer recovery separately with approval and no file operations in progress. |
 | Shared strip | Enabled CPU, RAM, traffic, disk and AI readings share the first metric's position while locked. Each opens its own details. Unlocking restores the individual widgets for editing. | Check narrow widths, multiple AI accounts, both traffic rates, individual hit targets, unlock and relock. |
+| Manual updates | A check clears any previous offer, suppresses duplicate requests and displays the time of a successful check. A failed check can retry only the lookup. A failed download or verification names the running version and explicitly labels the restart on retry. | Check the panel with and without connectivity, dismissal while fetching and recovery after an interrupted download. The in-memory probe stops before replacement. |
+| System panels | CPU and RAM show top apps and open Task Manager. Download and upload have independent scales and peaks over the displayed samples. Drives separate activity from capacity, with scrolling above a fixed action. AI usage shows the last update for older data and stops predicting exhaustion after 30 minutes without a fresh reading. | Check scrolling, keyboard navigation, high DPI and long translated labels. Compare idle and active traffic, mounted drives, round trips to Windows settings, and real provider refresh. |
 
 ### Sample review
 
 The native renderer accepts start-dock, menu-excel, menu-files, menu-powershell, menu-process, menu-end and menu-explorer. Optional arguments include mark=0 through mark=3, actions and strip. Fixtures use sample data. The preview uses initials for packaged apps. No fixture performs an app action.
 
 Review A found ambiguous process targets and a missing upload rate in the strip. Review B restored the upload rate, named the target and action, added icon samples and clarified Files and pins. Static renders cannot establish motion, Windows data availability or real input behaviour. Owner acceptance remains open.
+
+The next review used 9c7f0b9 plus local widget and updater changes. The first update failure preview buried a verification error below release notes. The final stuck and update-offline previews put the cause and recovery controls together. The original shared chart made small uploads hard to read. The new separate traces use the same sample history with a peak label per direction. A constrained CPU preview exposed a scrollbar over the numeric column. Compact panels now reserve space and end at whole rows. Sample light-theme warning labels were below 4.5 to 1 contrast. Revised label colours have a regression test against the sampled backgrounds.
+
+Use the renderer with widget-cpu, widget-memory, widget-network, widget-disk and widget-ai. The optional empty-stats, many-drives and compact arguments exercise unavailable data, scrolling and an 800 × 450 logical display. The update states include update-checking, updated, update-missing, update-offline, update, updating and stuck. All versions and errors in those renders are fixtures.
 
 ## Feature status at 0.6.5
 
@@ -36,7 +42,7 @@ These are source and sample-render findings. The last column needs separate desk
 
 ## Priorities for review
 
-1. **Recovery first.** Prove startup readiness, prevent competing installs and make rollback preserve configuration. Test the existing watcher before considering extra recovery machinery. Remove the unused `RestartExplorer` action and its termination handler together. Tray refresh already requests registration without restarting Explorer.
+1. **Recovery first.** Prove startup readiness, prevent competing installs and make rollback preserve configuration. Test the existing watcher before considering extra recovery machinery. Preserve the separately confirmed Restart Explorer command and verify its recovery path. Tray refresh already requests registration without restarting Explorer.
 2. **Desktop reliability.** Exercise tray callbacks, popup timing, keyboard focus, mixed scaling and accessibility. Measure idle CPU/GPU, memory and wakeups with hidden widgets, auto-hide and reduced motion before adding OLED options. Improve sample icon fidelity and reuse shared panel styles.
 3. **Editing clarity.** Compare a temporary unlocked indicator and drag handles, setting search and per-section reset with undo. Consider favourites, recent changes and shortcut remapping only after observing navigation problems.
 4. **Portable layouts.** Design versioned backup and restore with a preview and sensitive fields excluded from exports. Use this foundation for optional profiles and display overrides with a safe fallback when hardware changes.
@@ -285,6 +291,8 @@ process means nothing. An app counts as gone when its entry is, and only then do
 ## Updating
 
 The fork disables automatic checks in `crates/shell/src/lite.rs`. A manual check reads Latest from DA-ASH0/SmoothLite. `crates/core/src/release.rs` checks the stable numeric version, fork URL prefixes, size (1 byte through 64 MiB) and SHA-256 metadata for `SmoothLite.exe`. The shell offers only newer versions. A missing response can trigger a local GitHub CLI fallback.
+
+The platform example `probe release` checks the public release metadata, parses it with the app's release reader and verifies the executable size and digest in memory. It never writes or runs the download. It compares with the build version. Verify the installed file separately before drawing conclusions about the desktop. The probe does not test the GitHub CLI fallback or the replacement and restart sequence.
 
 After confirmation, `crates/shell/src/update.rs` verifies length and digest before executing the download. The unsigned executable and digest depend on the same publishing account. Independent signature verification would require a separate trust anchor.
 

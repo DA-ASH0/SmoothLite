@@ -54,7 +54,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
         What::Shot => tr("Screenshot").into(),
-        What::Update => tr("New version").into(),
+        What::Update => update::status(st),
         What::Quick(Quick::Calendar) => "Calendar".into(),
         What::Quick(Quick::Overflow) => "Tray icons".into(),
         What::Quick(_) => tr("Quick settings").into(),
@@ -86,7 +86,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
-        What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
+        What::Widget(I::Memory | I::Cpu | I::Disk) => STATS | ICONS,
+        What::Widget(I::Network) => STATS | NET,
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
@@ -228,6 +229,11 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),
     }
+}
+
+pub fn persistent_scrollbar(w: &What) -> bool {
+    use smooth_core::config::Island;
+    matches!(w, What::Settings(_) | What::Widget(Island::Cpu | Island::Memory | Island::Disk | Island::Ai))
 }
 
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.

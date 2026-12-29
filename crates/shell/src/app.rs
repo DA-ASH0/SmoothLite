@@ -2150,8 +2150,7 @@ impl App {
         }
     }
     pub fn look_for_update(&mut self) {
-        if !self.st.update.busy() {
-            self.st.update.stage = Stage::Looking;
+        if self.st.update.begin_check() {
             self.dirty |= topic::UPDATE;
             crate::update::look(&self.link);
         }
@@ -2169,11 +2168,15 @@ impl App {
                 u.release = None;
                 u.looked = Some(util::local_now());
             }
-            Answer::Silence => {
+            Answer::Silence(message) => {
                 if asked {
-                    u.stage = Stage::Failed(tr("GitHub does not answer").into());
+                    u.stage = Stage::Failed(message);
                 }
-                self.later(Tick::Update, 30 * 60_000);
+                if self.st.cfg.general.updates {
+                    self.later(Tick::Update, 30 * 60_000);
+                }
+                self.dirty |= topic::UPDATE;
+                return;
             }
         }
         self.dirty |= topic::UPDATE;

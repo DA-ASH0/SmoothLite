@@ -198,7 +198,7 @@ impl Body {
         glide(&self.scroller, 0.0, -(to * cx.scale).round(), spring)?;
         // Show for a moment where we are.
         self.mark(cx.scale, spring)?;
-        if matches!(w, What::Settings(_)) {
+        if views::persistent_scrollbar(w) {
             return Ok(());
         }
         let a = cx.gfx.compositor.CreateScalarKeyFrameAnimation()?;
@@ -344,7 +344,7 @@ impl Page {
                     }
                     // It must be in its place before it is seen for the first time.
                     b.mark(k, None)?;
-                    if matches!(w, What::Settings(_)) && b.limit() > 0. {
+                    if views::persistent_scrollbar(w) && b.limit() > 0. {
                         b.thumb.SetOpacity(1.)?;
                     }
                     self.body = Some(b);

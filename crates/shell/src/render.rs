@@ -10,7 +10,6 @@ use smooth_core::config::{Agents, Config, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
-use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
 use smooth_core::release::{Note, Release, Version};
 use smooth_core::removal::{Entry, Remove};
@@ -53,6 +52,18 @@ pub fn run(args: &[String]) -> Result<()> {
         st.cfg.look.start_mark = val("mark").and_then(|v| v.parse().ok()).unwrap_or_default();
         st.cfg.look.shared_strip = has("strip");
         st.cfg.look.actions_first = has("actions");
+        if has("empty-stats") {
+            st.stats = Default::default();
+            st.top.clear();
+            st.cpu.clear();
+            st.traffic.clear();
+            st.accounts.clear();
+            st.net.name.clear();
+        }
+        if has("many-drives") && !st.stats.disks.is_empty() {
+            let disk = st.stats.disks[0].clone();
+            st.stats.disks = ('C'..='L').map(|letter| os::stats::Disk { letter, ..disk.clone() }).collect();
+        }
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
             let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
@@ -80,7 +91,7 @@ pub fn run(args: &[String]) -> Result<()> {
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
             gfx.shared.cut();
-            let (w, h, px) = paint(&gfx, &st, &list, scale)?;
+            let (w, h, px) = paint(&gfx, &st, &list, scale, has("compact"))?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 // Packaged apps in the synthetic catalogue may have no installed icon. Use their initials.
@@ -124,11 +135,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Start
         }
         "code" => What::Code,
+        "update-offline" | "update-missing" | "update-checking" => {
+            st.update = Update::default();
+            st.update.stage = match name {
+                "update-offline" => Stage::Failed("Could not reach GitHub. Check your connection and try again.".into()),
+                "update-checking" => Stage::Looking,
+                _ => Stage::Rest,
+            };
+            What::Update
+        }
         "update" | "updating" | "updated" | "stuck" => {
             st.update = new_version(name != "updated");
             match name {
                 "updating" => st.update.stage = Stage::Fetching(0.46),
-                "stuck" => st.update.stage = Stage::Failed(tr("What arrived is not what was published").into()),
+                "stuck" => st.update.stage = Stage::Failed(crate::update::MISMATCH.into()),
                 _ => {}
             }
             What::Update
@@ -461,13 +481,13 @@ fn new_version(newer: bool) -> Update {
     let item = |t: &str| Note::Item(t.into());
     let notes = vec![
         Note::Head("New".into()),
-        item("Smooth updates itself: the pill tells when there is a new version, one click brings it."),
+        item("Check for published versions in About and updates. You choose when to update and restart."),
         item("Windows can be moved to another screen by dragging their preview."),
         Note::Head("Better".into()),
         item("Alt+Tab lays windows out wider than tall."),
         item("Notifications show the picture of whoever wrote."),
     ];
-    let version = if newer { Version(own.0, own.1 + 1, 0) } else { own };
+    let version = if newer { Version(own.0, own.1, own.2 + 1) } else { own };
     let release = Release { version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
     Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
 }
@@ -527,16 +547,17 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                 }
             });
             p.unclip();
-            if matches!(w, What::Settings(_)) && h > r.h {
+            if views::persistent_scrollbar(w) && h > r.h {
                 p.fill(rect(r.right() - 4., r.y, 3., (r.h * r.h / h).max(24.)), 1.5, st.pal.faint);
             }
         }
     });
     out
 }
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
+fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, compact: bool) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    if compact { ctx.w = 800.; ctx.h = 450.; }
     let dock = matches!(list, [What::Start, What::Island(Island::Apps)]);
     let (w, h) = match list.first() {
         _ if dock => {
@@ -713,6 +734,12 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.stats = os::stats::Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };
     st.cpu = (0..60).map(|i| 0.25 + 0.2 * (i as f32 * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 }).collect();
     st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();
+    if let Some(last) = st.cpu.back_mut() {
+        *last = st.stats.cpu;
+    }
+    if let Some(last) = st.traffic.back_mut() {
+        *last = (st.stats.down as f32, st.stats.up as f32);
+    }
     st.top = [("explorer", 0.12, 900), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)]
         .iter()
         .map(|p| os::stats::Process { exe: format!(r"C:\Windows\{}.exe", p.0), cpu: p.1, memory: p.2 << 20 })

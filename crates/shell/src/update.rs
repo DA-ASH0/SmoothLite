@@ -19,7 +19,7 @@ pub enum Answer {
     Newest(Release),
     /// There is no release, or none this program could use.
     Nothing,
-    Silence,
+    Silence(String),
 }
 
 /// What is remembered between two runs.
@@ -63,9 +63,17 @@ pub fn look(link: &Link) {
         };
         link.send(Msg::Release(match text {
             Ok(t) => t.and_then(|t| release::read(&t)).map_or(Answer::Nothing, Answer::Newest),
-            Err(_) => Answer::Silence,
+            Err(e) => Answer::Silence(check_error(e.code().0 as u32)),
         }));
     });
+}
+
+fn check_error(code: u32) -> String {
+    match code {
+        0x80072ee7 | 0x80072efd | 0x80072ee2 => "Could not reach GitHub. Check your connection and try again.".into(),
+        0x80190193 | 0x801901ad => "GitHub refused the request or limited checks. Try again later.".into(),
+        _ => format!("Could not check GitHub for releases (0x{code:08X}). Try again later."),
+    }
 }
 
 /// Fetch it and put it in place. When that has worked, this program only has to end.
@@ -76,6 +84,8 @@ pub fn fetch(link: &Link, r: Release, trial: bool) {
         link.send(Msg::Updated(done));
     });
 }
+pub const MISMATCH: &str = "The download did not match the published file. Nothing was installed.";
+
 fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
     let mut told = 0;
     let part = |n: usize| {
@@ -90,10 +100,10 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
             let path = r.api.strip_prefix("https://api.github.com/").unwrap_or(&r.api);
             gh(&["-H", "Accept: application/octet-stream", path]).ok_or(e.message())?
         }
-        b => b.map_err(|e| e.message())?,
+        b => b.map_err(|e| format!("Download failed (0x{:08X}). Check your connection and try again.", e.code().0 as u32))?,
     };
     if b.len() as u64 != r.size || sha256(&b) != r.sum {
-        return Err(tr("What arrived is not what was published").into());
+        return Err(MISMATCH.into());
     }
     Ok(b)
 }
@@ -195,6 +205,12 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn release_check_errors_distinguish_connectivity_and_limits() {
+        assert!(check_error(0x80072ee7).contains("connection"));
+        assert!(check_error(0x80190000 | 429).contains("limited"));
+        assert!(check_error(0x80004005).contains("0x80004005"));
+    }
     #[test]
     fn names_of_the_files() {
         let exe = Path::new(r"C:\Some.folder\smooth.exe");

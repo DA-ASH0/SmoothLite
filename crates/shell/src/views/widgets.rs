@@ -2,6 +2,7 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Count, Island, Seat};
 use smooth_core::date::{Date, DAY};
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
@@ -12,6 +13,15 @@ use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
+const APP_ROW: f32 = 37.;
+const DRIVE_ROW: f32 = 94.;
+const FOOT: f32 = 44.;
+fn rows_height(max: f32, fixed: f32, row: f32, count: usize) -> f32 {
+    // When the list needs to scroll, stop at a complete row above the fixed action.
+    let fit = ((max - fixed) / row).floor().max(1.) as usize;
+    (fixed + row * count.min(fit) as f32).min(max)
+}
+
 const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
@@ -27,9 +37,9 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
-            Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
-            Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
-            Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
+            Island::Memory | Island::Cpu => (360., rows_height(max, PAD * 2. + 30. + 98. + 32. + FOOT, APP_ROW, TOP)),
+            Island::Network => (360., (PAD * 2. + 30. + 2. * 94. + FOOT).min(max)),
+            Island::Disk => (360., rows_height(max.min(580.), PAD * 2. + 30. + FOOT, DRIVE_ROW, st.stats.disks.len().max(1))),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
@@ -47,7 +57,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     let mut h = a.cut_top(24.0);
     a.cut_top(6.0);
-    let w = ui.p.measure(right, 12.5, 400) + 4.0;
+    let w = (ui.p.measure(right, 12.5, 400) + 4.0).min(h.w * 0.62);
     ui.right(right, h.cut_right(w), 12.5, 400, ui.c.dim);
     ui.text(s, h, 15.0, 600, ui.c.text);
 }
@@ -68,67 +78,46 @@ pub fn draw(ui: &mut Ui, w: &What) {
         _ => return,
     };
     match i {
-        Island::Memory => {
-            let s = &st.stats;
-            let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
-            title(ui, &mut a, tr("Memory"), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));
-            big(ui, &mut a, v, tr("in use"));
-            top(ui, a, true);
-        }
-        Island::Cpu => {
-            title(ui, &mut a, tr("Processor"), "");
-            let mut r = a.cut_top(80.0);
-            a.cut_top(12.0);
-            ui.card(r);
-            r = r.inset(14.0, 12.0);
-            ui.text(&percent(st.stats.cpu), r.cut_left(86.0), 26.0, 600, c.text);
-            let mut h: Vec<f32> = st.cpu.iter().copied().collect();
-            while h.len() < 60 {
-                h.insert(0, 0.0);
+        Island::Memory | Island::Cpu => {
+            let memory = i == Island::Memory;
+            let info = if !memory && st.cpu.len() >= 2 { format!("{} samples", st.cpu.len()) } else { String::new() };
+            title(ui, &mut a, if memory { tr("Memory") } else { tr("Processor") }, &info);
+            shortcut(ui, &mut a, g::SPEED, "Task Manager", "taskmgr.exe");
+            usage(ui, a.cut_top(88.), memory);
+            a.cut_top(10.);
+            let mut labels = a.cut_top(32.);
+            if st.top.len().min(TOP) as f32 * APP_ROW > a.h {
+                labels.cut_right(12.);
             }
-            ui.p.chart(r, &h, 2.0, load_color(&c, st.stats.cpu), true);
-            top(ui, a, false);
+            ui.right(if memory { tr("Memory") } else { "CPU" }, labels.cut_right(75.), 12., 600, c.dim);
+            ui.text("Top apps", labels, 12.5, 600, c.dim);
+            if st.top.is_empty() {
+                ui.center("Waiting for app usage…", a, 13., 400, c.dim);
+            } else {
+                ui.out.body = Some((a, st.top.len().min(TOP) as f32 * APP_ROW));
+            }
         }
         Island::Network => {
-            title(ui, &mut a, tr("Network"), if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name });
-            let r = a.cut_top(138.0);
-            a.cut_top(12.0);
-            ui.card(r);
-            let peak = st.traffic.iter().flat_map(|t| [t.0, t.1]).fold(64.0 * 1024.0, f32::max);
-            for (k, col) in [(0, c.accent), (1, c.good)] {
-                let mut h: Vec<f32> = st.traffic.iter().map(|t| if k == 0 { t.0 } else { t.1 } / peak).collect();
-                while h.len() < 60 {
-                    h.insert(0, 0.0);
-                }
-                ui.p.chart(r.inset(12.0, 16.0), &h, 2.0, col, k == 0);
+            let name = if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name };
+            title(ui, &mut a, tr("Network"), name);
+            let mut foot = a.cut_bottom(FOOT).cut_bottom(34.);
+            if st.traffic.len() >= 2 {
+                let info = foot.cut_left(138.);
+                ui.text(&format!("{} samples", st.traffic.len()), info, 12., 400, c.dim);
             }
-            ui.right(&speed(peak as f64), rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.faint);
-            for (r, (l, v, col)) in a.columns(2, 10.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
-                ui.card(r);
-                ui.p.circle(r.x + 17.0, r.y + 21.0, 4.0, col);
-                ui.text(l, rect(r.x + 28.0, r.y + 11.0, r.w - 34.0, 18.0), 12.0, 400, c.dim);
-                ui.text(&speed(v), rect(r.x + 14.0, r.y + 31.0, r.w - 20.0, 22.0), 15.0, 600, c.text);
-            }
+            ui.button(foot, Some(g::SETTINGS), "Network settings", Kind::Normal, Act::Url("ms-settings:network".into()));
+            traffic(ui, a);
         }
         Island::Disk => {
-            title(ui, &mut a, tr("Disks"), "");
-            a.cut_top(4.0);
-            for d in &st.stats.disks {
-                let r = a.cut_top(72.0).inset(0.0, 4.0);
-                ui.card(r);
-                let mut q = r.inset(14.0, 11.0);
-                let name = if d.label.is_empty() { format!("{} {}:", tr("Disk"), d.letter) } else { format!("{} ({}:)", d.label, d.letter) };
-                let mut t = q.cut_top(20.0);
-                ui.right(&format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free))), t.cut_right(180.0), 12.0, 400, c.dim);
-                ui.text(&name, t, 13.0, 600, c.text);
-                let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
-                let v = 1.0 - d.free as f32 / d.total.max(1) as f32;
-                ui.p.fill(b, 3.5, c.track);
-                ui.p.fill(rect(b.x, b.y, (b.w * v).max(7.0), b.h), 3.5, load_color(&c, v));
-                ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+            let total = st.stats.disks.len();
+            let count = if total as f32 * DRIVE_ROW > a.h - FOOT - 30. { format!("{total} drives  ·  Scroll for more") } else { String::new() };
+            title(ui, &mut a, tr("Disks"), &count);
+            shortcut(ui, &mut a, g::SETTINGS, tr("Free up space"), "ms-settings:storagesense");
+            if st.stats.disks.is_empty() {
+                ui.center("No drive data available", a, 13., 400, c.dim);
+            } else {
+                ui.out.body = Some((a, st.stats.disks.len() as f32 * DRIVE_ROW));
             }
-            a.cut_top(6.0);
-            ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
         }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
@@ -161,17 +150,129 @@ pub fn draw(ui: &mut Ui, w: &What) {
     }
 }
 
-fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
-    let c = ui.c;
-    let r = a.cut_top(80.0);
-    a.cut_top(12.0);
+fn shortcut(ui: &mut Ui, a: &mut Rect, glyph: char, label: &str, target: &str) {
+    let foot = a.cut_bottom(FOOT).cut_bottom(34.);
+    ui.button(foot, Some(glyph), label, Kind::Normal, Act::Url(target.into()));
+}
+
+fn usage(ui: &mut Ui, r: Rect, memory: bool) {
+    let (st, c) = (ui.st, ui.c);
+    let s = &st.stats;
     ui.card(r);
-    let mut q = r.inset(16.0, 0.0);
-    let ring = q.cut_left(56.0);
-    ui.p.ring(ring.cx(), ring.cy(), 24.0, 6.0, v, load_color(&c, v), c.track);
-    q.cut_left(16.0);
-    ui.text(&percent(v), rect(q.x, q.cy() - 25.0, q.w, 32.0), 26.0, 600, c.text);
-    ui.text(what, rect(q.x, q.cy() + 7.0, q.w, 18.0), 12.5, 400, c.dim);
+    let mut q = r.inset(15., 12.);
+    if memory {
+        if s.mem_total == 0 {
+            ui.center("Waiting for memory usage…", q, 13., 400, c.dim);
+            return;
+        }
+        let v = s.mem_used as f32 / s.mem_total as f32;
+        let ring = q.cut_left(56.);
+        ui.p.ring(ring.cx(), ring.cy(), 24., 5., v, load_color(&c, v), c.track);
+        ui.center(&percent(v), ring, 13., 600, c.text);
+        q.cut_left(16.);
+        ui.text(&format!("{} available", bytes(s.mem_total.saturating_sub(s.mem_used))), q.cut_top(35.), 19., 600, c.text);
+        ui.text(&format!("{} of {} in use", bytes(s.mem_used), bytes(s.mem_total)), q, 12.5, 400, c.dim);
+    } else if st.cpu.len() < 2 {
+        ui.center("Waiting for CPU usage…", q, 13., 400, c.dim);
+    } else {
+        let mut num = q.cut_left(92.);
+        ui.text(&percent(s.cpu), num.cut_top(37.), 26., 600, c.text);
+        ui.text(tr("in use"), num, 12.5, 400, c.dim);
+        let history: Vec<_> = st.cpu.iter().copied().collect();
+        let peak = history.iter().copied().fold(0., f32::max);
+        ui.right(&format!("Peak {}", percent(peak)), q.cut_top(17.), 11.5, 500, c.dim);
+        ui.p.chart(q.inset(1., 3.), &history, 2., load_color(&c, s.cpu), true);
+    }
+}
+
+fn traffic(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    if st.traffic.len() < 2 {
+        ui.center("Waiting for transfer rates…", a, 13., 400, c.dim);
+        return;
+    }
+    let height = a.h / 2.;
+    // Each direction has its own labelled scale. A small upload remains readable during a large download.
+    for (down, label, rate, col) in [(true, tr("Download"), st.stats.down, c.accent), (false, tr("Upload"), st.stats.up, c.good)] {
+        let mut r = a.cut_top(height);
+        r.h -= 8.;
+        ui.card(r);
+        let mut inner = r.inset(14., 11.);
+        let mut text = inner.cut_left(135.);
+        let mut head = text.cut_top(22.);
+        ui.center(if down { "↓" } else { "↑" }, head.cut_left(18.), 15., 600, col);
+        ui.text(label, head, 12.5, 500, c.dim);
+        ui.text(&speed(rate), text, 19., 600, c.text);
+        let samples: Vec<_> = st.traffic.iter().map(|t| if down { t.0 } else { t.1 }).collect();
+        let peak = samples.iter().copied().fold(rate as f32, f32::max);
+        if peak > 0. {
+            ui.right(&format!("Peak {}", speed(peak as f64)), inner.cut_top(18.), 11.5, 500, c.dim);
+            let history: Vec<_> = samples.iter().map(|v| v / peak.max(1.)).collect();
+            ui.p.chart(inner.inset(1., 3.), &history, 1.8, col, true);
+        } else {
+            ui.right("No traffic", inner, 12., 400, c.dim);
+        }
+    }
+}
+
+// Keep small labels legible against light cards without darkening the graph strokes.
+fn warning_text(c: &Palette, high: bool) -> Color {
+    match (c.dark, high) {
+        (false, true) => rgb(0xb91c1c),
+        (false, false) => rgb(0x92400e),
+        (true, true) => c.bad.mix(c.text, 0.22),
+        (true, false) => c.warn,
+    }
+}
+
+fn capacity(n: u64) -> String {
+    // The value formatter divides by 1024. Keep 932–1023 GB in the same unit.
+    if (1_000_000_000_000..1 << 40).contains(&n) {
+        format!("{:.0} {}", n as f64 / (1u64 << 30) as f64, tr("GB"))
+    } else {
+        bytes(n)
+    }
+}
+
+fn disk_usage(free: u64, total: u64) -> Option<f32> {
+    (total > 0 && free <= total).then(|| (total - free) as f32 / total as f32)
+}
+
+fn drives(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    for d in &st.stats.disks {
+        let mut r = a.cut_top(DRIVE_ROW);
+        r.h -= 8.;
+        ui.card(r);
+        let mut q = r.inset(14., 10.);
+        let name = format!("{}:  {}", d.letter, if d.label.is_empty() { tr("Disk") } else { &d.label });
+        let mut head = q.cut_top(21.);
+        let active = tr("{} active").replace("{}", &percent(d.busy));
+        ui.right(&active, head.cut_right(104.), 12., 400, c.dim);
+        ui.text(&name, head, 13.5, 600, c.text);
+        let detail = match disk_usage(d.free, d.total) {
+            Some(v) => {
+                let b = rect(q.x, q.y + 9., q.w, 6.);
+                ui.p.fill(b, 3., c.track);
+                if v > 0. {
+                    ui.p.fill(rect(b.x, b.y, b.w * v, b.h), 3., load_color(&c, v));
+                }
+                let mut foot = q.cut_bottom(21.);
+                let used = format!("{} used", percent(v));
+                ui.right(&used, foot.cut_right(83.), 12., 600, if v > 0.8 { warning_text(&c, v > 0.92) } else { c.dim });
+                let free = format!("{} free of {}", capacity(d.free), capacity(d.total));
+                ui.text(&free, foot, 12.5, 500, c.text);
+                format!("{free}, {used}, {active}")
+            }
+            None => {
+                ui.text("Capacity unavailable", q, 12.5, 400, c.dim);
+                "Capacity unavailable".into()
+            }
+        };
+        let spot = ui.spot(r, &name, 16., Act::Url(format!("{}:\\", d.letter)));
+        spot.detail = detail;
+        spot.tip = Some(format!("Open {name} in File Explorer"));
+    }
 }
 
 /// Small loads with a digit after the point, or everything would be 0%.
@@ -182,10 +283,11 @@ fn share(v: f32) -> String {
 }
 fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     let (st, c) = (ui.st, ui.c);
-    ui.text(if memory { tr("Takes the most memory") } else { tr("Works the hardest") }, a.cut_top(28.0), 12.5, 600, c.dim);
-    a.cut_top(6.0);
+    if ui.ctx.h - 90. < PAD * 2. + 30. + 98. + 32. + FOOT + TOP as f32 * APP_ROW {
+        a.cut_right(12.);
+    }
     for p in st.top.iter().take(TOP) {
-        let mut r = a.cut_top(38.0);
+        let mut r = a.cut_top(APP_ROW);
         ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
         r.cut_left(10.0);
         ui.right(&if memory { bytes(p.memory) } else { share(p.cpu) }, r.cut_right(74.0), 12.5, 600, c.text);
@@ -269,6 +371,10 @@ const LIMIT: f32 = 44.0;
 const LINE: f32 = 20.0;
 /// The worst that is about to happen to an account.
 fn trouble(p: &Plan, now: i64) -> Option<String> {
+    // Don't extrapolate from stale usage.
+    if now - p.seen > 1800 {
+        return None;
+    }
     let soon = p.windows.iter().filter(|w| w.used < 99.5).filter_map(|w| Some((w.runs_out(now)?, w)));
     soon.min_by_key(|s| s.0).map(|(s, w)| format!("{}: {}", window_name(w), tr("at this pace runs out in {}").replace("{}", &span(s))))
 }
@@ -283,9 +389,14 @@ fn plans_height(st: &State) -> f32 {
 fn limits(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
     let gear = rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0);
-    let what = if st.cfg.ai.count == Count::Left { tr("what is left") } else { tr("what is used") };
+    let what = if st.cfg.ai.count == Count::Left { "Remaining" } else { "Used" };
     let w = ui.p.measure(tr("AI limits"), 15.0, 600) + 9.0;
-    ui.text(what, rect(a.x + w, a.y + 1.0, a.w - w - 30.0, 24.0), 12.5, 400, ui.c.faint);
+    ui.text(what, rect(a.x + w, a.y + 1.0, a.w - w - 30.0, 24.0), 12.5, 500, ui.c.dim);
+    if plans(st).any(|p| p.windows.iter().any(|w| w.gone(utc(st)).is_some())) && a.w > w + 215. {
+        let key = rect(a.right() - 96., a.y, 63., 24.);
+        ui.p.fill(rect(key.x, key.y + 6., 2., 12.), 1., ui.c.dim);
+        ui.right("Even pace", key, 12., 400, ui.c.dim);
+    }
     title(ui, &mut a, tr("AI limits"), "");
     ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
     a.cut_top(4.0);
@@ -295,7 +406,7 @@ fn limits(ui: &mut Ui, mut a: Rect) {
         ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
         return;
     }
-    ui.out.body = Some((a, plans_height(st)));
+    ui.out.body = Some((a, plans_height(st) - 10.));
 }
 fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
@@ -312,9 +423,9 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     }
     h.cut_left(9.0);
     if now - p.seen > 1800 {
-        let old = tr("Last seen {} ago").replace("{}", &span(now - p.seen));
+        let old = if p.seen > 0 { format!("Updated {} ago", span(now - p.seen)) } else { "Update time unknown".into() };
         let w = ui.p.measure(&old, 11.5, 400) + 4.0;
-        ui.right(&old, h.cut_right(w), 11.5, 400, c.faint);
+        ui.right(&old, h.cut_right(w.min(h.w * 0.55)), 11.5, 500, warning_text(&c, false));
     }
     let w = ui.p.measure(&p.name, 14.0, 600).min(h.w) + 7.0;
     ui.text(&p.name, h.cut_left(w), 14.0, 600, c.text);
@@ -327,7 +438,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let v = w.used / 100.0;
         let shown = st.cfg.ai.shown(v);
         let mut t = l.cut_top(20.0);
-        ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
+        ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, if v > 0.8 { warning_text(&c, v > 0.92) } else { c.text });
         let left = w.resets_at - now;
         let when = match left {
             _ if w.resets_at == 0 => String::new(),
@@ -335,7 +446,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
             _ => tr("just reset").into(),
         };
         let long = ui.p.measure(&when, 12.0, 400) + 6.0;
-        ui.right(&when, t.cut_right(long), 12.0, 400, c.faint);
+        ui.right(&when, t.cut_right(long.min(t.w * 0.64)), 12.0, 400, c.dim);
         ui.text(&window_name(&w), t, 13.0, 400, c.dim);
         let bar = rect(l.x, l.y + 5.0, l.w, 7.0);
         ui.p.fill(bar, 3.5, load_track(&c, v));
@@ -349,7 +460,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         }
     }
     if let Some(t) = trouble(p, now) {
-        ui.text(&t, q.cut_top(LINE), 12.0, 400, c.warn);
+        ui.text(&t, q.cut_top(LINE), 12.0, 400, warning_text(&c, false));
     }
     if p.spare > 0 {
         ui.text(&plural(p.spare as u64, "reset left to use", "resets left to use"), q.cut_top(LINE), 12.0, 400, c.dim);
@@ -518,6 +629,12 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
+    match w {
+        What::Widget(Island::Cpu) => return top(ui, a, false),
+        What::Widget(Island::Memory) => return top(ui, a, true),
+        What::Widget(Island::Disk) => return drives(ui, a),
+        _ => {}
+    }
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
@@ -554,6 +671,53 @@ mod tests {
             st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false });
         }
         st
+    }
+
+    #[test]
+    fn unknown_drive_sizes_never_look_full() {
+        assert!(capacity(953 << 30).starts_with("953 "));
+        assert_eq!(disk_usage(0, 0), None);
+        assert_eq!(disk_usage(101, 100), None);
+        assert_eq!(disk_usage(0, 100), Some(1.));
+        assert_eq!(disk_usage(100, 100), Some(0.));
+        assert_eq!(disk_usage(25, 100), Some(0.75));
+    }
+
+    #[test]
+    fn warning_labels_clear_sample_card_contrast() {
+        for (dark, background) in [(true, rgb(0x3c303c)), (false, rgb(0xe9e6ed))] {
+            let c = Palette::new(dark, rgb(0x80aaff), 0.62);
+            for high in [true, false] {
+                assert!(warning_text(&c, high).contrast(background) >= 4.5);
+            }
+        }
+    }
+
+    #[test]
+    fn stale_usage_never_predicts_exhaustion() {
+        let now = 10000;
+        let mut plan = Plan {
+            seen: now,
+            windows: vec![Window { label: "Session".into(), used: 90., resets_at: now + 1800, length: 3600 }],
+            ..Default::default()
+        };
+        assert!(trouble(&plan, now).is_some());
+        let fresh = plan_height(&plan, now);
+        plan.seen -= 1801;
+        assert!(trouble(&plan, now).is_none());
+        assert_eq!(plan_height(&plan, now), fresh - LINE);
+    }
+
+    #[test]
+    fn constrained_panels_allow_room_for_the_dock() {
+        let st = example();
+        let ctx = Ctx { w: 800., h: 450., apps: 4, monitor: 1 };
+        assert_eq!(rows_height(360., 110., DRIVE_ROW, 10), 110. + 2. * DRIVE_ROW);
+        assert_eq!(rows_height(360., 240., APP_ROW, TOP), 240. + 3. * APP_ROW);
+        for i in [Island::Cpu, Island::Memory, Island::Network, Island::Disk, Island::Ai] {
+            let (w, h) = size(&st, ctx, &What::Widget(i));
+            assert!(w < ctx.w && h <= ctx.h - 90.);
+        }
     }
 
     #[test]

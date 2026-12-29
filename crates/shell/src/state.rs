@@ -307,7 +307,9 @@ pub enum Act {
     RefreshTray,
     Autostart(bool),
     Claude(Claude),
-    /// Ask for a new version now.
+    /// Read release metadata without downloading an executable.
+    CheckUpdate,
+    /// Download the verified newer version and restart.
     Update,
     ColorPicker,
     Quit,
@@ -383,6 +385,16 @@ pub enum Stage {
     Failed(String),
 }
 impl Update {
+    /// A previous result must not remain actionable while a fresh check is in flight.
+    pub fn begin_check(&mut self) -> bool {
+        if self.busy() || self.stage == Stage::Looking {
+            return false;
+        }
+        self.stage = Stage::Looking;
+        self.release = None;
+        self.looked = None;
+        true
+    }
     /// A version newer than this one.
     pub fn newer(&self) -> Option<&Release> {
         self.release.as_ref().filter(|r| r.version > Version::own())
@@ -783,6 +795,18 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn checks_clear_old_offers_but_never_interrupt_a_download() {
+        let r = Release { version: Version(99, 0, 0), notes: vec![], url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
+        let mut u = Update { release: Some(r), looked: Some(1), stage: Stage::Fetching(0.5) };
+        assert!(!u.begin_check());
+        assert!(u.newer().is_some());
+        u.stage = Stage::Failed("offline".into());
+        assert!(u.begin_check());
+        assert!(u.release.is_none() && u.looked.is_none());
+        assert!(!u.begin_check());
+        assert_eq!(u.stage, Stage::Looking);
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
