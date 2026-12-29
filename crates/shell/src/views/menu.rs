@@ -17,7 +17,28 @@ struct Item {
     act: Act,
     bad: bool,
 }
-const ROW: f32 = 34.0;
+const UNLOCK: char = '\u{E785}';
+const UNDO: char = '\u{E7A7}';
+pub fn parent(m: &Menu) -> Option<Menu> {
+    match m {
+        Menu::Branch(k, _) => Some(Menu::EditBar(*k)),
+        Menu::Widgets(k) | Menu::TraySettings(k) => Some(Menu::Branch(*k, Section::Features)),
+        Menu::WindowsTools => Some(Menu::SystemTools),
+        _ => None,
+    }
+}
+fn visibility(k: Island, on: bool) -> Change {
+    Rc::new(move |c| {
+        if k == Island::Pill {
+            c.look.hide_pill = on;
+        } else if on {
+            c.bar.order.retain(|v| *v != k);
+        } else if !c.bar.order.contains(&k) {
+            c.bar.order.push(k);
+        }
+    })
+}
+const ROW: f32 = 35.0;
 const GAP: f32 = 9.0;
 /// Marks a line that only says something.
 const QUESTION: char = ' ';
@@ -40,17 +61,32 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let toggle = |label: &str, on: bool, f: Change| i(if on { g::CHECK } else { NONE }, &format!("{label}    {}", if on { "On" } else { "Off" }), Act::Adjust(f));
     match m {
         Menu::SystemTools => {
-            let link = |gl, label, path: &str| i(gl, label, Act::Url(path.into()));
-            vec![
-                i(g::EDIT, "Edit taskbar", menu(Menu::EditBar(Island::Apps))),
-                i(g::APPS, "Add or remove widgets", menu(Menu::Widgets)),
-                i(g::PIN, "Manage tray icons", Act::Open(What::Quick(Quick::Tray))),
+            let mut rows = vec![
+                i(g::SPEED, "Task Manager", Act::Url("taskmgr.exe".into())),
+                i(g::SETTINGS, "Control Panel", Act::Url("control.exe".into())),
+                i(g::SETTINGS, "Windows Settings", Act::Url("ms-settings:".into())),
+                i(g::WINDOW, "More Windows tools", Act::Tree(Menu::WindowsTools)),
+                None,
+            ];
+            if st.cfg.bar.locked {
+                rows.push(i(UNLOCK, "Unlock taskbar", Act::BarLock(false, Island::Apps)));
+            } else {
+                rows.push(i(g::EDIT, "Edit taskbar", Act::Tree(Menu::EditBar(Island::Apps))));
+                rows.push(i(g::LOCK, "Lock taskbar", Act::BarLock(true, Island::Apps)));
+            }
+            rows.extend([
                 i(g::SETTINGS, "SmoothLite settings", Act::Open(What::Settings(Page::General))),
                 i(g::DOWNLOAD, "Check for updates", Act::Open(What::Update)),
                 None,
-                link(g::SPEED, "Task Manager", "taskmgr.exe"),
-                link(g::SETTINGS, "Control Panel", "control.exe"),
-                link(g::SETTINGS, "Windows Settings", "ms-settings:"),
+                i(g::POWER, "Power and sign out", menu(Menu::Power)),
+            ]);
+            rows
+        }
+        Menu::WindowsTools => {
+            let link = |gl, label, path: &str| i(gl, label, Act::Url(path.into()));
+            vec![
+                i(g::BACK, "Windows tools", Act::Tree(Menu::SystemTools)),
+                None,
                 link(g::FOLDER, "File Explorer", "explorer.exe"),
                 link(g::WINDOW, "Windows Terminal", "wt.exe"),
                 link(g::APPS, "Installed apps", "ms-settings:appsfeatures"),
@@ -58,131 +94,239 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 link(g::GLOBE, "Network connections", "ms-settings:network"),
                 link(g::WINDOW, "Display settings", "ms-settings:display"),
                 link(g::POWER, "Power options", "ms-settings:powersleep"),
-                None,
-                i(g::POWER, "Power and sign out", menu(Menu::Power)),
             ]
         }
-        Menu::EditBar(which) => {
+        Menu::EditBar(k) | Menu::Branch(k, _) | Menu::Widgets(k) | Menu::TraySettings(k) if st.cfg.bar.locked => {
+            vec![
+                i(UNLOCK, "Unlock taskbar", Act::BarLock(false, *k)),
+                i(g::SPEED, "Task Manager", Act::Url("taskmgr.exe".into())),
+                i(g::SETTINGS, "SmoothLite settings", Act::Open(What::Settings(Page::General))),
+                None,
+                i(g::CLOSE, "Quit SmoothLite", Act::Quit),
+            ]
+        }
+        Menu::EditBar(k) => {
+            let mut rows = vec![i(QUESTION, island_name(*k), Act::None)];
+            for group in Section::ALL {
+                rows.push(i(super::settings::symbol(group), group.label(), Act::Tree(Menu::Branch(*k, group))));
+            }
+            rows.push(None);
+            if !st.bar_undo.is_empty() {
+                rows.push(i(UNDO, "Undo last edit", Act::UndoBar));
+            }
+            rows.push(i(g::LOCK, "Lock taskbar", Act::BarLock(true, *k)));
+            rows
+        }
+        Menu::Branch(which, section) => {
             let k = *which;
             let l = &st.cfg.look;
             let f = l.finish.get(&k).copied().unwrap_or_default();
             let zone = ["Left", "Centre", "Right"][l.zone(k) as usize];
-            let mut rows = vec![i(QUESTION, island_name(k), Act::None)];
-            if k == Island::Tray {
-                rows.push(i(g::PIN, "Manage tray icons", Act::Open(What::Quick(Quick::Tray))));
-                rows.push(toggle(
-                    "Pin new icons automatically",
-                    l.auto_tray,
-                    Rc::new(|c| {
-                        c.look.auto_tray ^= true;
-                        if c.look.auto_tray {
-                            c.look.tray_limit = 255;
-                        }
-                    }),
-                ));
-                rows.push(i(g::REFRESH, "Refresh tray icons", Act::RefreshTray));
-            }
-            if k == Island::Apps {
-                rows.push(adjust(&format!("App icons    {} px", st.cfg.bar.icon_size), Rc::new(|c| c.bar.icon_size = if c.bar.icon_size >= 32. { 18. } else { c.bar.icon_size + 2. })));
-                rows.push(toggle("Magnify on hover", st.cfg.bar.magnify, Rc::new(|c| c.bar.magnify ^= true)));
-            }
-            for (name, delta) in [("Move left", -1isize), ("Move right", 1)] {
-                rows.push(adjust(
-                    name,
-                    Rc::new(move |c| {
-                        let z = c.look.zone(k);
-                        let order = &mut c.bar.order;
-                        if let Some(at) = order.iter().position(|v| *v == k) {
-                            let mut j = at as isize + delta;
-                            while let Some(&next) = order.get(j as usize) {
-                                if c.look.zone(next) == z && !(next == Island::Pill && c.look.hide_pill) {
-                                    order.swap(at, j as usize);
-                                    break;
-                                }
-                                j += delta;
+            let mut rows = vec![i(g::BACK, section.label(), Act::Tree(Menu::EditBar(k))), None];
+            match section {
+                Section::Appearance => {
+                    rows.push(i(QUESTION, island_name(k), Act::None));
+                    rows.push(adjust(
+                        &format!("Colour    {}", ["Auto", "Accent", "Ice", "Iris"][f.color.min(3) as usize]),
+                        Rc::new(move |c| c.look.finish.entry(k).or_default().color = (f.color.min(3) + 1) % 4),
+                    ));
+                    rows.push(adjust(
+                        &format!(
+                            "Corners    {}",
+                            match f.radius {
+                                0 => "Square",
+                                255 => "Round",
+                                _ => "Soft",
                             }
+                        ),
+                        Rc::new(move |c| {
+                            c.look.finish.entry(k).or_default().radius = match f.radius {
+                                0 => 10,
+                                10 => 255,
+                                _ => 0,
+                            }
+                        }),
+                    ));
+                    rows.push(adjust(
+                        &format!("Tint    {}", if f.opacity == 0 { "Auto".into() } else { format!("{}%", f.opacity) }),
+                        Rc::new(move |c| {
+                            c.look.finish.entry(k).or_default().opacity = match f.opacity {
+                                0 => 40,
+                                40 => 70,
+                                70 => 95,
+                                _ => 0,
+                            }
+                        }),
+                    ));
+                    rows.push(adjust(
+                        &format!(
+                            "Outline    {}",
+                            match f.border {
+                                0 => "Off",
+                                1 => "Fine",
+                                _ => "Bold",
+                            }
+                        ),
+                        Rc::new(move |c| {
+                            c.look.finish.entry(k).or_default().border = match f.border {
+                                0 => 1,
+                                1 => 3,
+                                _ => 0,
+                            }
+                        }),
+                    ));
+                    rows.push(adjust(
+                        "Reset widget style",
+                        Rc::new(move |c| {
+                            c.look.finish.remove(&k);
+                        }),
+                    ));
+
+                    rows.push(None);
+                    rows.push(adjust(&format!("Spacing    {} px", l.gap), Rc::new(|c| c.look.gap = if c.look.gap >= 16 { 0 } else { c.look.gap + 2 })));
+                    if k == Island::Apps {
+                        rows.push(adjust(&format!("App icons    {} px", st.cfg.bar.icon_size), Rc::new(|c| c.bar.icon_size = if c.bar.icon_size >= 32. { 16. } else { c.bar.icon_size + 2. })));
+                    }
+                    rows.push(adjust(
+                        &format!("Animation    {}", ["Wave", "Slide", "Fade", "Zoom"][l.transition.min(3) as usize]),
+                        Rc::new(|c| c.look.transition = (c.look.transition.min(3) + 1) % 4),
+                    ));
+                    rows.push(i(g::BRUSH, "Themes and glass", Act::Open(What::Settings(Page::Look))));
+                }
+                Section::Functionality => {
+                    use smooth_core::config::Hide;
+                    rows.push(i(QUESTION, island_name(k), Act::None));
+                    if k != Island::ShowDesktop {
+                        for (name, delta) in [("Move left", -1isize), ("Move right", 1)] {
+                            rows.push(adjust(
+                                name,
+                                Rc::new(move |c| {
+                                    let z = c.look.zone(k);
+                                    let order = &mut c.bar.order;
+                                    if let Some(at) = order.iter().position(|v| *v == k) {
+                                        let mut j = at as isize + delta;
+                                        while let Some(&next) = order.get(j as usize) {
+                                            if c.look.zone(next) == z && !(next == Island::Pill && c.look.hide_pill) {
+                                                order.swap(at, j as usize);
+                                                break;
+                                            }
+                                            j += delta;
+                                        }
+                                    }
+                                }),
+                            ));
                         }
-                    }),
-                ));
+                        rows.push(adjust(
+                            &format!("Alignment    {zone}"),
+                            Rc::new(move |c| {
+                                let z = c.look.zone(k);
+                                c.look.zones = true;
+                                c.look.align.insert(k, (z + 1) % 3);
+                            }),
+                        ));
+                    }
+                    rows.push(None);
+                    rows.push(adjust(
+                        &format!(
+                            "Auto-hide    {}",
+                            match st.cfg.bar.hide {
+                                Hide::Never => "Never",
+                                Hide::Covered => "When covered",
+                                Hide::Always => "Always",
+                            }
+                        ),
+                        Rc::new(|c| {
+                            c.bar.hide = match c.bar.hide {
+                                Hide::Never => Hide::Covered,
+                                Hide::Covered => Hide::Always,
+                                Hide::Always => Hide::Never,
+                            }
+                        }),
+                    ));
+                    rows.push(toggle("Top of screen", st.cfg.bar.edge == Edge::Top, Rc::new(|c| c.bar.edge = if c.bar.edge == Edge::Top { Edge::Bottom } else { Edge::Top })));
+                    rows.push(toggle("Floating panels", st.cfg.bar.floating_panels, Rc::new(|c| c.bar.floating_panels ^= true)));
+                    if k == Island::Apps {
+                        rows.push(toggle("Magnify on hover", st.cfg.bar.magnify, Rc::new(|c| c.bar.magnify ^= true)));
+                        rows.push(toggle("Show app names", st.cfg.bar.labels, Rc::new(|c| c.bar.labels ^= true)));
+                    }
+                    rows.push(i(g::SEARCH, "Start and search", Act::Open(What::Settings(Page::Search))));
+                    rows.push(i(g::KEYBOARD, "Keyboard shortcuts", Act::Open(What::Settings(Page::Keys))));
+                }
+                Section::Features => {
+                    rows.push(i(g::APPS, "Widgets", Act::Tree(Menu::Widgets(k))));
+                    rows.push(i(g::PIN, "System tray", Act::Tree(Menu::TraySettings(k))));
+                    rows.push(i(g::SPEAKER, "Quick controls", Act::Open(What::Settings(Page::Desktop))));
+
+                    rows.push(i(g::BELL, "Notifications", Act::Open(What::Settings(Page::Alerts))));
+                    if !matches!(k, Island::Apps | Island::Status) {
+                        let on = st.cfg.bar.order.contains(&k) && !(k == Island::Pill && l.hide_pill);
+                        rows.push(None);
+                        rows.push(toggle(island_name(k), on, visibility(k, on)));
+                    }
+                }
+                Section::System => {
+                    rows.extend([
+                        i(g::SETTINGS, "SmoothLite settings", Act::Open(What::Settings(Page::General))),
+                        i(g::SHIELD, "Privacy", Act::Open(What::Settings(Page::Privacy))),
+                        i(g::DOWNLOAD, "Check for updates", Act::Open(What::Update)),
+                        None,
+                        i(g::SPEED, "Task Manager", Act::Url("taskmgr.exe".into())),
+                        i(g::SETTINGS, "Windows Settings", Act::Url("ms-settings:".into())),
+                        None,
+                        i(g::CLOSE, "Quit SmoothLite", Act::Quit),
+                    ]);
+                }
             }
-            rows.push(adjust(
-                &format!("Alignment    {zone}"),
-                Rc::new(move |c| {
-                    let z = c.look.zone(k);
-                    c.look.zones = true;
-                    c.look.align.insert(k, (z + 1) % 3);
-                }),
-            ));
-            rows.push(adjust(
-                &format!("Colour    {}", ["Auto", "Accent", "Ice", "Iris"][f.color.min(3) as usize]),
-                Rc::new(move |c| c.look.finish.entry(k).or_default().color = (f.color.min(3) + 1) % 4),
-            ));
-            rows.push(adjust(
-                &format!(
-                    "Corners    {}",
-                    match f.radius {
-                        0 => "Square",
-                        255 => "Round",
-                        _ => "Soft",
-                    }
-                ),
-                Rc::new(move |c| {
-                    c.look.finish.entry(k).or_default().radius = match f.radius {
-                        0 => 10,
-                        10 => 255,
-                        _ => 0,
-                    }
-                }),
-            ));
-            rows.push(adjust(
-                &format!("Tint    {}", if f.opacity == 0 { "Auto".into() } else { format!("{}%", f.opacity) }),
-                Rc::new(move |c| {
-                    c.look.finish.entry(k).or_default().opacity = match f.opacity {
-                        0 => 40,
-                        40 => 70,
-                        70 => 95,
-                        _ => 0,
-                    }
-                }),
-            ));
-            rows.push(adjust(
-                "Reset widget style",
-                Rc::new(move |c| {
-                    c.look.finish.remove(&k);
-                }),
-            ));
-            if !matches!(k, Island::Status | Island::Apps) {
-                rows.push(i(g::HIDE, "Hide this widget", Act::Set(Rc::new(move |c| if k == Island::Pill { c.look.hide_pill = true } else { c.bar.order.retain(|v| *v != k) }))));
+            if *section != Section::System && !st.bar_undo.is_empty() {
+                rows.extend([None, i(UNDO, "Undo last edit", Act::UndoBar)]);
             }
-            rows.extend([
-                None,
-                i(g::APPS, "Add or remove widgets", menu(Menu::Widgets)),
-                adjust(&format!("Spacing    {} px", l.gap), Rc::new(|c| c.look.gap = if c.look.gap >= 16 { 0 } else { c.look.gap + 2 })),
-                toggle("Top of screen", st.cfg.bar.edge == Edge::Top, Rc::new(|c| c.bar.edge = if c.bar.edge == Edge::Top { Edge::Bottom } else { Edge::Top })),
-                i(g::SETTINGS, "More options", menu(Menu::Bar)),
-            ]);
             rows
         }
-        Menu::Widgets => {
-            let mut rows = vec![i(QUESTION, "Show on taskbar", Act::None)];
+        Menu::TraySettings(which) => {
+            let l = &st.cfg.look;
+            let mut rows = vec![i(g::BACK, "System tray", Act::Tree(Menu::Branch(*which, Section::Features))), None];
+            rows.push(i(g::PIN, "Manage tray icons", Act::Open(What::Quick(Quick::Tray))));
+            rows.push(toggle(
+                "Pin new icons automatically",
+                l.auto_tray,
+                Rc::new(|c| {
+                    c.look.auto_tray ^= true;
+                    if c.look.auto_tray {
+                        c.look.tray_limit = 255;
+                    }
+                }),
+            ));
+            rows.push(i(g::REFRESH, "Refresh tray icons", Act::RefreshTray));
+
+            rows.push(adjust(
+                &format!("Visible pins    {}", if l.tray_limit == 255 { "Max".into() } else { l.tray_limit.to_string() }),
+                Rc::new(|c| {
+                    c.look.tray_limit = match c.look.tray_limit {
+                        0 => 1,
+                        1 => 2,
+                        2 => 4,
+                        4 => 255,
+                        _ => 0,
+                    }
+                }),
+            ));
+            rows.push(toggle("Quick controls row", !l.hide_background, Rc::new(|c| c.look.hide_background ^= true)));
+            if !st.bar_undo.is_empty() {
+                rows.extend([None, i(UNDO, "Undo last edit", Act::UndoBar)]);
+            }
+            rows
+        }
+        Menu::Widgets(which) => {
+            let mut rows = vec![i(g::BACK, "Widgets", Act::Tree(Menu::Branch(*which, Section::Features))), None];
             for &k in Island::ALL {
                 if matches!(k, Island::Apps | Island::Status) {
                     continue;
                 }
                 let on = st.cfg.bar.order.contains(&k) && !(k == Island::Pill && st.cfg.look.hide_pill);
-                rows.push(toggle(
-                    island_name(k),
-                    on,
-                    Rc::new(move |c| {
-                        if k == Island::Pill {
-                            c.look.hide_pill = on;
-                        } else if on {
-                            c.bar.order.retain(|v| *v != k);
-                        } else {
-                            c.bar.order.push(k);
-                        }
-                    }),
-                ));
+                rows.push(toggle(island_name(k), on, visibility(k, on)));
+            }
+            if !st.bar_undo.is_empty() {
+                rows.extend([None, i(UNDO, "Undo last edit", Act::UndoBar)]);
             }
             rows
         }
@@ -258,10 +402,18 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::APPS, tr("All windows"), Act::Windows(id.clone())));
             }
             v.push(None);
-            v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
-            v.push(if st.cfg.bar.icons.contains_key(id) { i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())) } else { i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())) });
-            v.push(i(g::EDIT, "Edit taskbar", menu(Menu::EditBar(Island::Apps))));
-            v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
+            if st.cfg.bar.locked {
+                v.push(i(UNLOCK, "Unlock taskbar", Act::BarLock(false, Island::Apps)));
+            } else {
+                v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
+                v.push(if st.cfg.bar.icons.contains_key(id) {
+                    i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone()))
+                } else {
+                    i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone()))
+                });
+                v.push(i(g::EDIT, "Edit taskbar", Act::Tree(Menu::EditBar(Island::Apps))));
+                v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
+            }
             if open {
                 v.push(None);
                 v.push(i(g::CLOSE, if windows > 1 { tr("Close all windows") } else { tr("Close") }, Act::CloseApp(id.clone())));
@@ -293,24 +445,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
-        Menu::Bar => {
-            let mut v = vec![];
-            if st.update.newer().is_some() {
-                v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
-            }
-            v.extend([
-                i(g::APPS, "Add or remove widgets", menu(Menu::Widgets)),
-                i(g::PIN, "Manage tray icons", Act::Open(What::Quick(Quick::Tray))),
-                i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
-                i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
-                None,
-                i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
-                i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
-                None,
-                i(g::CLOSE, tr("Quit"), Act::Quit),
-            ]);
-            v
-        }
+        Menu::Bar => items(st, monitor, &Menu::EditBar(Island::Apps)),
         Menu::Language => {
             let now = st.cfg.general.language.as_str();
             let line = |code: &str, label: &str| {
@@ -333,7 +468,11 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         ],
         Menu::Tray(pid, key) => {
             let (glyph, label) = if super::quick::pinned(&st.cfg, key) { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
-            let mut rows = vec![i(glyph, label, super::quick::toggle_pin(key.clone()))];
+            let mut rows = if st.cfg.bar.locked {
+                vec![i(UNLOCK, "Unlock taskbar", Act::BarLock(false, Island::Tray))]
+            } else {
+                vec![i(glyph, label, super::quick::toggle_pin(key.clone())), i(g::EDIT, "Edit tray", Act::Tree(Menu::TraySettings(Island::Tray)))]
+            };
             if let Some(pid) = pid {
                 rows.push(bad(g::STOP, tr("End task"), Act::EndProcess(*pid)));
             }
@@ -372,7 +511,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let v = items(st, ctx.monitor, m);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
-    let w = w.fold(120.0, f32::max).min(320.0);
+    let w = w.fold(if matches!(m, Menu::EditBar(_) | Menu::Branch(..) | Menu::TraySettings(_) | Menu::Widgets(_) | Menu::SystemTools | Menu::WindowsTools) { 208. } else { 120. }, f32::max).min(320.0);
     (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)
 }
 
@@ -390,7 +529,14 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
-        ui.spot(r, &i.label, 11.0, i.act);
+        let branch = matches!(i.act, Act::Tree(_)) && i.glyph != g::BACK;
+        let editing = matches!(i.act, Act::Adjust(_));
+        let header = i.glyph == g::BACK && matches!(i.act, Act::Tree(_));
+        let lock = matches!(i.act, Act::BarLock(..));
+        if header || lock {
+            ui.p.fill(r, 10., c.card);
+        }
+        ui.spot(r, &i.label, 10.0, i.act);
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
@@ -398,6 +544,75 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);
-        ui.text(&i.label, q, 13.0, 400, col);
+        if branch {
+            ui.p.icon(g::RIGHT, q.cut_right(16.), 11., c.dim);
+        }
+        if let Some((key, val)) = i.label.split_once("    ").filter(|_| editing) {
+            let width = ui.p.measure(val, 12., 600) + 18.;
+            let badge = q.cut_right(width).inset(0., 6.);
+            ui.p.fill(badge, 7., if val == "Off" { c.card } else { c.accent.mix(c.card, 0.84) });
+            ui.center(val, badge, 12., 600, if val == "Off" { c.dim } else { c.accent });
+            q.cut_right(5.);
+            ui.text(key, q, 13., 400, col);
+        } else {
+            ui.text(&i.label, q, 13., if header || lock { 600 } else { 400 }, if lock { c.accent } else { col });
+        }
+    }
+}
+
+#[cfg(test)]
+mod editor_tests {
+    use super::*;
+    fn state() -> State {
+        State::new(Config::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
+    }
+    #[test]
+    fn old_config_locks_and_explicit_unlock_survives() {
+        assert!(Config::parse("[bar]\nicon_size = 24.0").bar.locked);
+        assert!(!Config::parse("[bar]\nlocked = false").bar.locked);
+    }
+    #[test]
+    fn locked_bar_hides_every_edit_branch() {
+        let st = state();
+        let k = Island::Apps;
+        for m in [Menu::Bar, Menu::EditBar(k), Menu::Widgets(k), Menu::TraySettings(k), Menu::App("Notes".into()), Menu::Tray(None, "Notes".into())]
+            .into_iter()
+            .chain(Section::ALL.map(|s| Menu::Branch(k, s)))
+        {
+            let list = items(&st, 0, &m);
+            assert!(list.iter().flatten().any(|i| matches!(i.act, Act::BarLock(false, _))));
+            assert!(!list.iter().flatten().any(|i| matches!(i.act, Act::Adjust(_) | Act::Tree(_) | Act::Pin(_) | Act::Unpin(_))));
+        }
+    }
+    #[test]
+    fn editor_matches_settings_and_has_a_route_back() {
+        let mut st = state();
+        st.cfg.bar.locked = false;
+        let k = Island::Network;
+        let list = items(&st, 0, &Menu::EditBar(k));
+        let mut labels = vec![];
+        for i in list.iter().flatten() {
+            if let Act::Tree(m) = &i.act {
+                labels.push(i.label.as_str());
+                assert!(matches!(parent(m), Some(Menu::EditBar(Island::Network))));
+            }
+        }
+        assert_eq!(labels, Section::ALL.map(|s| s.label()));
+        for p in Page::ALL {
+            assert_eq!(Section::ALL.iter().flat_map(|g| g.pages()).filter(|x| **x == p).count(), 1);
+        }
+    }
+    #[test]
+    fn undo_restores_visuals_without_changing_pins() {
+        let mut st = state();
+        st.cfg.bar.locked = false;
+        let old = BarLayout::capture(&st.cfg);
+        let before = st.cfg.look.gap;
+        st.cfg.look.gap = before + 2;
+        st.remember_layout(old);
+        st.cfg.bar.pins = Some(vec!["Notes".into()]);
+        st.bar_undo.pop_back().unwrap().apply(&mut st.cfg);
+        assert_eq!(st.cfg.look.gap, before);
+        assert_eq!(st.cfg.bar.pins.unwrap(), vec!["Notes"]);
     }
 }

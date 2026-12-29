@@ -11,18 +11,31 @@ use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
-pub const W: f32 = 880.0;
-pub const H: f32 = 620.0;
-const NAV: f32 = 216.0;
+pub const W: f32 = 932.0;
+pub const H: f32 = 646.0;
+const NAV: f32 = 242.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
+
+pub fn symbol(s: Section) -> char {
+    match s {
+        Section::Appearance => g::BRUSH,
+        Section::Functionality => g::SPEED,
+        Section::Features => g::APPS,
+        Section::System => g::SETTINGS,
+    }
+}
 
 fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::Desktop => (g::SPEAKER, "Quick controls"),
         Page::General => (g::SETTINGS, tr("General")),
-        Page::Look => (g::BRUSH, tr("Appearance")),
-        Page::Bar => (g::APPS, tr("Bar")),
+        Page::Look => (g::BRUSH, "Themes and glass"),
+        Page::Motion => (g::BRUSH, "Animations"),
+        Page::Behaviour => (g::SETTINGS, "Taskbar behaviour"),
+        Page::Widgets => (g::APPS, "Visible widgets"),
+        Page::Tray => (g::PIN, "System tray"),
+        Page::Bar => (g::APPS, "Widget layout"),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
@@ -30,7 +43,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
-        Page::About => (g::INFO, tr("About")),
+        Page::About => (g::INFO, "About and updates"),
     }
 }
 
@@ -43,31 +56,56 @@ pub fn draw(ui: &mut Ui, p: Page) {
     mark(ui, top.cut_left(22.0).center(20.0, 20.0));
     top.cut_left(10.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
-    nav.cut_top(6.0);
-    for x in Page::ALL {
-        let step = (ui.p.area().h - 96.).min(480.) / 12.;
-        let r = nav.cut_top(step).inset(0.0, 1.5);
-        let on = x == p;
-        let (gl, name) = page(x);
-        if on {
-            ui.out.ring = Some((r, 12.0));
+    nav.cut_top(8.);
+    let locked = ui.st.cfg.bar.locked;
+    let footer = nav.cut_bottom(48.).inset(1., 5.);
+    ui.button(footer, Some(if locked { '\u{E785}' } else { g::LOCK }), if locked { "Unlock taskbar" } else { "Lock taskbar" }, Kind::Normal, Act::Set(Rc::new(|c| c.bar.locked ^= true)));
+    let active = p.section();
+    let step = (nav.h / (Section::ALL.len() + active.pages().len()) as f32).min(42.);
+    let update = ui.st.update.newer().is_some();
+    for group in Section::ALL {
+        let expanded = group == active;
+        let r = nav.cut_top(step).inset(0., 2.);
+        let mut q = r.inset(12., 0.);
+        let colour = if expanded { c.accent } else { c.dim };
+        ui.p.icon(symbol(group), q.cut_left(18.), 16., colour);
+        q.cut_left(10.);
+        ui.p.icon(if expanded { g::DOWN } else { g::RIGHT }, q.cut_right(14.), 11., colour);
+        ui.text(group.label(), q, 14., 600, if expanded { c.accent } else { c.text });
+        if !expanded && group == Section::System && update {
+            ui.p.circle(q.right() - 12., q.cy(), 3., c.accent);
         }
-        ui.spot(r, name, 12.0, Act::Open(What::Settings(x))).role = Role::Radio(on);
-        let mut q = r.inset(11.0, 0.0);
-        ui.p.icon(gl, q.cut_left(18.0), 15.0, if on { c.accent } else { c.dim });
-        q.cut_left(11.0);
-        ui.text(name, q, 13.0, if on { 600 } else { 400 }, c.text);
-        if x == Page::About && ui.st.update.newer().is_some() {
-            ui.p.circle(r.right() - 14.0, r.cy(), 3.5, c.accent);
+        ui.spot(r, group.label(), 10., Act::Open(What::Settings(group.pages()[0]))).role = Role::Radio(expanded);
+        if !expanded {
+            continue;
+        }
+        let rail = nav.x + 21.;
+        ui.p.fill(rect(rail, nav.y + 5., 1., step * group.pages().len() as f32 - 10.), 0., c.line);
+        for &x in group.pages() {
+            let on = x == p;
+            let mut r = nav.cut_top(step).inset(0., 2.);
+            r.cut_left(32.);
+            if on {
+                ui.p.fill(r, 10., c.accent.mix(c.card, 0.86));
+                ui.p.circle(rail, r.cy(), 3., c.accent);
+                ui.out.ring = Some((r, 10.));
+            }
+            let name = page(x).1;
+            ui.spot(r, name, 10., Act::Open(What::Settings(x))).role = Role::Radio(on);
+            ui.text(name, r.inset(12., 0.), 13., if on { 600 } else { 400 }, if on { c.accent } else { c.text });
+            if x == Page::About && update {
+                ui.p.circle(r.right() - 13., r.cy(), 3., c.accent);
+            }
         }
     }
     ui.p.fill(rect(a.x, a.y + 16.0, 1.0, a.h - 32.0), 0.0, c.line);
     let mut a = a.inset(26.0, 16.0);
-    let mut head = a.cut_top(42.0);
+    let mut head = a.cut_top(50.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    ui.text(active.label(), head.cut_top(19.), 12., 600, c.accent);
     ui.text(page(p).1, head, 20.0, 600, c.text);
     a.cut_top(8.0);
-    if matches!(p, Page::General | Page::Look | Page::Bar) {
+    if matches!(p, Page::General | Page::Look | Page::Bar | Page::Motion | Page::Widgets) {
         preview(ui, a.cut_top(86.).inset(0., 3.));
     }
     // Measure the page by laying it out without painting.
@@ -247,7 +285,10 @@ fn rows(l: &mut List, p: Page) {
             }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
-            l.section(tr("Motion"));
+            l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
+        }
+        Page::Motion => {
+            l.section("Taskbar movement");
             l.pick("Show and hide", "Hover to preview", picks!(cfg.look.transition, look.transition; "Wave"=>0, "Slide"=>1, "Fade"=>2, "Zoom"=>3));
             l.pick("Duration", "Relative to speed", picks!(cfg.look.pace,look.pace;"75%"=>75,"100%"=>100,"140%"=>140));
             l.pick("Delay", "Before movement", picks!(cfg.look.delay,look.delay;"None"=>0,"50 ms"=>50,"100 ms"=>100));
@@ -255,13 +296,12 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
-            l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
             if !st.look.animations {
                 l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
             }
         }
-        Page::Desktop => {
-            l.section("System tray");
+        Page::Tray => {
+            l.section("Tray icons");
             l.toggle("Pin new tray icons", "Show as many as fit on this display", cfg.look.auto_tray, |c| {
                 c.look.auto_tray ^= true;
                 if c.look.auto_tray {
@@ -270,6 +310,10 @@ fn rows(l: &mut List, p: Page) {
             });
             l.button("Tray preferences", "Choose Pin, Flyout or Alert for each app", "Manage", Act::Open(What::Quick(Quick::Tray)));
             l.toggle("Background app row", "Also show tray icons in Quick controls", !cfg.look.hide_background, |c| c.look.hide_background ^= true);
+            l.pick("Visible tray pins", "Remaining icons go in the flyout", picks!(cfg.look.tray_limit,look.tray_limit;"0"=>0,"1"=>1,"2"=>2,"4"=>4,"Max"=>255));
+        }
+        Page::Desktop => {
+            l.section("Display");
             l.toggle("Brightness slider", "For supported displays", !cfg.look.hide_brightness, |c| c.look.hide_brightness ^= true);
             macro_rules! reorder {
                 ($name:expr,$field:ident,$labels:expr) => {
@@ -315,12 +359,12 @@ fn rows(l: &mut List, p: Page) {
             reorder!("Shortcuts", tiles, ["Quiet", "Focus", "Theme", "Screenshot", "Colour picker", "Night light", "Cast", "Accessibility"]);
         }
         Page::Bar => {
-            l.button("Desktop controls", "Tray icons, sound and shortcut tiles", "Customise", Act::Open(What::Settings(Page::Desktop)));
-            l.section("Media and Home");
-            l.toggle("Centre pill", "Show media, alerts and timers", !cfg.look.hide_pill, |c| c.look.hide_pill ^= true);
-            l.toggle("Home popup", "Open Home when clicking the pill", !cfg.look.hide_home, |c| c.look.hide_home ^= true);
-            l.pick("Visible tray pins", "Remaining icons go in the flyout", picks!(cfg.look.tray_limit,look.tray_limit;"0"=>0,"1"=>1,"2"=>2,"4"=>4,"Max"=>255));
             l.section("Layout editor");
+            l.note(if cfg.bar.locked {
+                "Direct editing is locked. Use these controls or unlock the taskbar to drag widgets."
+            } else {
+                "Right-click a widget to edit it. Lock the taskbar when you finish."
+            });
             l.toggle("Three zones", "Drag widgets across the bar", cfg.look.zones, |c| c.look.zones ^= true);
             l.pick("Spacing", "Between widgets", picks!(cfg.look.gap,look.gap;"4"=>4,"6"=>6,"8"=>8,"10"=>10,"14"=>14));
             let visible: Vec<_> = cfg.bar.order.iter().copied().filter(|i| *i != Island::ShowDesktop && !(*i == Island::Pill && cfg.look.hide_pill)).collect();
@@ -378,6 +422,22 @@ fn rows(l: &mut List, p: Page) {
                 style!("Outline",border,"Off"=>0,"Fine"=>1,"Bold"=>3);
                 style!("Glass tint",opacity,"Auto"=>0,"40%"=>40,"70%"=>70,"95%"=>95);
             }
+        }
+        Page::Widgets => {
+            l.section("Media and Home");
+            l.toggle("Centre pill", "Show media, alerts and timers", !cfg.look.hide_pill, |c| c.look.hide_pill ^= true);
+            l.toggle("Home popup", "Open Home when clicking the pill", !cfg.look.hide_home, |c| c.look.hide_home ^= true);
+            l.section("Widgets");
+            l.note(if cfg.bar.locked { "Unlock the taskbar to drag widgets or edit them with a right-click." } else { "Drag widgets to rearrange them. Right-click a widget to edit it." });
+            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
+                let on = cfg.bar.order.contains(&i);
+                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+            }
+            if cfg.bar.order.contains(&Island::Disk) {
+                l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+            }
+        }
+        Page::Behaviour => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
@@ -399,16 +459,6 @@ fn rows(l: &mut List, p: Page) {
                 _ if cfg.look.hide_pill => l.note("Touch the screen edge to bring the bar back."),
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
-            }
-            l.section(tr("Islands"));
-            l.note(tr("Drag islands along the bar to arrange them."));
-            l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
-            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
-                let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
-            }
-            if cfg.bar.order.contains(&Island::Disk) {
-                l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
