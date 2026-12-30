@@ -58,10 +58,12 @@ pub fn place(st: &State, id: &str) -> Option<(char, &'static str, Act)> {
 }
 /// Pinning is an everyday app action, independent of layout editing.
 pub fn bar_pin(st: &State, id: &str) -> Option<(char, &'static str, Act)> {
-    if st.pins().iter().any(|p| p.eq_ignore_ascii_case(id)) {
-        Some((g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())))
-    } else if st.can_pin(id) {
+    let hidden = st.cfg.bar.hidden_apps.iter().any(|app| app.eq_ignore_ascii_case(id));
+    let pinned = st.pins().iter().any(|p| p.eq_ignore_ascii_case(id));
+    if (!pinned || hidden) && st.can_pin(id) {
         Some((g::PIN, tr("Pin to the bar"), Act::Pin(id.into())))
+    } else if pinned {
+        Some((g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())))
     } else {
         None
     }

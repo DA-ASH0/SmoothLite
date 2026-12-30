@@ -191,10 +191,9 @@ impl App {
             Act::Admin(id) => self.launch(id, true),
             Act::NewWindow(id) => self.launch(id, false),
             Act::Pin(id) => {
-                let mut v = self.st.pins().to_vec();
-                if self.st.can_pin(&id) && !v.iter().any(|p| p.eq_ignore_ascii_case(&id)) {
-                    v.push(id);
-                    self.set(|c| c.bar.pins = Some(v));
+                if self.st.can_pin(&id) {
+                    let current = self.st.pins().to_vec();
+                    self.set(|c| c.bar.pin_app(id, current));
                 }
             }
             Act::Unpin(id) => {

@@ -611,6 +611,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Quick(Quick::Main)
         }
         "weather" => What::Weather,
+        "menu-hidden-pin" | "menu-revealed-pin" => {
+            st.taskbar_pins.push("Notes".into());
+            st.cfg.bar.hidden_apps.push("Notes".into());
+            if name == "menu-revealed-pin" {
+                st.cfg.bar.pin_app("Notes".into(), st.taskbar_pins.clone());
+            }
+            What::Menu(Menu::StartApp("Notes".into()))
+        }
         "menu-browser" => What::Menu(Menu::App(r"C:\Demo\Firefox.exe".into())),
         "menu-steam" | "menu-steam-start" | "menu-steam-edit" | "menu-actions-edit" | "menu-taskbar-edit" => {
             st.apps[6].name = "Steam".into();

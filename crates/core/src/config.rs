@@ -255,6 +255,16 @@ pub struct Bar {
 }
 
 impl Bar {
+    /// An explicit app pin also reverses Hide from the bar for that app.
+    /// Revealing an existing Windows pin should not freeze the imported list.
+    pub fn pin_app(&mut self, id: String, mut current: Vec<String>) {
+        self.hidden_apps.retain(|hidden| !hidden.eq_ignore_ascii_case(&id));
+        if !current.iter().any(|pin| pin.eq_ignore_ascii_case(&id)) {
+            current.push(id);
+            self.pins = Some(current);
+        }
+    }
+
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);

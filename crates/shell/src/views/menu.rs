@@ -1164,6 +1164,35 @@ mod editor_tests {
     }
 
     #[test]
+    fn explicit_start_pin_reveals_only_the_chosen_app_and_keeps_pin_order() {
+        for already_pinned in [false, true] {
+            for custom in [false, true] {
+                let mut st = state();
+                st.apps.push(smooth_platform::apps::App { id: "Browser".into(), ..Default::default() });
+                let mut pins = vec!["A".to_string(), "B".to_string()];
+                if already_pinned { pins.insert(1, "Browser".into()); }
+                if custom { st.cfg.bar.pins = Some(pins); } else { st.taskbar_pins = pins; }
+                st.cfg.bar.hidden_apps = vec!["Other".into(), "Browser".into(), "Browser.Work".into(), "Browser".into()];
+                let root = Menu::StartApp("Browser".into());
+                let ctx = Ctx { apps: 8, monitor: 1, w: 800., h: 350. };
+                let rows = layout_rows(&st, ctx, &root);
+                let id = rows.iter().flatten().find_map(|row| match &row.act { Act::Pin(id) => Some(id.clone()), _ => None }).unwrap();
+                assert!(st.can_pin(&id));
+                let current = st.pins().to_vec();
+                st.cfg.bar.pin_app(id, current);
+                assert_eq!(st.cfg.bar.hidden_apps, ["Other", "Browser.Work"]);
+                assert_eq!(st.cfg.bar.pins.is_some(), custom || !already_pinned);
+                assert_eq!(st.pins(), if already_pinned { ["A", "Browser", "B"] } else { ["A", "B", "Browser"] });
+                let windows = [(1, "Browser".into()), (2, "Other".into())];
+                let tasks = smooth_core::tasks::arrange(&mut vec![], st.pins(), &windows, &st.cfg.bar.hidden_apps);
+                assert_eq!(tasks.len(), 3);
+                assert!(tasks.iter().any(|t| t.id == "Browser" && t.pinned && t.windows == [1]));
+                assert!(layout_rows(&st, ctx, &root).iter().flatten().any(|row| matches!(&row.act, Act::Unpin(id) if id == "Browser")));
+            }
+        }
+    }
+
+    #[test]
     fn pin_is_direct_and_unique_even_on_short_locked_menus() {
         let mut st = state();
         let exe = r"C:\Demo\Firefox.exe";
