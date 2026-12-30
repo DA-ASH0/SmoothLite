@@ -275,6 +275,23 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
+        "quick-shortcuts" => What::Quick(Quick::Shortcuts),
+        "quick-hidden" => {
+            st.cfg.look.wide.clear();
+            What::Quick(Quick::Main)
+        }
+        "quick-display" => {
+            st.cfg.look.hide_brightness = false;
+            What::Quick(Quick::Main)
+        }
+        "quick-desktop" => {
+            st.battery = None;
+            st.sound.devices.clear();
+            st.sound.device.clear();
+            st.in_use.microphone.push("Studio.exe".into());
+            st.net.name = "Studio network with a very long name".into();
+            What::Quick(Quick::Main)
+        }
         "lite-clock" => {
             st.month = true;
             What::Quick(Quick::Calendar)
@@ -341,7 +358,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     st.code = None;
                     return Some(vec![]);
                 }
-                "tray-quick" => What::Quick(Quick::Main),
+                "tray-quick" => {
+                    st.cfg.look.hide_background = false;
+                    What::Quick(Quick::Main)
+                }
                 _ => What::Quick(Quick::Tray),
             }
         }
@@ -350,6 +370,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Quick(Quick::Wifi)
         }
         "bluetooth" => What::Quick(Quick::Bluetooth),
+        "mixer-long" => {
+            st.mixer = true;
+            st.sound.sessions = st.sound.sessions.iter().cycle().take(16).cloned().collect();
+            What::Quick(Quick::Main)
+        }
         "mixer" | "mixer-empty" => {
             st.mixer = true;
             if name == "mixer-empty" {

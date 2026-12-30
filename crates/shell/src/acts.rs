@@ -77,6 +77,12 @@ impl App {
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
+            Act::Open(What::QuickUpdate) => {
+                // A menu row is not the anchor. Reuse an open Quick panel on this
+                // display, otherwise resolve the status button on that display.
+                let from = self.shown.panel.as_ref().and_then(|p| p.quick_origin(at.monitor));
+                self.open(What::QuickUpdate, Some(at.monitor), from)
+            }
             Act::Open(w) => {
                 let from = if matches!(at.slot, Slot::Bar(_)) || matches!(w, What::Windows(_)) { Some(at.from) } else { self.shown.panel.as_ref().filter(|p| p.monitor == at.monitor).map(|p| p.from) };
                 self.open(w, Some(at.monitor), from)

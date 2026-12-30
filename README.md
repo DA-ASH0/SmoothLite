@@ -12,6 +12,12 @@ Download the ZIP from [Releases](https://github.com/DA-ASH0/SmoothLite/releases)
 
 The installer targets `%USERPROFILE%/Tools/Apps/SmoothLite` and backs up configuration files in `%LOCALAPPDATA%/SmoothLite`. The app hides the Explorer taskbar while replacement is active. To switch back, turn off **General → Replace the taskbar** or quit Smooth Lite. If needed, run `Restore-Windows-Taskbar.cmd` after quitting.
 
+## Quick controls in source (unreleased)
+
+Click network or volume, or press **Win+A** when enabled. The default panel starts with output, volume and the mixer. Click a radio icon to switch Wi-Fi or Bluetooth on or off. Click its name to browse devices or networks. **Shortcuts** opens the configurable tools.
+
+Right-click network or volume and choose **Check for updates**. With Quick controls open, press **Shift+F10** or the **Menu** key, then **Down** and **Enter**. Focused tray icons keep their own menus. You can also use Tab and Enter to open **Shortcuts** and activate **Check for updates**. Download and restart require a separate choice.
+
 ## App menus in source (unreleased)
 
 Right-click an app in Start or on the dock. **Files and pins** pages through supported documents from the full Windows Recent and Frequent lists. Only files pinned in SmoothLite get the pin icon. The general Start Recent list now filters shortcuts to supported local documents. A matching Steam client offers **Library**, **Store** and **Settings**. These shortcuts are provided by SmoothLite. Windows custom categories, native pin state and other apps’ private tasks remain unavailable.

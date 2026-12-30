@@ -483,7 +483,7 @@ fn rows(l: &mut List, p: Page) {
             l.section("Display");
             l.toggle("Brightness slider", "For supported displays", !cfg.look.hide_brightness, |c| c.look.hide_brightness ^= true);
             macro_rules! reorder {
-                ($name:expr,$field:ident,$labels:expr) => {
+                ($name:expr,$field:ident,$devices:expr,$labels:expr) => {
                     l.section($name);
                     let list = &cfg.look.$field;
                     for (i, label) in $labels.into_iter().enumerate() {
@@ -496,6 +496,7 @@ fn rows(l: &mut List, p: Page) {
                                         name.to_string(),
                                         false,
                                         Act::Set(Rc::new(move |c| {
+                                            if $devices { c.look.custom_device_order = true; }
                                             let v = &mut c.look.$field;
                                             if v.len() > j.max(dest) {
                                                 v.swap(j, dest);
@@ -509,6 +510,7 @@ fn rows(l: &mut List, p: Page) {
                             if pos.is_some() { "Hide" } else { "Show" }.to_string(),
                             false,
                             Act::Set(Rc::new(move |c| {
+                                if $devices { c.look.custom_device_order = true; }
                                 let v = &mut c.look.$field;
                                 if v.contains(&i) {
                                     v.retain(|n| *n != i)
@@ -522,8 +524,8 @@ fn rows(l: &mut List, p: Page) {
                     }
                 };
             }
-            reorder!("Device tiles", wide, ["Network", "Bluetooth", "Sound", "Power"]);
-            reorder!("Shortcuts", tiles, ["Quiet", "Focus", "Theme", "Screenshot", "Colour picker", "Night light", "Cast", "Accessibility"]);
+            reorder!("Device tiles", wide, true, ["Network", "Bluetooth", "Sound", "Power"]);
+            reorder!("Shortcuts", tiles, false, ["Quiet", "Focus", "Theme", "Screenshot", "Colour picker", "Night light", "Cast", "Accessibility"]);
         }
         Page::Bar => {
             l.section("Layout editor");

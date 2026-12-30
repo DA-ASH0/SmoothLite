@@ -33,6 +33,8 @@ pub enum What {
     Shot,
     /// A new version, and what is new in it.
     Update,
+    /// Same manual updater, attached to Quick controls on the status island.
+    QuickUpdate,
     Switcher,
     Quick(Quick),
     Widget(Island),
@@ -51,6 +53,7 @@ pub enum What {
 pub enum Quick {
     Calendar,
     Main,
+    Shortcuts,
     Overflow,
     Tray,
     Wifi,

@@ -12,11 +12,15 @@ The first sample review on 3933440 plus these changes found matching glyphs for 
 
 Verify live icons, Steam navigation, real Windows lists, default handlers, keyboard and screen reader return, late results, monitor edges, mixed DPI and reduced motion separately. Sample renders and model tests do not establish desktop behavior.
 
-## Quick settings shortcut (unreleased)
+## Sound first and manual update access (unreleased)
 
-Right-click the network and volume button or focus it and press Shift+F10 or the Menu key. **Check for updates** opens the same manual check as Settings. Download and restart still require a separate choice. The clock and weather keep their existing menus.
+The default 384-unit Quick panel puts output, mixer, mute and master volume together. The old default device sequence [0, 1, 2, 3] becomes [2, 0, 1, 3] on load. The old format cannot distinguish a deliberate return to that exact default. Other orders and hidden devices carry over. New edits set custom_device_order so a later network-first choice survives reload. Hiding Sound leaves volume and mixer available. Display brightness still depends on the active monitor and the existing preference.
 
-Sample review on cd8574c plus the shortcut compared `menu-quick`, `menu-quick-edit` and `locked-bar`. The refresh icon and label fit above the divider at default scale and in the compact 150% edit sample. Both lock states preserve the existing commands. The checking and offline samples show Close and Retry check respectively. Verify keyboard focus and return, screen reader activation, live glass, motion and placement across displays on a real desktop.
+The radio icon toggles its device. The name opens details. Power mode lives in the footer when last in the device order. On batteryless systems the microphone indicator opens microphone privacy settings separately. The Shortcuts page keeps the existing tool order, visibility and actions. Its manual update button remains reachable even with every tool hidden. Back opens the main page. Escape retains the existing panel dismissal and Wi-Fi password cancellation rules.
+
+Right-click the network and volume button for **Check for updates** above the status commands. The idle bar has no general keyboard traversal. Open Quick controls with Win+A when enabled, then Shift+F10 or Menu, Down, Enter. A focused tray icon retains its own context menu. Keyboard and UI Automation users can also activate Shortcuts then Check for updates directly. QuickUpdate resolves the status button on the originating monitor and shares the existing updater, including busy and retry handling. Other update routes retain their original owner. Download and restart require another action.
+
+Sample review on 341dca5 plus these changes covered quick, quick-display, quick-desktop, quick-shortcuts, tray-quick, mixer-long, menu-quick, menu-quick-edit, update-checking and update-offline. At compact 150% the tray and footer fit, and the mixer keeps its header above the scrolling sessions. Long network names use an ellipsis and retain their full detail. Verify real focus, assistive technology, mixed-DPI placement, auto-hide, audio hot-plug and transitions separately.
 
 SmoothLite builds on Smooth 0.6.0. The fork-specific status below takes precedence over inherited architecture notes. See the [local workflow](../tools/WORKFLOW.md) for verification and releases.
 

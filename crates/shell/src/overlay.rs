@@ -31,6 +31,12 @@ pub struct Panel {
     pub from: Rect,
 }
 
+impl Panel {
+    pub fn quick_origin(&self, monitor: isize) -> Option<Rect> {
+        (self.monitor == monitor && matches!(self.what, What::Quick(Quick::Main | Quick::Shortcuts))).then_some(self.from)
+    }
+}
+
 /// A window taken from the bar by its picture, on its way to another place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cargo {
@@ -58,7 +64,7 @@ pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
         What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(Quick::Overflow) => Some(Island::Tray),
-        What::Quick(_) => Some(Island::Status),
+        What::Quick(_) | What::QuickUpdate => Some(Island::Status),
         _ => None,
     }
 }
@@ -1082,6 +1088,15 @@ mod tests {
         assert!(motion.start_open().is_zero() && motion.start_close().is_zero());
     }
     #[test]
+    fn quick_updates_never_inherit_another_monitors_anchor() {
+        let mut panel = Panel { what: What::Quick(Quick::Shortcuts), monitor: 2, from: smooth_core::rect(810., 4., 70., 28.) };
+        assert_eq!(panel.quick_origin(2), Some(panel.from));
+        assert_eq!(panel.quick_origin(1), None);
+        panel.what = What::Quick(Quick::Calendar);
+        assert_eq!(panel.quick_origin(2), None);
+    }
+
+    #[test]
     fn floating_panels_leave_their_islands_in_place() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
@@ -1092,6 +1107,8 @@ mod tests {
             for what in [What::Home, What::Clips, What::Code, What::Shot, What::Update] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
+            assert_eq!(panel_owner(&What::QuickUpdate), Some(Island::Status));
+            assert_eq!(grows_from(&st, &What::QuickUpdate), (!floating).then_some(Island::Status));
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
             assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
         }

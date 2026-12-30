@@ -230,7 +230,7 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
             }
             rows.extend([
                 i(g::SETTINGS, "SmoothLite settings", Act::Open(What::Settings(Page::General))),
-                i(g::DOWNLOAD, "Check for updates", Act::Open(What::Update)),
+                i(g::REFRESH, "Check for updates", Act::Open(What::Update)),
                 None,
                 i(g::POWER, "Power and sign out", menu(Menu::Power)),
             ]);
@@ -253,7 +253,7 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
             ]
         }
         Menu::QuickSettings => {
-            let mut rows = vec![i(g::REFRESH, "Check for updates", Act::Open(What::Update)), None];
+            let mut rows = vec![i(g::REFRESH, "Check for updates", Act::Open(What::QuickUpdate)), None];
             rows.extend(items(st, monitor, &Menu::EditBar(Island::Status)));
             rows
         }
@@ -430,7 +430,7 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
                     rows.extend([
                         i(g::SETTINGS, "SmoothLite settings", Act::Open(What::Settings(Page::General))),
                         i(g::SHIELD, "Privacy", Act::Open(What::Settings(Page::Privacy))),
-                        i(g::DOWNLOAD, "Check for updates", Act::Open(What::Update)),
+                        i(g::REFRESH, "Check for updates", Act::Open(What::Update)),
                         None,
                         i(g::SPEED, "Task Manager", Act::Url("taskmgr.exe".into())),
                         i(g::SETTINGS, "Windows Settings", Act::Url("ms-settings:".into())),
@@ -1172,9 +1172,9 @@ mod editor_tests {
             let status = items(&st, 1, &Menu::EditBar(Island::Status));
             let check = rows[0].as_ref().unwrap();
             assert_eq!(check.label, "Check for updates");
-            assert!(matches!(check.act, Act::Open(What::Update)));
+            assert!(matches!(check.act, Act::Open(What::QuickUpdate)));
             assert!(rows[1].is_none());
-            assert!(!status.iter().flatten().any(|i| matches!(i.act, Act::Open(What::Update))));
+            assert!(!status.iter().flatten().any(|i| matches!(i.act, Act::Open(What::Update | What::QuickUpdate))));
             let label = |row: &Option<Item>| row.as_ref().map(|i| i.label.clone());
             assert!(rows[2..].iter().map(label).eq(status.iter().map(label)));
         }

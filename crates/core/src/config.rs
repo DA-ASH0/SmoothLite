@@ -194,6 +194,8 @@ pub struct Look {
     pub hide_background: bool,
     pub tiles: Vec<usize>,
     pub wide: Vec<usize>,
+    /// Distinguish an intentional network-first order from the 0.6.6 default.
+    pub custom_device_order: bool,
     pub preview02: bool,
     pub zones: bool,
     pub align: BTreeMap<Island, u8>,
@@ -396,7 +398,8 @@ impl Default for Look {
             hide_brightness: true,
             hide_background: true,
             tiles: (0..8).collect(),
-            wide: (0..4).collect(),
+            wide: vec![2, 0, 1, 3],
+            custom_device_order: false,
             preview02: false,
             zones: false,
             align: BTreeMap::new(),
@@ -535,6 +538,9 @@ impl Config {
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
         };
+        if !c.look.custom_device_order && c.look.wide == [0, 1, 2, 3] {
+            c.look.wide = vec![2, 0, 1, 3];
+        }
         c.repair();
         c
     }
@@ -598,6 +604,15 @@ mod tests {
         }
         assert!(c.app_files.is_empty());
     }
+    #[test]
+    fn quick_device_order_upgrades_only_the_legacy_default() {
+        let read = |s: &str| Config::parse(&format!("[look]\nwide = {s}")).look.wide;
+        assert_eq!(read("[0,1,2,3]"), [2, 0, 1, 3]);
+        assert_eq!(read("[1,0,3,2]"), [1, 0, 3, 2]);
+        assert_eq!(read("[]"), Vec::<usize>::new());
+        assert_eq!(read("[0,1,2,3]\ncustom_device_order = true"), [0, 1, 2, 3]);
+    }
+
     #[test]
     fn dock_options_preserve_existing_choices_and_round_trip() {
         let defaults = Config::default();

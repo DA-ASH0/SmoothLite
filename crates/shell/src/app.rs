@@ -1188,7 +1188,7 @@ impl App {
                 self.quit();
             }
             Msg::Updated(Err(e)) => {
-                if self.panel() != Some(&What::Update) {
+                if !matches!(self.panel(), Some(What::Update | What::QuickUpdate)) {
                     self.say(tr("That did not work"), &e);
                 }
                 self.st.update.stage = Stage::Failed(e);
@@ -1693,7 +1693,7 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Quick(Quick::Overflow) => Island::Tray,
-            What::Weather | What::Quick(_) => Island::Status,
+            What::Weather | What::Quick(_) | What::QuickUpdate => Island::Status,
             What::Start => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
@@ -1704,7 +1704,7 @@ impl App {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
-            let target = if matches!(what, What::Quick(q) if !matches!(q,Quick::Overflow|Quick::Calendar)) { &What::Quick(Quick::Main) } else { &what };
+            let target = anchor_button(&what);
             let bar = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill))).or_else(|| s.surface(Slot::Bar(Island::Status)))?;
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
@@ -1795,7 +1795,7 @@ impl App {
                     _ => {}
                 }
             }
-            What::Update => self.look_for_update(),
+            What::Update | What::QuickUpdate => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
@@ -2186,7 +2186,7 @@ impl App {
         self.dirty |= topic::UPDATE;
         // Told once for each version, and not while somebody wants quiet. A later look tells it then.
         let Some(v) = self.st.update.newer().map(|r| r.version) else { return };
-        let looking = asked || matches!(self.panel(), Some(What::Update));
+        let looking = asked || matches!(self.panel(), Some(What::Update | What::QuickUpdate));
         if (looking || !self.quiet() && !self.game) && self.memory.tell(v) {
             let _ = store::save(&crate::update::memory_file(), &self.memory);
             if looking {
@@ -2377,6 +2377,14 @@ pub fn start(run: Run) -> Result<()> {
     Ok(())
 }
 
+fn anchor_button(what: &What) -> &What {
+    match what {
+        What::Quick(Quick::Calendar | Quick::Overflow) => what,
+        What::Quick(_) | What::QuickUpdate => &What::Quick(Quick::Main),
+        _ => what,
+    }
+}
+
 fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BANDS]) -> Option<[f32; os::audio::BANDS]> {
     (listening && playing).then_some(incoming)
 }
@@ -2384,6 +2392,16 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_quick_updates_share_the_network_button() {
+        for what in [What::QuickUpdate, What::Quick(Quick::Shortcuts), What::Quick(Quick::Sound)] {
+            assert_eq!(anchor_button(&what), &What::Quick(Quick::Main));
+        }
+        for what in [What::Update, What::Quick(Quick::Calendar), What::Quick(Quick::Overflow), What::Weather, What::Start] {
+            assert_eq!(anchor_button(&what), &what);
+        }
+    }
 
     #[test]
     fn step_aside_survives_native_start_menu_until_focus_leaves() {

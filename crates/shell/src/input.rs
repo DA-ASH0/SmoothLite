@@ -930,7 +930,19 @@ impl App {
                 self.key_used = true;
                 return self.press_focus(false);
             }
-            VK_APPS | VK_F10 if k == VK_APPS || shift => return self.press_focus(true),
+            VK_APPS | VK_F10 if k == VK_APPS || shift => {
+                // Win+A has no focused spot initially. Preserve tray icons’ own menus.
+                if let Some(p) = &self.shown.panel {
+                    let has_alt = self.focus.and_then(|(w, slot, place)| {
+                        self.screens[self.index(w)?].spot(slot, place).map(|(s, _)| !matches!(s.alt, Act::None))
+                    }).unwrap_or(false);
+                    if quick_menu_key(&p.what, has_alt) {
+                        self.key_used = true;
+                        return self.open_menu(What::Menu(Menu::QuickSettings), p.monitor, p.from.cx(), p.from.y);
+                    }
+                }
+                return self.press_focus(true);
+            }
             _ => {}
         }
         if let (Some(f), None) = (self.st.field, self.focus) {
@@ -1402,6 +1414,10 @@ enum MenuKey {
     Ignore,
 }
 
+fn quick_menu_key(panel: &What, has_alt: bool) -> bool {
+    !has_alt && matches!(panel, What::Quick(Quick::Main | Quick::Shortcuts))
+}
+
 fn menu_key(key: VIRTUAL_KEY, shift: bool, focused: bool) -> MenuKey {
     match key {
         VK_ESCAPE | VK_LEFT => MenuKey::Back,
@@ -1450,6 +1466,17 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_context_menu_does_not_require_a_focused_bar_button() {
+        for q in [Quick::Main, Quick::Shortcuts] {
+            assert!(quick_menu_key(&What::Quick(q), false));
+            assert!(!quick_menu_key(&What::Quick(q), true));
+        }
+        for q in [Quick::Wifi, Quick::Calendar, Quick::Overflow, Quick::Sound] {
+            assert!(!quick_menu_key(&What::Quick(q), false));
+        }
+    }
 
     #[test]
     fn open_menu_consumes_editing_keys_before_any_field_or_clipboard_handler() {
