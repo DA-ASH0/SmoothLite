@@ -936,6 +936,22 @@ impl App {
                     let has_alt = self.focus.and_then(|(w, slot, place)| {
                         self.screens[self.index(w)?].spot(slot, place).map(|(s, _)| !matches!(s.alt, Act::None))
                     }).unwrap_or(false);
+                    // Win opens Start in its search field. Route the context key to the
+                    // actual Start button only when no item or query owns the key.
+                    if start_menu_key(&p.what, self.focus.is_some(), self.st.field, searching) {
+                        let slot = Slot::Bar(Island::Apps);
+                        let button = self.screens.iter().find(|s| s.m.id == p.monitor).and_then(|screen| {
+                            screen.surface(slot)?.page.order().into_iter().find_map(|place| {
+                                let (spot, r) = screen.spot(slot, place)?;
+                                matches!((&spot.act, &spot.alt), (Act::Toggle(What::Start), Act::Open(What::Menu(Menu::SystemTools))))
+                                    .then(|| (spot.alt.clone(), r))
+                            })
+                        });
+                        if let Some((action, r)) = button {
+                            self.key_used = true;
+                            return self.act(action, At { monitor: p.monitor, slot, from: r, x: r.cx(), y: r.cy() });
+                        }
+                    }
                     if quick_menu_key(&p.what, has_alt) {
                         self.key_used = true;
                         return self.open_menu(What::Menu(Menu::QuickSettings), p.monitor, p.from.cx(), p.from.y);
@@ -1412,6 +1428,19 @@ enum MenuKey {
     Step(isize),
     Activate,
     Ignore,
+}
+
+fn start_menu_key(panel: &What, focused: bool, field: Option<Field>, searching: bool) -> bool {
+    matches!(panel, What::Start) && !focused && !searching && matches!(field, None | Some(Field::Search))
+}
+
+#[test]
+fn context_key_respects_start_selection_and_text_entry() {
+    assert!(start_menu_key(&What::Start, false, Some(Field::Search), false));
+    assert!(!start_menu_key(&What::Start, true, Some(Field::Search), false));
+    assert!(!start_menu_key(&What::Start, false, Some(Field::Search), true));
+    assert!(!start_menu_key(&What::Start, false, Some(Field::FolderName), false));
+    assert!(!start_menu_key(&What::Quick(Quick::Main), false, None, false));
 }
 
 fn quick_menu_key(panel: &What, has_alt: bool) -> bool {

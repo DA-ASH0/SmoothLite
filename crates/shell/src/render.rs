@@ -117,7 +117,7 @@ pub fn run(args: &[String]) -> Result<()> {
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
             gfx.shared.cut();
-            let (w, h, px) = paint(&gfx, &st, &list, scale, has("compact"))?;
+            let (w, h, px) = paint(&gfx, &st, &list, scale, has("compact"), has("short"))?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 // Packaged apps in the synthetic catalogue may have no installed icon. Use their initials.
@@ -385,13 +385,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
-        "menu-steam" | "menu-steam-start" | "menu-steam-edit" | "menu-actions-edit" => {
+        "menu-steam" | "menu-steam-start" | "menu-steam-edit" | "menu-actions-edit" | "menu-taskbar-edit" => {
             st.apps[6].name = "Steam".into();
             st.apps[6].target = r"C:\Demo\Steam.exe".into();
             st.apps[6].steam_client = true;
             st.cfg.bar.locked = !name.ends_with("-edit");
             What::Menu(match name {
                 "menu-steam-start" => Menu::StartApp("Notes".into()),
+                "menu-taskbar-edit" => Menu::AppEdits(Box::new(Menu::AppActions(Box::new(Menu::App("Notes".into()))))),
                 "menu-actions-edit" => Menu::AppActions(Box::new(Menu::App("Notes".into()))),
                 _ => Menu::App("Notes".into()),
             })
@@ -437,11 +438,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             })
         }
         "menu-powershell" => What::Menu(Menu::StartApp(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe".into())),
-        "menu-process" => What::Menu(Menu::Process("Notes".into())),
-        "menu-end" => What::Menu(Menu::ConfirmEnd("Notes".into(), st.process_windows("Notes"))),
+        "menu-process" => What::Menu(Menu::Process("Notes".into(), Box::new(Menu::App("Notes".into())))),
+        "menu-end" => What::Menu(Menu::ConfirmEnd("Notes".into(), st.process_windows("Notes"), Box::new(Menu::App("Notes".into())))),
         "menu-explorer" => What::Menu(Menu::ConfirmExplorer),
         "menu" => What::Menu(Menu::App("Notes".into())),
-        "system-tools" => What::Menu(Menu::SystemTools),
+        "system-tools" | "system-tools-edit" => {
+            st.cfg.bar.locked = name == "system-tools";
+            What::Menu(Menu::SystemTools)
+        }
+        "menu-tray-locked" => What::Menu(Menu::Tray(None, "Notes".into())),
         "menu-quick" | "menu-quick-edit" => {
             st.cfg.bar.locked = name == "menu-quick";
             What::Menu(Menu::QuickSettings)
@@ -705,10 +710,10 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     });
     out
 }
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, compact: bool) -> Result<(u32, u32, Vec<u8>)> {
+fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, compact: bool, short: bool) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
-    if compact { ctx.w = 800.; ctx.h = 450.; }
+    if compact || short { ctx.w = 800.; ctx.h = if short { 350. } else { 450. }; }
     let dock = matches!(list, [What::Start, What::Island(Island::Apps)]);
     let (w, h) = match list.first() {
         _ if dock => {

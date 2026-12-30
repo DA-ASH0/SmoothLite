@@ -1,5 +1,13 @@
 # How SmoothLite works
 
+## Taskbar locking and compact app menus (unreleased)
+
+Only the Start button’s context menu offers Unlock taskbar. Left-click still opens Start. With Start open on an empty search and no selected item, Shift+F10 or the Menu key invokes the same button on that display. Focused items retain their own commands. The action handler checks the originating menu. Settings points to Start while locked and offers Lock taskbar while editing. The session lock in Start and Quick controls still locks Windows.
+
+Review on e1c52ae plus these changes compared system-tools and system-tools-edit, locked-bar and edit-bar, menu-quick and menu-quick-edit. Only the locked Start sample shows Unlock. The volume menu still leads with Check for updates and Quick controls still opens with Sound. At 800 × 350 logical pixels, menu-actions-edit with the short flag groups icon, pin, edit and hide commands under Taskbar edits. This keeps the menu above or below the reserved strip. Manage process returns to its originating page and row. Test keyboard and screen reader behavior, live anchors, lock persistence and mixed DPI on the desktop separately.
+
+The menu keeps a per-request index of duplicate ordinals and editable documents. Opening a page builds only the visible actions. New results, pin changes and history visibility invalidate the index. Closing the menu drops it. Steam tasks require a successful, empty AppsFolder argument read in addition to the client and protocol checks below.
+
 ## App menus (unreleased)
 
 This supersedes the app menu and general Recent notes for 0.6.6 below. With history enabled, request both complete [Windows document lists](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-iapplicationdocumentlists-getlist) on the worker. Merge Recent before Frequent and retain both labels on matches. SmoothLite pins stay first and keep their own marker. Windows pin state, custom categories and task lists remain unavailable.

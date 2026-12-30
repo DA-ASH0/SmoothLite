@@ -5,6 +5,7 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -25,6 +26,19 @@ pub struct At {
     pub y: f32,
 }
 
+fn can_unlock(slot: Slot, menu: Option<&What>, island: Island) -> bool {
+    slot == Slot::Menu && island == Island::Apps && matches!(menu, Some(What::Menu(Menu::SystemTools)))
+}
+
+#[test]
+fn unlock_requires_the_start_context_menu() {
+    let start = What::Menu(Menu::SystemTools);
+    assert!(can_unlock(Slot::Menu, Some(&start), Island::Apps));
+    assert!(!can_unlock(Slot::Pop, Some(&start), Island::Apps));
+    assert!(!can_unlock(Slot::Menu, Some(&What::Menu(Menu::Bar)), Island::Apps));
+    assert!(!can_unlock(Slot::Menu, None, Island::Apps));
+}
+
 impl App {
     pub fn switch_tree(&mut self, m: Menu) {
         self.shown.tip = None;
@@ -35,6 +49,7 @@ impl App {
                 _ => None,
             };
             self.st.defer_destinations = false;
+            crate::views::menu::prepare_files(&self.st, &m);
             p.what = What::Menu(m);
             self.focus = None;
             self.dirty |= topic::VIEW;
@@ -56,6 +71,9 @@ impl App {
             Act::None | Act::Slide(_) => {}
             Act::Tree(m) => self.switch_tree(m),
             Act::BarLock(lock, k) => {
+                if !lock && !can_unlock(at.slot, self.shown.menu.as_ref().map(|p| &p.what), k) {
+                    return;
+                }
                 self.set(|c| c.bar.locked = lock);
                 if !lock {
                     self.switch_tree(Menu::EditBar(k));

@@ -67,11 +67,13 @@ pub enum Menu {
     App(String),
     StartApp(String),
     AppActions(Box<Menu>),
+    AppEdits(Box<Menu>),
     AppFiles(Box<Menu>, usize),
     ManageFiles(Box<Menu>, usize, usize),
-    Process(String),
-    ConfirmEnd(String, Vec<(isize, u32)>),
-    ConfirmRestart(String, Vec<(isize, u32)>),
+    // Keep the invoking page for Back, including through a confirmation.
+    Process(String, Box<Menu>),
+    ConfirmEnd(String, Vec<(isize, u32)>, Box<Menu>),
+    ConfirmRestart(String, Vec<(isize, u32)>, Box<Menu>),
     ConfirmExplorer,
     ConfirmTray(u32, String),
     SystemTools,
@@ -524,6 +526,7 @@ pub struct State {
     pub document_request: u64,
     pub defer_destinations: bool,
     pub destinations: Vec<os::apps::Destination>,
+    pub file_index: RefCell<Option<Rc<crate::views::menu::FileIndex>>>,
     pub loading_files: bool,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
@@ -622,6 +625,7 @@ impl State {
             document_request: 0,
             defer_destinations: false,
             destinations: vec![],
+            file_index: RefCell::new(None),
             loading_files: false,
             recent: vec![],
             timer: None,
@@ -690,6 +694,7 @@ impl State {
         }
         self.loading_files = false;
         self.defer_destinations = active;
+        self.file_index.get_mut().take();
         self.destinations = files;
         true
     }

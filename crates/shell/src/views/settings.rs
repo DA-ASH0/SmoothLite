@@ -59,8 +59,13 @@ pub fn draw(ui: &mut Ui, p: Page) {
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
     nav.cut_top(8.);
     let locked = ui.st.cfg.bar.locked;
-    let footer = nav.cut_bottom(48.).inset(1., 5.);
-    ui.button(footer, Some(if locked { '\u{E785}' } else { g::LOCK }), if locked { "Unlock taskbar" } else { "Lock taskbar" }, Kind::Normal, Act::Set(Rc::new(|c| c.bar.locked ^= true)));
+    let mut footer = nav.cut_bottom(48.).inset(1., 5.);
+    if locked {
+        ui.p.icon(g::LOCK, footer.cut_left(28.), 14., c.dim);
+        ui.text("Right-click Start to unlock", footer, 12., 400, c.text);
+    } else {
+        ui.button(footer, Some(g::LOCK), "Lock taskbar", Kind::Normal, Act::BarLock(true, Island::Apps));
+    }
     let active = p.section();
     let step = (nav.h / (Section::ALL.len() + active.pages().len()) as f32).min(42.);
     let update = ui.st.update.newer().is_some();
@@ -531,7 +536,7 @@ fn rows(l: &mut List, p: Page) {
             l.section("Layout editor");
             l.pick("System widgets", "Group or separate when locked", picks!(cfg.look.shared_strip,look.shared_strip;"Separate pills"=>false,"Shared strip"=>true));
             l.note(if cfg.bar.locked {
-                "Direct editing is locked. Use these controls or unlock the taskbar to drag widgets."
+                "Use these controls while locked. Right-click Start to unlock dragging."
             } else {
                 "Right-click a widget to edit it. Lock the taskbar when you finish."
             });
@@ -598,7 +603,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle("Centre pill", "Show media, alerts and timers", !cfg.look.hide_pill, |c| c.look.hide_pill ^= true);
             l.toggle("Home popup", "Open Home when clicking the pill", !cfg.look.hide_home, |c| c.look.hide_home ^= true);
             l.section("Widgets");
-            l.note(if cfg.bar.locked { "Unlock the taskbar to drag widgets or edit them with a right-click." } else { "Drag widgets to rearrange them. Right-click a widget to edit it." });
+            l.note(if cfg.bar.locked { "Right-click Start to unlock the taskbar for dragging and editing widgets." } else { "Drag widgets to rearrange them. Right-click a widget to edit it." });
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));

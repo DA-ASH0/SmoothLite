@@ -27,12 +27,17 @@ pub enum FileFocus {
     Pins,
     Actions,
     FirstAction,
+    Process,
+    Edits,
 }
 
 impl FileFocus {
     pub fn transition(old: &Menu, new: &Menu) -> Option<Self> {
         match (old, new) {
-            (Menu::AppActions(_), _) => Some(Self::Actions),
+            (Menu::Process(..), Menu::AppActions(_) | Menu::App(_)) => Some(Self::Process),
+            (Menu::AppEdits(_), Menu::AppActions(_)) => Some(Self::Edits),
+            (Menu::AppActions(_), Menu::App(_) | Menu::StartApp(_)) => Some(Self::Actions),
+            (_, Menu::AppEdits(_)) => Some(Self::FirstAction),
             (_, Menu::AppActions(_)) => Some(Self::FirstAction),
             (Menu::ManageFiles(..), Menu::AppFiles(..)) => Some(Self::Pins),
             (Menu::AppFiles(..), Menu::App(_) | Menu::StartApp(_)) => Some(Self::Files),
@@ -43,7 +48,9 @@ impl FileFocus {
 
     pub fn matches(self, act: &Act) -> bool {
         matches!((self, act),
-            (Self::Actions, Act::Tree(Menu::AppActions(_)))
+            (Self::Process, Act::Tree(Menu::Process(..)))
+            | (Self::Edits, Act::Tree(Menu::AppEdits(_)))
+            | (Self::Actions, Act::Tree(Menu::AppActions(_)))
             | (Self::FirstAction, Act::Launch(_) | Act::NewWindow(_) | Act::Admin(_) | Act::BarLock(..) | Act::Pin(_) | Act::Unpin(_))
             | (Self::First, Act::OpenDocument(_) | Act::Set(_))
             | (Self::Files, Act::Tree(Menu::AppFiles(..)))
@@ -60,8 +67,8 @@ pub fn parent(m: &Menu) -> Option<Menu> {
         Menu::WindowsTools => Some(Menu::SystemTools),
         Menu::AppActions(root) | Menu::AppFiles(root, _) => Some(*root.clone()),
         Menu::ManageFiles(root, from, _) => Some(Menu::AppFiles(root.clone(), *from)),
-        Menu::Process(id) => Some(Menu::App(id.clone())),
-        Menu::ConfirmEnd(id, _) | Menu::ConfirmRestart(id, _) => Some(Menu::Process(id.clone())),
+        Menu::Process(_, from) | Menu::AppEdits(from) => Some(*from.clone()),
+        Menu::ConfirmEnd(id, _, from) | Menu::ConfirmRestart(id, _, from) => Some(Menu::Process(id.clone(), from.clone())),
         Menu::ConfirmExplorer => Some(Menu::WindowsTools),
         Menu::ConfirmTray(pid, key) => Some(Menu::Tray(Some(*pid), key.clone())),
         _ => None,
@@ -110,64 +117,102 @@ fn documents(st: &State, id: &str) -> Vec<(Destination, bool)> {
     list
 }
 
-fn file_rows(st: &State, id: &str, manage: bool) -> Vec<Item> {
+// Keep only metadata between paints. Actions, folder details and labels are
+// materialized for the requested slice, including in the pin editor.
+pub struct FileIndex {
+    key: String,
+    pins: Vec<String>,
+    history: bool,
+    docs: Vec<(Destination, bool)>,
+    duplicates: Vec<(usize, usize)>,
+    editable: Vec<usize>,
+    legacy: Vec<usize>,
+}
+
+fn file_index(st: &State, id: &str) -> Rc<FileIndex> {
     let key = st.document_key(id);
     let pins = st.cfg.search.app_files.get(key).map(Vec::as_slice).unwrap_or_default();
-    let mut rows = vec![];
+    let history = st.cfg.search.recent && !st.defer_destinations;
+    if let Some(index) = st.file_index.borrow().as_ref() {
+        if index.key == key && index.pins == pins && index.history == history {
+            return index.clone();
+        }
+    }
     let docs = documents(st, id);
-    let names: Vec<_> = docs.iter().map(|(d, _)| d.label()).collect();
-    let mut counts = std::collections::HashMap::new();
-    for name in &names {
-        counts.entry(name.to_ascii_lowercase()).or_insert((0usize, 0usize)).0 += 1;
-    }
-    for (n, (doc, pinned)) in docs.into_iter().enumerate() {
-        let (count, ordinal) = counts.get_mut(&names[n].to_ascii_lowercase()).unwrap();
-        *ordinal += 1;
-        let local = doc.local_path();
-        if manage && (local.is_none() || (!pinned && pins.len() >= SearchCfg::MAX_APP_PINS)) {
-            continue;
-        }
-        let name = &names[n];
-        let folder = local.and_then(|p| std::path::Path::new(p).parent());
-        let label = if *count > 1 {
-            let parent = folder.and_then(|p| p.file_name()).and_then(|s| s.to_str());
-            match parent {
-                Some(dir) => format!("{ordinal}/{count} · {dir} · {name}"),
-                None => format!("{ordinal}/{count} · {name}"),
-            }
-        } else {
-            name.clone()
-        };
-        // Do not feed any part of the cloud address beyond the display name to UIA or tips.
-        let detail = folder.map(|p| p.to_string_lossy().into_owned());
-        if manage {
-            let Some(path) = local else { continue };
-            let (key, path) = (key.to_owned(), path.to_owned());
-            let act = Act::Set(Rc::new(move |cfg| cfg.search.set_pin(&key, &path, !pinned)));
-            let (glyph, verb) = if pinned { (g::UNPIN, "Unpin") } else { (g::PIN, "Pin") };
-            rows.push(Item { glyph, label: format!("{verb} {label}"), act, bad: false, detail });
-        } else {
-            let glyph = if pinned { g::PIN } else { g::CLOCK };
-            rows.push(Item { glyph, label, act: Act::OpenDocument(doc), bad: false, detail });
+    let mut groups = std::collections::HashMap::<String, Vec<usize>>::new();
+    let mut editable = vec![];
+    for (n, (doc, pinned)) in docs.iter().enumerate() {
+        groups.entry(doc.label().to_ascii_lowercase()).or_default().push(n);
+        if doc.local_path().is_some() && (*pinned || pins.len() < SearchCfg::MAX_APP_PINS) {
+            editable.push(n);
         }
     }
-    if manage {
-        // Keep unsupported legacy values opaque and removable, never executable.
-        for (index, raw) in pins.iter().enumerate().filter(|(_, p)| !smooth_platform::apps::document(p)) {
-            let (key, original) = (key.to_owned(), raw.clone());
+    let mut duplicates = vec![(1, 1); docs.len()];
+    for group in groups.values().filter(|g| g.len() > 1) {
+        for (i, &n) in group.iter().enumerate() {
+            duplicates[n] = (group.len(), i + 1);
+        }
+    }
+    let legacy = pins.iter().enumerate().filter_map(|(i, p)| (!smooth_platform::apps::document(p)).then_some(i)).collect();
+    let index = Rc::new(FileIndex { key: key.into(), pins: pins.to_vec(), history, docs, duplicates, editable, legacy });
+    *st.file_index.borrow_mut() = Some(index.clone());
+    index
+}
+
+pub fn prepare_files(st: &State, menu: &Menu) {
+    match menu {
+        Menu::App(id) | Menu::StartApp(id) => { file_index(st, id); }
+        Menu::AppFiles(root, _) | Menu::ManageFiles(root, ..) | Menu::AppActions(root) => prepare_files(st, root),
+        _ => {}
+    }
+}
+
+impl FileIndex {
+    fn len(&self, manage: bool) -> usize {
+        if manage { self.editable.len() + self.legacy.len() } else { self.docs.len() }
+    }
+
+    fn rows(&self, manage: bool, offset: usize, limit: usize) -> Vec<Item> {
+        (offset..self.len(manage).min(offset.saturating_add(limit))).map(|i| self.row(manage, i)).collect()
+    }
+
+    fn row(&self, manage: bool, i: usize) -> Item {
+        if manage && i >= self.editable.len() {
+            // Unsupported legacy values are opaque, removable and never executable.
+            let index = self.legacy[i - self.editable.len()];
+            let (key, original) = (self.key.clone(), self.pins[index].clone());
             let act = Act::Set(Rc::new(move |cfg| {
                 let Some(pins) = cfg.search.app_files.get_mut(&key) else { return };
                 if pins.get(index) == Some(&original) {
                     pins.remove(index);
-                    if pins.is_empty() {
-                        cfg.search.app_files.remove(&key);
-                    }
+                    if pins.is_empty() { cfg.search.app_files.remove(&key); }
                 }
             }));
-            rows.push(Item { glyph: g::UNPIN, label: format!("Remove unsupported pin {}", index + 1), act, bad: false, detail: None });
+            return Item { glyph: g::UNPIN, label: format!("Remove unsupported pin {}", index + 1), act, bad: false, detail: None };
+        }
+        let n = if manage { self.editable[i] } else { i };
+        let (doc, pinned) = &self.docs[n];
+        let pinned = *pinned;
+        let (count, ordinal) = self.duplicates[n];
+        let name = doc.label();
+        let folder = doc.local_path().and_then(|p| std::path::Path::new(p).parent());
+        let label = if count > 1 {
+            match folder.and_then(|p| p.file_name()).and_then(|s| s.to_str()) {
+                Some(dir) => format!("{ordinal}/{count} · {dir} · {name}"),
+                None => format!("{ordinal}/{count} · {name}"),
+            }
+        } else { name };
+        let detail = folder.map(|p| p.to_string_lossy().into_owned());
+        if manage {
+            let (key, path) = (self.key.clone(), doc.local_path().expect("indexed local pin").to_owned());
+            let act = Act::Set(Rc::new(move |cfg| cfg.search.set_pin(&key, &path, !pinned)));
+            let (glyph, verb) = if pinned { (g::UNPIN, "Unpin") } else { (g::PIN, "Pin") };
+            Item { glyph, label: format!("{verb} {label}"), act, bad: false, detail }
+        } else {
+            let glyph = if pinned { g::PIN } else { g::CLOCK };
+            Item { glyph, label, act: Act::OpenDocument(doc.clone()), bad: false, detail }
         }
     }
-    rows
 }
 
 fn with_files(st: &State, root: &Menu, id: &str, mut rows: Vec<Option<Item>>) -> Vec<Option<Item>> {
@@ -183,7 +228,7 @@ fn with_files(st: &State, root: &Menu, id: &str, mut rows: Vec<Option<Item>>) ->
     } else if st.cfg.look.actions_first {
         vec![]
     } else {
-        file_rows(st, id, false).into_iter().take(3).map(Some).collect()
+        file_index(st, id).rows(false, 0, 3).into_iter().map(Some).collect()
     };
     let more = Some(Item { glyph: g::FILE, label: "Files and pins".into(), act: Act::Tree(Menu::AppFiles(Box::new(root.clone()), 0)), bad: false, detail: None });
     if client.is_some() && st.cfg.look.actions_first {
@@ -257,9 +302,8 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
             rows.extend(items(st, monitor, &Menu::EditBar(Island::Status)));
             rows
         }
-        Menu::EditBar(k) | Menu::Branch(k, _) | Menu::Widgets(k) | Menu::TraySettings(k) if st.cfg.bar.locked => {
+        Menu::EditBar(_) | Menu::Branch(..) | Menu::Widgets(_) | Menu::TraySettings(_) if st.cfg.bar.locked => {
             vec![
-                i(UNLOCK, "Unlock taskbar", Act::BarLock(false, *k)),
                 i(g::SPEED, "Task Manager", Act::Url("taskmgr.exe".into())),
                 i(g::SETTINGS, "SmoothLite settings", Act::Open(What::Settings(Page::General))),
                 None,
@@ -544,10 +588,23 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
             }
             rows
         }
+        Menu::AppEdits(from) => {
+            let Menu::AppActions(root) = &**from else { return vec![] };
+            if !matches!(**root, Menu::App(_)) { return vec![]; }
+            let mut rows = vec![i(g::BACK, "Taskbar edits", Act::Tree(*from.clone())), None];
+            rows.extend(items(st, monitor, root).into_iter().filter(taskbar_edit));
+            tidy(&mut rows);
+            rows
+        }
         Menu::AppActions(root) => {
             if !matches!(**root, Menu::App(_) | Menu::StartApp(_)) { return vec![]; }
             let mut rows = vec![i(g::BACK, "App actions", Act::Tree(*root.clone())), None];
             rows.extend(items(st, monitor, root).into_iter().filter(|row| !primary(row)));
+            for row in rows.iter_mut().flatten() {
+                if let Act::Tree(Menu::Process(_, from)) = &mut row.act {
+                    *from = Box::new(m.clone());
+                }
+            }
             tidy(&mut rows);
             rows
         }
@@ -558,15 +615,15 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
             let mut rows = vec![i(g::BACK, if manage { "SmoothLite pins" } else { "Files and pins" }, Act::Tree(parent(m).unwrap())), None];
             let used = st.cfg.search.app_files.get(key).map_or(0, Vec::len);
             let room = used < SearchCfg::MAX_APP_PINS;
-            let docs = file_rows(st, id, manage);
-            let can_manage = used > 0 || docs.iter().any(|row| matches!(&row.act, Act::OpenDocument(d) if d.local_path().is_some()));
-            let last = docs.len().saturating_sub(1) / capacity;
+            let docs = file_index(st, id);
+            let can_manage = docs.len(true) > 0;
+            let last = docs.len(manage).saturating_sub(1) / capacity;
             let page = (*page).min(last);
             let go = |n| Act::Tree(match m {
                 Menu::ManageFiles(_, from, _) => Menu::ManageFiles(root.clone(), *from, n),
                 _ => Menu::AppFiles(root.clone(), n),
             });
-            rows.extend(docs.into_iter().skip(page * capacity).take(capacity).map(Some));
+            rows.extend(docs.rows(manage, page * capacity, capacity).into_iter().map(Some));
             if page > 0 {
                 rows.push(i(g::UP, "Previous page", go(page - 1)));
             }
@@ -598,18 +655,18 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
             }
             rows
         }
-        Menu::Process(id) => {
+        Menu::Process(id, from) => {
             let target = st.process_windows(id);
-            let mut rows = vec![i(g::BACK, &format!("Manage {}", st.app_name(id)), Act::Tree(Menu::App(id.clone()))), None];
+            let mut rows = vec![i(g::BACK, &format!("Manage {}", st.app_name(id)), Act::Tree(*from.clone())), None];
             if !target.is_empty() && !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
                 if !id.starts_with("steam:") && target.iter().all(|w| w.1 == target[0].1) {
-                    rows.push(i(g::RESTART, "Restart process…", Act::Tree(Menu::ConfirmRestart(id.clone(), target.clone()))));
+                    rows.push(i(g::RESTART, "Restart process…", Act::Tree(Menu::ConfirmRestart(id.clone(), target.clone(), from.clone()))));
                 }
-                rows.push(bad(g::STOP, "End process…", Act::Tree(Menu::ConfirmEnd(id.clone(), target))));
+                rows.push(bad(g::STOP, "End process…", Act::Tree(Menu::ConfirmEnd(id.clone(), target, from.clone()))));
             }
             rows
         }
-        Menu::ConfirmRestart(id, target) | Menu::ConfirmEnd(id, target) => {
+        Menu::ConfirmRestart(id, target, _) | Menu::ConfirmEnd(id, target, _) => {
             let restart = matches!(m, Menu::ConfirmRestart(..));
             vec![
                 i(QUESTION, &format!("{} {}?", if restart { "Restart" } else { "End" }, st.app_name(id)), Act::None),
@@ -651,10 +708,8 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
                 // The way to them without a mouse to hover with.
                 v.push(i(g::APPS, tr("All windows"), Act::Windows(id.clone())));
             }
-            v.push(None);
-            if st.cfg.bar.locked {
-                v.push(i(UNLOCK, "Unlock taskbar", Act::BarLock(false, Island::Apps)));
-            } else {
+            if !st.cfg.bar.locked {
+                v.push(None);
                 v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
                 v.push(if st.cfg.bar.icons.contains_key(id) {
                     i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone()))
@@ -669,9 +724,10 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
                 v.push(i(g::CLOSE, if windows > 1 { tr("Close all windows") } else { tr("Close") }, Act::CloseApp(id.clone())));
                 // Explorer is also the desktop.
                 if !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
-                    v.insert(v.len() - 1, i(g::SPEED, "Manage process", Act::Tree(Menu::Process(id.clone()))));
+                    v.insert(v.len() - 1, i(g::SPEED, "Manage process", Act::Tree(Menu::Process(id.clone(), Box::new(m.clone())))));
                 }
             }
+            tidy(&mut v);
             with_files(st, m, id, v)
         }
         Menu::StartApp(id) => {
@@ -723,7 +779,7 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
         Menu::Tray(pid, key) => {
             let (glyph, label) = if super::quick::pinned(&st.cfg, key) { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
             let mut rows = if st.cfg.bar.locked {
-                vec![i(UNLOCK, "Unlock taskbar", Act::BarLock(false, Island::Tray))]
+                vec![i(g::SETTINGS, "SmoothLite settings", Act::Open(What::Settings(Page::General)))]
             } else {
                 vec![i(glyph, label, super::quick::toggle_pin(key.clone())), i(g::EDIT, "Edit tray", Act::Tree(Menu::TraySettings(Island::Tray)))]
             };
@@ -762,6 +818,10 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
     }
 }
 
+fn taskbar_edit(row: &Option<Item>) -> bool {
+    matches!(row, Some(Item { act: Act::Pin(_) | Act::Unpin(_) | Act::ChooseIcon(_) | Act::ResetIcon(_) | Act::HideApp(_) | Act::Tree(Menu::EditBar(_)), .. }))
+}
+
 fn primary(row: &Option<Item>) -> bool {
     matches!(row, Some(Item { act: Act::OpenDocument(_) | Act::Steam(..) | Act::Tree(Menu::AppFiles(..)), .. }))
 }
@@ -777,6 +837,13 @@ fn layout_rows(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
     // Back, two page controls, pin management, picker and result status.
     let capacity = (((available - 2. * GAP) / 26.).floor() as usize).saturating_sub(6).clamp(1, 6);
     let mut rows = items_for_page(st, ctx.monitor, m, capacity);
+    if matches!(m, Menu::AppActions(_)) && rows.iter().flatten().count() as f32 * 26. + rows.iter().filter(|r| r.is_none()).count() as f32 * GAP > available {
+        if let Some(at) = rows.iter().position(taskbar_edit) {
+            rows.retain(|row| !taskbar_edit(row));
+            rows.insert(at, Some(Item { glyph: g::EDIT, label: "Taskbar edits".into(), act: Act::Tree(Menu::AppEdits(Box::new(m.clone()))), bad: false, detail: None }));
+            tidy(&mut rows);
+        }
+    }
     if let Menu::App(id) | Menu::StartApp(id) = m {
         // The complete list is always available through Files and pins.
         while rows.len() as f32 * 29. > available {
@@ -816,7 +883,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let minimum = match m {
         Menu::AppFiles(..) => 210.,
-        Menu::App(_) | Menu::StartApp(_) | Menu::AppActions(_) => 182.,
+        Menu::App(_) | Menu::StartApp(_) | Menu::AppActions(_) | Menu::AppEdits(_) => 182.,
         Menu::QuickSettings | Menu::EditBar(_) | Menu::Branch(..) | Menu::TraySettings(_) | Menu::Widgets(_) | Menu::SystemTools | Menu::WindowsTools => 208.,
         _ => 120.,
     };
@@ -937,12 +1004,80 @@ mod editor_tests {
                 let sub = layout_rows(&st, ctx, &branch);
                 let focus = FileFocus::transition(&root, &branch).unwrap();
                 assert!(sub.iter().flatten().any(|i| focus.matches(&i.act)));
-                assert_eq!(rows.iter().flatten().filter(|i| !matches!(i.act, Act::Steam(..) | Act::Tree(Menu::AppFiles(..)))).count() + 1, sub.iter().flatten().count());
+                let count = sub.iter().flatten().map(|row| match &row.act {
+                    Act::Tree(m @ Menu::AppEdits(_)) => layout_rows(&st, ctx, m).iter().flatten().count() - 1,
+                    _ => 1,
+                }).sum::<usize>();
+                assert_eq!(rows.iter().flatten().filter(|i| !matches!(i.act, Act::Steam(..) | Act::Tree(Menu::AppFiles(..)))).count() + 1, count);
             }
         }
         for id in ["steam://rungameid/100", "Steam", r"D:\Other\Steam.exe"] {
             assert!(!items(&st, 1, &Menu::App(id.into())).iter().flatten().any(|i| matches!(i.act, Act::Steam(..))));
         }
+    }
+
+    #[test]
+    fn short_app_actions_fit_both_edges_and_process_back_restores_the_row() {
+        let mut st = state();
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 8, monitor: 1, w: 800., h: 350. };
+        st.cfg.bar.locked = false;
+        let id = "Demo";
+        st.apps.push(smooth_platform::apps::App { id: id.into(), name: "Steam".into(), target: r"C:\Demo\steam.exe".into(), steam_client: true, ..Default::default() });
+        for hwnd in [7, 8] {
+            st.owner.insert(hwnd, id.into());
+            st.wins.push(smooth_platform::wins::Win { hwnd, pid: 42, monitor: 1, title: String::new(), exe: String::new(), aumid: String::new(), minimized: false });
+        }
+        let root = Menu::App(id.into());
+        let actions = Menu::AppActions(Box::new(root.clone()));
+        let edits = Menu::AppEdits(Box::new(actions.clone()));
+        let process = Menu::Process(id.into(), Box::new(actions.clone()));
+        let rows = layout_rows(&st, ctx, &actions);
+        for child in [&edits, &process] {
+            assert_eq!(parent(child).as_ref(), Some(&actions));
+            let focus = FileFocus::transition(child, &actions).unwrap();
+            let row = rows.iter().flatten().find(|r| focus.matches(&r.act)).unwrap();
+            assert!(matches!(&row.act, Act::Tree(dest) if dest == child));
+            assert!(matches!(&items(&st, 1, child)[0].as_ref().unwrap().act, Act::Tree(dest) if dest == &actions));
+        }
+        for item in items(&st, 1, &process).iter().flatten().skip(1) {
+            if let Act::Tree(confirm) = &item.act { assert_eq!(parent(confirm).as_ref(), Some(&process)); }
+        }
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            let depth = crate::layout::strip(&st);
+            let y = if edge == Edge::Top { 1. } else { ctx.h - 1. };
+            for menu in [&root, &actions, &edits, &process, &Menu::SystemTools, &Menu::QuickSettings] {
+                let dimensions = size(&st, &sh, ctx, menu);
+                let r = crate::layout::at(&st, ctx, 798., y, dimensions);
+                assert!(r.x >= 8. && r.right() <= ctx.w - 8. && r.y >= 8. && r.bottom() <= ctx.h - 8., "{menu:?} {r:?}");
+                assert!(if edge == Edge::Top { r.y >= depth + 3.99 } else { r.bottom() <= ctx.h - depth - 3.99 }, "{menu:?} {r:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn long_history_reuses_indices_until_results_or_pins_change() {
+        let mut st = state();
+        st.loading_files = true;
+        let files = (0..4096).map(|i| Destination::local(&format!(r"C:\Demo\{i}\Report.pdf")).unwrap()).collect();
+        assert!(st.accept_files(st.document_request, files, false));
+        let root = Menu::App("Demo".into());
+        prepare_files(&st, &root);
+        let index = file_index(&st, "Demo");
+        assert_eq!(index.rows(true, 4092, 6).len(), 4);
+        assert!(index.rows(false, 4095, 6)[0].label.starts_with("4096/4096"));
+        for page in [0, 17, 256, 682] {
+            let _ = items(&st, 1, &Menu::AppFiles(Box::new(root.clone()), page));
+            assert!(Rc::ptr_eq(&index, &file_index(&st, "Demo")));
+        }
+        st.cfg.search.set_pin("Demo", r"C:\Demo\7\Report.pdf", true);
+        let pinned = file_index(&st, "Demo");
+        assert!(!Rc::ptr_eq(&index, &pinned));
+        assert_eq!(pinned.rows(false, 0, 1)[0].glyph, g::PIN);
+        st.loading_files = true;
+        assert!(st.accept_files(st.document_request, vec![], false));
+        assert_eq!(file_index(&st, "Demo").len(false), 1);
     }
 
     #[test]
@@ -1097,7 +1232,7 @@ mod editor_tests {
             Destination::cloud("https://sample.sharepoint.com/Private/Plan.xlsx").unwrap(),
             Destination::cloud("https://sample.sharepoint.com/Other/Plan.xlsx").unwrap(),
         ];
-        let files = file_rows(&st, "Excel", false);
+        let files = file_index(&st, "Excel").rows(false, 0, 6);
         assert!(files[0].label.contains("North") && files[1].label.contains("South"));
         assert_ne!(files[2].label, files[3].label);
         for row in &files[2..] {
@@ -1105,7 +1240,7 @@ mod editor_tests {
             assert!(!row.label.contains("Private") && !row.label.contains("Other") && !row.label.contains("sharepoint"));
             assert!(row.detail.is_none());
         }
-        let pins = file_rows(&st, "Excel", true);
+        let pins = file_index(&st, "Excel").rows(true, 0, 6);
         assert_eq!(pins.len(), 2);
         assert_eq!(pins[0].detail.as_deref(), Some(r"C:\Demo\North"));
         assert_eq!(pins[1].detail.as_deref(), Some(r"C:\Demo\South"));
@@ -1120,7 +1255,7 @@ mod editor_tests {
         let list = items(&st, 1, &files);
         assert!(!list.iter().flatten().any(|r| matches!(r.act, Act::PickDocument(_) | Act::OpenDocument(_))));
         assert!(list.iter().flatten().any(|r| matches!(r.act, Act::Tree(Menu::ManageFiles(..)))));
-        let pins = file_rows(&st, "Demo", true);
+        let pins = file_index(&st, "Demo").rows(true, 0, 6);
         assert_eq!(pins.len(), 4);
         assert!(pins.iter().all(|r| r.label.starts_with("Remove unsupported pin") && r.detail.is_none()));
         let Act::Set(remove) = &pins[0].act else { panic!() };
@@ -1141,18 +1276,18 @@ mod editor_tests {
     #[test]
     fn process_confirmations_default_to_cancel_and_keep_the_original_target() {
         let mut st = state();
-        let root = Menu::Process("Notes".into());
+        let root = Menu::Process("Notes".into(), Box::new(Menu::App("Notes".into())));
         for (hwnd, pid) in [(7, 42), (8, 42)] {
             st.owner.insert(hwnd, "Notes".into());
             st.wins.push(smooth_platform::wins::Win { hwnd, pid, monitor: hwnd, title: String::new(), exe: String::new(), aumid: String::new(), minimized: false });
         }
         let rows = items(&st, 1, &root);
-        let Some(Item { act: Act::Tree(Menu::ConfirmRestart(id, snapshot)), .. }) = &rows[2] else { panic!() };
+        let Some(Item { act: Act::Tree(Menu::ConfirmRestart(id, snapshot, from)), .. }) = &rows[2] else { panic!() };
         assert_eq!(snapshot, &[(7, 42), (8, 42)]);
         st.wins[1].pid = 99;
         assert_ne!(st.process_windows(id), *snapshot);
         assert!(!items(&st, 1, &root).iter().flatten().any(|i| matches!(i.act, Act::Tree(Menu::ConfirmRestart(..)))));
-        for m in [Menu::ConfirmRestart(id.clone(), snapshot.clone()), Menu::ConfirmEnd(id.clone(), snapshot.clone()), Menu::ConfirmExplorer, Menu::ConfirmTray(42, "Demo".into())] {
+        for m in [Menu::ConfirmRestart(id.clone(), snapshot.clone(), from.clone()), Menu::ConfirmEnd(id.clone(), snapshot.clone(), from.clone()), Menu::ConfirmExplorer, Menu::ConfirmTray(42, "Demo".into())] {
             let rows = items(&st, 1, &m);
             assert!(matches!(rows.iter().flatten().find(|i| i.glyph != QUESTION).unwrap().act, Act::None));
             assert!(parent(&m).is_some());
@@ -1183,12 +1318,14 @@ mod editor_tests {
     fn locked_bar_hides_every_edit_branch() {
         let st = state();
         let k = Island::Apps;
-        for m in [Menu::Bar, Menu::EditBar(k), Menu::Widgets(k), Menu::TraySettings(k), Menu::App("Notes".into()), Menu::Tray(None, "Notes".into())]
+        assert_eq!(items(&st, 0, &Menu::SystemTools).iter().flatten().filter(|i| matches!(i.act, Act::BarLock(false, Island::Apps))).count(), 1);
+        for m in [Menu::Bar, Menu::QuickSettings, Menu::WindowsTools, Menu::StartApp("Notes".into()), Menu::EditBar(k), Menu::Widgets(k), Menu::TraySettings(k), Menu::App("Notes".into()), Menu::Tray(None, "Notes".into())]
             .into_iter()
+            .chain(Island::ALL.iter().copied().map(Menu::EditBar))
             .chain(Section::ALL.map(|s| Menu::Branch(k, s)))
         {
             let list = items(&st, 0, &m);
-            assert!(list.iter().flatten().any(|i| matches!(i.act, Act::BarLock(false, _))));
+            assert!(!list.iter().flatten().any(|i| matches!(i.act, Act::BarLock(false, _))));
             assert!(!list.iter().flatten().any(|i| matches!(i.act, Act::Adjust(_) | Act::Tree(Menu::EditBar(_) | Menu::Branch(..) | Menu::Widgets(_) | Menu::TraySettings(_)) | Act::Pin(_) | Act::Unpin(_))));
         }
     }

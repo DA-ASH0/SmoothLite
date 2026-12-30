@@ -34,7 +34,7 @@ Verification covered automated tests and sample renders. Live Windows desktop, E
 
 ## Taskbar editing
 
-New profiles start locked. Existing profiles keep their saved lock choice. Right-click a widget and choose **Unlock taskbar**. The editor opens at the same spot. Select one category at a time. Use the back arrow, Left or Escape to go up a level.
+New profiles start locked. Existing profiles keep their saved lock choice. Right-click **Start** on the taskbar and choose **Unlock taskbar**. With the keyboard, open Start with Win, leave the search box empty and press Shift+F10 or the Menu key. The Start panel’s padlock locks your Windows session. Select one category at a time. Use the back arrow, Left or Escape to go up a level.
 
 - **Appearance** changes colours, glass, spacing, widget layout and animation.
 - **Functionality** controls placement, auto-hide, app behaviour, Start and shortcuts.

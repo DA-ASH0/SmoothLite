@@ -1120,6 +1120,9 @@ impl App {
                 // Keep the current row under the pointer or keyboard selection stable.
                 let active = self.focus.is_some() || matches!(self.hover, Some((_, Slot::Menu, _)));
                 if self.shown.menu.is_some() && st.accept_files(request, paths, active) {
+                    if let Some(What::Menu(menu)) = self.shown.menu.as_ref().map(|p| &p.what) {
+                        crate::views::menu::prepare_files(st, menu);
+                    }
                     self.dirty |= topic::VIEW;
                 }
             }
@@ -1867,6 +1870,7 @@ impl App {
             self.cancel(Tick::Tip);
             self.st.document_request = self.st.document_request.wrapping_add(1);
             self.st.destinations.clear();
+            self.st.file_index.get_mut().take();
             self.st.loading_files = false;
             self.focus = None;
             self.dirty |= topic::VIEW;
@@ -1879,6 +1883,7 @@ impl App {
         self.cancel(Tick::Tip);
         self.focus = None;
         self.st.destinations.clear();
+        self.st.file_index.get_mut().take();
         self.st.loading_files = false;
         self.st.defer_destinations = false;
         self.st.document_request = self.st.document_request.wrapping_add(1);

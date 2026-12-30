@@ -82,8 +82,17 @@ pub fn installed() -> Vec<App> {
                     a.place = get(&PACKAGE_PLACE);
                     a.remove = removable(get(&PACKAGE_NAME));
                 }
-                let args = !get(&PKEY_Link_Arguments).is_empty();
-                a.steam_client = !args && !a.id.starts_with("steam:") && client.as_ref().is_some_and(|exe| exe.eq_ignore_ascii_case(&a.target));
+                // The general property helper folds failures into "". Here a null
+                // result or invalid UTF-16 must never authorize Steam tasks.
+                let arguments = i.as_ref().and_then(|item| {
+                    let p = item.GetString(&PKEY_Link_Arguments).ok()?;
+                    if p.is_null() { return None; }
+                    let value = p.to_string().ok();
+                    CoTaskMemFree(Some(p.0 as _));
+                    value
+                });
+                let args = arguments.as_ref().is_some_and(|s| !s.is_empty());
+                a.steam_client = is_steam_entry(&a, client.as_deref(), arguments.as_deref());
                 out.push((a, args));
             }
             Ok(out)
@@ -183,6 +192,22 @@ pub fn uninstall(r: &Remove) -> std::result::Result<bool, String> {
 /// Desktop tasks are reconstructed from constants. Never run the registered command line.
 #[derive(Clone, Copy)]
 pub enum SteamTask { Library, Store, Settings }
+
+fn is_steam_entry(app: &App, client: Option<&str>, arguments: Option<&str>) -> bool {
+    arguments == Some("") && !app.id.starts_with("steam:") && client.is_some_and(|exe| exe.eq_ignore_ascii_case(&app.target))
+}
+
+#[test]
+fn steam_entry_needs_a_successful_empty_argument_read() {
+    let mut app = App { id: "Client".into(), target: r"C:\Demo\steam.exe".into(), ..Default::default() };
+    let exe = Some(r"C:\Demo\Steam.exe");
+    assert!(is_steam_entry(&app, exe, Some("")));
+    assert!(!is_steam_entry(&app, exe, None));
+    assert!(!is_steam_entry(&app, exe, Some(" ")));
+    assert!(!is_steam_entry(&app, exe, Some("-applaunch 42")));
+    app.id = "steam://rungameid/42".into();
+    assert!(!is_steam_entry(&app, exe, Some("")));
+}
 
 fn registered_client(exe: &str, command: &str) -> bool {
     let path = Path::new(exe);
