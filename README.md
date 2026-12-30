@@ -2,27 +2,29 @@
 
 A Windows 11 taskbar built on [Smooth 0.6.0](https://github.com/fursonek/smooth). This independent fork keeps Smooth's original glass panels and adds a desktop layout editor, compact Start menu and a separate monthly calendar.
 
-## In development · Settings
+> **Save your work first.** Manage process → End acts immediately and can lose unsaved work on other displays and virtual desktops.
+
+## 0.6.9 · Settings
 
 Leave Settings open while you use Start, Quick controls or another app. Click the existing Settings window to continue on the same page at the same scroll position. Choosing **SmoothLite Settings** from a menu or using the Quick controls gear opens **General**. Links to specific pages still go directly there.
 
 Changes apply to the real taskbar. The sample strip is gone. Finish typing a font or name by pressing Enter or moving to another control. Use **Close**, Escape or Alt+F4 to dismiss Settings. **Reload** and **Quit SmoothLite** still ask for confirmation.
 
-## In development · Quick controls and Start
+## 0.6.9 · Quick controls and Start
 
 Select **Ethernet** to open Windows wired settings, including when a physical adapter is unplugged. Select the **Wi-Fi** name to choose a network or use its separate radio switch. Both links can appear together. Keyboard focus follows the same audio control when the list changes. If that item disappears, focus returns to Sound, or to Volume mixer when Sound is hidden.
 
 The dock and Start use the same glass palette as the side controls. Custom dock finishes still apply. All four Start marks use the same size and vertical alignment as app icons.
 
-## In development · Desktop banners
+## 0.6.9 · Desktop banners
 
 In **Settings → Features → Notifications**, turn on **SmoothLite banners** to display alerts above open panels. Message previews and the Ripple chime are separate choices, both off by default. This mode reads permitted notifications locally, replaces the notification pill and pauses automatic login-code suggestions. Use Home or Windows Notification Center to read and dismiss messages.
 
-Keep Windows notifications and Notification Center enabled. Test a noncritical app first. To avoid duplicates, turn off only that app’s Windows banners and sound after confirming delivery. Leave important calls and alarms on Windows. Use **Mute in SmoothLite** for those senders when listed. If access fails, SmoothLite closes or you turn off banners, restore Windows banners and sound manually. See [delivery limits and privacy](docs/DESIGN.md#desktop-notifications-in-development).
+SmoothLite banners are off by default. Live permission and delivery are unverified. Keep Windows notifications and Notification Center enabled. Test a noncritical app first. To avoid duplicates, turn off only that app’s Windows banners and sound after confirming delivery. Leave important calls and alarms on Windows. Use **Mute in SmoothLite** for those senders when listed. If access fails, SmoothLite closes or you turn off banners, restore Windows banners and sound manually. See [delivery limits and privacy](docs/DESIGN.md#desktop-notifications-in-069).
 
-## Update from 0.6.3 through 0.6.7
+## Update from 0.6.3 through 0.6.8
 
-In versions 0.6.5 through 0.6.7 open **Settings → System → About and updates**. In earlier versions open **Settings → About**. Choose **Check for updates**, then **Update and restart** when ready. The update backs up the config and checks the downloaded program against the release metadata. This Windows x64 build is unsigned.
+In versions 0.6.5 through 0.6.8 open **Settings → System → About and updates**. In earlier versions open **Settings → About**. Choose **Check for updates**, then **Update and restart** when ready. The update backs up the config and checks the downloaded program against the release metadata. This Windows x64 build is unsigned.
 
 ## Install
 
@@ -40,17 +42,17 @@ Drag the title bar to move Settings. Its position lasts for the current session.
 
 Click network or volume, or press **Win+A** when enabled. Choose the output name to switch speakers, or **Volume mixer** to adjust apps. Both expand above the controls on a bottom taskbar. Escape collapses the audio list. On short screens use the previous and next buttons to change audio rows. Scroll below Sound for more controls.
 
-The network button reports physical Ethernet and Wi-Fi independently of the connection name. When both are active it shows **Ethernet** with **Wi-Fi connected**. Select the text to browse Wi-Fi networks when a radio is available. The Bluetooth button keeps its separate switch and device list.
+The network button reports physical Ethernet and Wi-Fi independently of the connection name. When both are active it shows **Ethernet** with **Wi-Fi connected**. In 0.6.9, use the separate Wi-Fi control to browse networks. The Bluetooth button keeps its separate switch and device list.
 
 Right-click network or volume for **Check for updates** and **SmoothLite settings**. With Quick controls open, press **Shift+F10** or the **Menu** key, then **Down** and **Enter** to check for updates. Focused tray icons keep their own menus. Download and restart require a separate choice.
 
-## Right-click menus in development
+## Right-click menus in 0.6.9
 
 Right-click Start and choose **SmoothLite Settings** above the taskbar lock controls to open General. **Windows Settings** opens the Windows app. Network and volume still offer the SmoothLite shortcut.
 
 With recent files enabled, app menus show up to three supported documents from Windows Recent and Frequent. **More files** starts with the fourth. Select **Show latest files** if results arrive while you are navigating. Previous SmoothLite file pins remain stored but hidden. Steam provides Library, Store and Settings shortcuts. Windows pin state and private Jump Lists remain unavailable.
 
-**Manage process** shows affected windows and displays. Both commands act immediately. **End can lose unsaved work** and terminates the targeted processes across displays. Restart requests normal closure and waits up to 15 seconds for exit before relaunching. Use Escape or Left to go back without choosing either command.
+**Manage process** shows affected windows and displays. Both commands act immediately. **End can lose unsaved work** and terminates the targeted processes across displays and virtual desktops. Restart requests normal closure and waits up to 15 seconds for exit before relaunching. Use Escape or Left to go back without choosing either command.
 
 ## Earlier changes in 0.6.6
 

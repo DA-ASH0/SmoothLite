@@ -1,6 +1,6 @@
 # How SmoothLite works
 
-## Independent Settings window in development
+## Independent Settings window in 0.6.9
 
 The existing normal-order Settings window has a separate surface and automation slot. Only one panel owns keyboard input. Switching to Start, Quick or a dock app parks Settings with its page and scroll intact. Returning to the window resumes it without reopening the page. A new Settings command opens General at the top. Named page shortcuts and internal navigation retain their targets. Menus remain modal and confirmation requests retain their generation and command checks.
 
@@ -10,7 +10,7 @@ General, Themes and glass, Widget layout, Animations and Visible widgets use the
 
 Run the detached verify-settings check with settings-look and settings-motion at 100% and 150%. It creates Start alongside Settings and checks scrolling, focus, footer hit targets and Reload rollback. Check compact descriptions and the search engine selector for truncation. Live focus handoff, Narrator, mixed DPI, fullscreen return, real save failures and taskbar restoration still require a separately authorized desktop session.
 
-## Quick controls and dock in development
+## Quick controls and dock in 0.6.9
 
 These changes supersede the combined network button in 0.6.8. The Network preference controls the wired and wireless group. Track hardware Ethernet presence separately from link state. Ignore filter interfaces, virtual adapters without the hardware flag and Bluetooth PAN. A disconnected physical adapter keeps its wired settings action. Wi-Fi retains its own network chooser and switch. If Windows reports WLAN connectivity without radio access, use Windows Wi-Fi settings. The status pill still summarizes both links.
 
@@ -20,7 +20,7 @@ Use the normal palette on both sides of the Start join. Interpolate between faci
 
 Detached checks use quick-both or mixer with verify-audio and start-dock with verify-dock. Review short and compact samples at 150%, including disconnected Ethernet, both radios, top and bottom joins, split and continuous docks and sizes from 16 to 32. Live network changes, audio routing, Narrator, transparency over real windows, hover motion and mixed-monitor DPI still need desktop verification.
 
-## Right-click menus in development
+## Right-click menus in 0.6.9
 
 This section supersedes earlier release notes on app documents, process confirmation and Start shortcuts. Start places SmoothLite Settings directly above Unlock or Edit, with a sliders icon distinct from the Windows Settings gear. Both SmoothLite entry points open General. In tight layouts, group Desktop with Run before hiding the direct Lock shortcut. Edit taskbar retains Lock.
 
@@ -30,7 +30,7 @@ Manage process has no initial keyboard selection. Escape or Left returns to the 
 
 Synthetic review covers Steam, Excel, late results, the two process commands and End alone, plus full and 350-unit Start menus. Live keyboard, screen reader, process handling, real history and multi-display behavior require separate desktop verification.
 
-## Desktop notifications in development
+## Desktop notifications in 0.6.9
 
 The opt-in path uses the public [Windows notification listener](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/notification-listener). Enabling banners switches the reader for Home and desktop alerts. This path does not use SQLite, parse launch data or load remote images. The older pill reader remains unchanged when banners are off. Desktop mode replaces mirrored notification pills and automatic login-code capture. Local screenshots, timers and update messages retain their own paths. Message text is hidden in banners by default. Opening Home can still expose permitted contents. Notification bodies and IDs stay in memory. An explicit mute stores the app identifier in existing preferences.
 
