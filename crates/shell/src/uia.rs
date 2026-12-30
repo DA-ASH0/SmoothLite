@@ -47,7 +47,7 @@ pub struct Target {
 impl Target {
     fn new(id: usize, generation: u64, spot: Option<&crate::ui::Spot>) -> Self {
         let menu = id >> 20 == surface_no(Slot::Menu);
-        let action = spot.filter(|_| menu).map(|s| {
+        let action = spot.filter(|_| menu || id >> 20 == surface_no(Slot::Settings)).map(|s| {
             let command = match s.act { Act::ConfirmSettings(cmd) => Some(cmd), _ => None };
             (std::mem::discriminant(&s.act), command, s.label.clone())
         });
@@ -103,6 +103,7 @@ const GROUP: usize = 0x7ffff;
 fn surface_no(s: Slot) -> usize {
     match s {
         Slot::Menu => 1,
+        Slot::Settings => 64,
         Slot::Sheet => 2,
         Slot::Pop => 3,
         Slot::Bar(i) => 4 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
@@ -118,6 +119,7 @@ fn encode(s: Slot, p: Place) -> usize {
 pub fn decode(id: usize) -> Option<(Slot, Place)> {
     let slot = match id >> 20 {
         1 => Slot::Menu,
+        64 => Slot::Settings,
         2 => Slot::Sheet,
         3 => Slot::Pop,
         n => Slot::Bar(*Island::ALL.get(n.checked_sub(4)?)?),
@@ -135,7 +137,7 @@ pub fn available(menu: bool, slot: Slot) -> bool {
 pub fn publish(a: &App) {
     let all = a.screens.iter().flat_map(|s| std::iter::once(s.input).chain(s.settings_handle()).map(move |h| (s, h))).map(|(s, h)| {
         let mut out = Snap { origin: (s.m.x, s.m.y), ..Default::default() };
-        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
+        let slots = [Slot::Menu, Slot::Sheet, Slot::Settings, Slot::Pop].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
         for slot in slots {
             if s.handle(slot) != h || !available(a.shown.menu.is_some(), slot) {
                 continue;
@@ -509,6 +511,19 @@ impl IValueProvider_Impl for Item_Impl {
 mod tests {
     use super::*;
     #[test]
+    fn parked_settings_cannot_reuse_an_old_button_for_another_action() {
+        let id = encode(Slot::Settings, Place::Chrome(8));
+        let mut spot = crate::ui::Spot {
+            act: Act::Reload, r: Rect::default(), alt: Act::None, label: "Reload".into(),
+            detail: String::new(), role: Role::Button, glow: None, value: 0., tip: None, drag: None, take: None, pic: None,
+        };
+        let target = Target::new(id, 1, Some(&spot));
+        assert!(target.matches(2, &spot));
+        spot.act = Act::Quit;
+        assert!(!target.matches(2, &spot));
+    }
+
+    #[test]
     fn audio_provider_cannot_follow_a_recycled_slot() {
         let id = encode(Slot::Pop, Place::Body(1));
         let mut spot = crate::ui::Spot {
@@ -552,7 +567,7 @@ mod tests {
 
     #[test]
     fn menu_excludes_background_focus_and_actions_until_dismissed() {
-        for slot in [Slot::Pop, Slot::Sheet, Slot::Bar(Island::Pill)] {
+        for slot in [Slot::Pop, Slot::Sheet, Slot::Settings, Slot::Bar(Island::Pill)] {
             assert!(!available(true, slot));
             assert!(available(false, slot));
         }
@@ -560,7 +575,7 @@ mod tests {
     }
     #[test]
     fn numbers_lead_back_to_places() {
-        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
+        let slots = [Slot::Menu, Slot::Sheet, Slot::Settings, Slot::Pop].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
         for s in slots {
             for p in [Place::Chrome(0), Place::Chrome(7), Place::Body(0), Place::Body(900)] {
                 assert_eq!(decode(encode(s, p)), Some((s, p)));

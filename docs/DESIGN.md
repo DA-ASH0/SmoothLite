@@ -1,5 +1,15 @@
 # How SmoothLite works
 
+## Independent Settings window in development
+
+The existing normal-order Settings window has a separate surface and automation slot. Only one panel owns keyboard input. Switching to Start, Quick or a dock app parks Settings with its page and scroll intact. Returning to the window resumes it without reopening the page. A new Settings command opens General at the top. Named page shortcuts and internal navigation retain their targets. Menus remain modal and confirmation requests retain their generation and command checks.
+
+Settings uses the monitor work area. Verify both the Windows move result and the measured rectangle before caching a position. Retry once, then try the center of the available area. If all attempts fail, hide the unusable window and offer reopening. Display changes restore the logical scroll offset within the new limits. Fullscreen temporarily suspends Settings and returns it without requesting focus.
+
+General, Themes and glass, Widget layout, Animations and Visible widgets use the full space below the page title. The sample strip, hover configuration and animation timer have been removed. Changes apply through the existing configuration path. Name, typeface and GitHub fields commit on focus change. A failed write keeps the pending batch for retry and prevents Quit.
+
+Run the detached verify-settings check with settings-look and settings-motion at 100% and 150%. It creates Start alongside Settings and checks scrolling, focus, footer hit targets and Reload rollback. Check compact descriptions and the search engine selector for truncation. Live focus handoff, Narrator, mixed DPI, fullscreen return, real save failures and taskbar restoration still require a separately authorized desktop session.
+
 ## Quick controls and dock in development
 
 These changes supersede the combined network button in 0.6.8. The Network preference controls the wired and wireless group. Track hardware Ethernet presence separately from link state. Ignore filter interfaces, virtual adapters without the hardware flag and Bluetooth PAN. A disconnected physical adapter keeps its wired settings action. Wi-Fi retains its own network chooser and switch. If Windows reports WLAN connectivity without radio access, use Windows Wi-Fi settings. The status pill still summarizes both links.

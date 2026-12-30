@@ -2,6 +2,12 @@
 
 A Windows 11 taskbar built on [Smooth 0.6.0](https://github.com/fursonek/smooth). This independent fork keeps Smooth's original glass panels and adds a desktop layout editor, compact Start menu and a separate monthly calendar.
 
+## In development · Settings
+
+Leave Settings open while you use Start, Quick controls or another app. Click the existing Settings window to continue on the same page at the same scroll position. Choosing **SmoothLite Settings** from a menu or using the Quick controls gear opens **General**. Links to specific pages still go directly there.
+
+Changes apply to the real taskbar. The sample strip is gone. Finish typing a font or name by pressing Enter or moving to another control. Use **Close**, Escape or Alt+F4 to dismiss Settings. **Reload** and **Quit SmoothLite** still ask for confirmation.
+
 ## In development · Quick controls and Start
 
 Select **Ethernet** to open Windows wired settings, including when a physical adapter is unplugged. Select the **Wi-Fi** name to choose a network or use its separate radio switch. Both links can appear together. Keyboard focus follows the same audio control when the list changes. If that item disappears, focus returns to Sound, or to Volume mixer when Sound is hidden.
@@ -85,4 +91,4 @@ Use Windows x64, Rust MSVC, Visual Studio C++ Build Tools and the Windows SDK. I
 
 ## Credits and changes
 
-Modified 30 December 2026. Changes since upstream include isolated installation and preferences, taskbar positioning, Steam icon fallback, Start pin import, Hibernate, quick controls, tray management, a month panel, appearance previews and manual fork updates. The unreliable local Codex activity indicator is disabled. Optional integrations can use the network. All original copyright and license notices remain applicable. See [LICENSE](LICENSE) for GPL-3.0-only terms and the component directories for their additional notices.
+Modified 30 December 2026. Changes since upstream include isolated installation and preferences, taskbar positioning, Steam icon fallback, Start pin import, Hibernate, quick controls, tray management, a month panel, movable Settings and manual fork updates. The unreliable local Codex activity indicator is disabled. Optional integrations can use the network. All original copyright and license notices remain applicable. See [LICENSE](LICENSE) for GPL-3.0-only terms and the component directories for their additional notices.

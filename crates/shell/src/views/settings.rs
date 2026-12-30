@@ -148,9 +148,6 @@ pub fn draw(ui: &mut Ui, p: Page) {
     }
     let mut a = a.inset(if a.w < 520. { 12. } else { 24. }, if short { 4. } else { 12. });
     ui.text(page(p).1, a.cut_top(if short { 30. } else { 40. }), 20.0, 600, c.text);
-    if a.h >= 260. && matches!(p, Page::General | Page::Look | Page::Bar | Page::Motion | Page::Widgets) {
-        preview(ui, a.cut_top(86.).inset(0., 3.));
-    }
     // Measure the page by laying it out without painting.
     let h = {
         let mut l = List { ui, a: rect(0.0, 0.0, a.w - 10., 1e5), dry: true, page: p };
@@ -188,19 +185,28 @@ impl List<'_, '_, '_> {
         self.card(title, sub, ctl).map(|r| r.inset(ROW_PAD, 0.0))
     }
     fn card(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
-        let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
+        // Measure the same wrapped description in the scroll plan and paint.
+        let w = (self.a.w - 2. * ROW_PAD - ctl - 14.).max(1.);
+        let lines = if !sub.is_empty() && self.ui.p.measure(sub, 12., 400) > w {
+            self.ui.p.height(sub, 12., 400, w).max(18.)
+        } else { 18. };
+        let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 44. + lines }).inset(0.0, 3.0);
         if self.dry {
             return None;
         }
         let c = self.ui.c;
         self.ui.p.fill(r, ROW_RADIUS, c.card);
         let q = r.inset(ROW_PAD, 0.0);
-        let w = q.w - ctl - 14.0;
         if sub.is_empty() {
             self.ui.text(title, rect(q.x, q.y, w, q.h), 13.5, 400, c.text);
         } else {
             self.ui.text(title, rect(q.x, q.y + 9.0, w, 20.0), 13.5, 400, c.text);
-            self.ui.text(sub, rect(q.x, q.y + 29.0, w, 18.0), 12.0, 400, c.dim);
+            let desc = rect(q.x, q.y + 29., w, lines);
+            if lines > 18. {
+                self.ui.para(sub, desc, 12., c.dim);
+            } else {
+                self.ui.text(sub, desc, 12., 400, c.dim);
+            }
         }
         Some(r)
     }
@@ -242,9 +248,10 @@ impl List<'_, '_, '_> {
     }
     fn choose(&mut self, title: &str, sub: &str, items: &[(String, bool, Act)]) {
         let w = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
-        let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
+        let required = w * items.len() as f32;
+        let w = required.min((self.a.w - 2.0 * ROW_PAD) * 0.62);
         // Keep the controls in place when the description changes.
-        let r = if matches!(self.page, Page::Dock | Page::Alerts) && self.a.w < 560. {
+        let r = if (matches!(self.page, Page::Dock | Page::Alerts) && self.a.w < 560.) || required - 12. * items.len() as f32 > w {
             let card = self.a.cut_top(102.).inset(0., 3.);
             if self.dry {
                 return;
@@ -467,7 +474,7 @@ fn rows(l: &mut List, p: Page) {
             l.section("Appearance");
             l.choose(
                 "Presets",
-                "Hover for a preview",
+                "Apply a style",
                 &["Obsidian", "Frost", "Native", "Minimal"]
                     .into_iter()
                     .enumerate()
@@ -495,7 +502,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Motion => {
             l.section("Taskbar movement");
-            l.pick("Show and hide", "Hover to preview", picks!(cfg.look.transition, look.transition; "Wave"=>0, "Slide"=>1, "Fade"=>2, "Zoom"=>3));
+            l.pick("Show and hide", "Taskbar transition", picks!(cfg.look.transition, look.transition; "Wave"=>0, "Slide"=>1, "Fade"=>2, "Zoom"=>3));
             l.pick("Duration", "Relative to speed", picks!(cfg.look.pace,look.pace;"75%"=>75,"100%"=>100,"140%"=>140));
             l.pick("Delay", "Before movement", picks!(cfg.look.delay,look.delay;"None"=>0,"50 ms"=>50,"100 ms"=>100));
             l.pick("Bounce", "Bar movement", picks!(cfg.look.bounce,look.bounce;"Off"=>0,"Auto"=>1,"Extra"=>2));
@@ -948,164 +955,4 @@ fn accent(l: &mut List) {
 fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
     format!("{host}/…")
-}
-
-fn preview(ui: &mut Ui, a: Rect) {
-    use smooth_core::color::{rgb, Color, Palette};
-    let st = ui.st;
-    let cfg = st.sample.as_ref().unwrap_or(&st.cfg);
-    let look = &cfg.look;
-    let dark = match look.theme {
-        Theme::Auto => st.look.dark,
-        Theme::Dark => true,
-        _ => false,
-    };
-    let accent = if look.accent == "windows" { st.look.accent.map(rgb) } else { Color::parse(&look.accent) }.unwrap_or(st.accent);
-    let c = Palette::new(dark, accent, look.tint);
-    let base = if dark { rgb(0x101218) } else { rgb(0xeff3fa) };
-    let bg = base.mix(
-        accent,
-        if look.glass == Glass::Solid {
-            0.02
-        } else if look.glass == Glass::Live {
-            0.19
-        } else {
-            0.11
-        },
-    );
-    ui.p.fill(a, 14., bg);
-    let label = match look.transition {
-        1 => "Slide",
-        2 => "Fade",
-        3 => "Zoom",
-        _ => "Wave",
-    };
-    let draft = st.draft(Field::Font);
-    let sample_font = st.drafts.contains_key(&Field::Font) && draft != look.font;
-    if sample_font {
-        ui.p.shared().set_family(draft);
-    }
-    let head = format!(
-        "{}   /   {}   /   {:?}   /   {:?}   /   {} px   /   {}% tint",
-        if sample_font || st.sample.is_some() { "Preview" } else { "Current" },
-        label,
-        look.style,
-        look.speed,
-        cfg.bar.icon_size as u32,
-        (look.tint * 100.).round() as u32
-    );
-    ui.text(&head, rect(a.x + 14., a.y + 3., a.w - 26., 20.), 11., 600, c.text);
-    let time = if st.look.animations { st.sample_time.elapsed().as_secs_f32() } else { 2. };
-    let rate = match look.speed {
-        MotionSpeed::Relaxed => 0.76,
-        MotionSpeed::Snappy => 1.35,
-        _ => 1.,
-    };
-    let mut pieces = Vec::new();
-    let mut grouped = false;
-    for piece in &cfg.bar.order {
-        if cfg.bar.locked && look.shared_strip && super::bar::metric(*piece) {
-            if !grouped {
-                pieces.push((*piece, "Metrics"));
-                grouped = true;
-            }
-            continue;
-        }
-        let text = match piece {
-            Island::Cpu => "CPU",
-            Island::Memory => "RAM",
-            Island::Network => "Net",
-            Island::Apps => "Apps",
-            Island::Status => "12:45",
-            Island::Tray => continue,
-            Island::Ai => "AI",
-            Island::Pill if look.hide_pill => continue,
-            Island::Pill if look.hide_home => "Media",
-            Island::Pill => "Home",
-            Island::Disk => {
-                if cfg.bar.disk == DiskShows::Free {
-                    "SSD"
-                } else {
-                    "I/O"
-                }
-            }
-            Island::Github => "Git",
-            Island::Wallpaper => "Art",
-            Island::ScreenTime => "Time",
-            Island::ShowDesktop => "Desk",
-        };
-        pieces.push((*piece, text));
-    }
-    if cfg.bar.edge == Edge::Top {
-        ui.p.fill(rect(a.x + 16., a.y + 23., a.w - 32., 1.), 0., c.accent);
-    }
-    if cfg.bar.floating_panels && st.sample.as_ref().is_some_and(|s| s.bar.floating_panels != st.cfg.bar.floating_panels) {
-        ui.p.fill(rect(a.right() - 78., a.y + 7., 58., 13.), 5., c.accent);
-    }
-    pieces.sort_by_key(|(i, _)| look.zone(*i));
-    let step = (a.w - 20.) / (pieces.len().max(1) as f32 + if look.zones { 1. } else { 0. });
-    let size = match cfg.general.size {
-        Size::Small => 0.88,
-        Size::Normal => 1.,
-        Size::Large => 1.1,
-        Size::Larger => 1.18,
-    };
-    for (i, (piece, t)) in pieces.iter().enumerate() {
-        let f = look.finish.get(piece).copied().unwrap_or_default();
-        let time = (time - look.delay as f32 / 1000.) * 100. / look.pace.clamp(60, 160) as f32;
-        let dt = (time * rate - if look.transition == 0 { i as f32 * 0.022 } else { 0. }).max(0.);
-        let u = ((dt - 0.15) / 0.31).clamp(0., 1.) - ((dt - 0.69) / 0.4).clamp(0., 1.);
-        let k = if look.bounce == 2 || look.bounce == 1 && look.style == MotionStyle::Springy {
-            u * u * (3. - 2. * u) - (if look.bounce == 2 { 0.24 } else { 0.125 }) * (u * std::f32::consts::PI).sin()
-        } else {
-            u * u * (3. - 2. * u)
-        };
-        let x = a.x + 10. + step * (i as f32 + 0.5 + if look.zones { look.zone(*piece) as f32 * 0.5 } else { 0. });
-        let pose = crate::overlay::transition(look.transition, if cfg.bar.edge == Edge::Bottom { 23. } else { -23. }, (a.cx() - x) * 0.16, 0.65);
-        let z = (1. + (pose.scale - 1.) * k) * size;
-        let w = (step - look.gap.clamp(2, 18) as f32 * 0.65).max(1.) * z.min(1.);
-        let y = a.y + 50. + pose.y * k;
-        if k >= 0.97 {
-            continue;
-        }
-        let r = rect(x + pose.x * k - w * 0.5, y - 18. * z, w, 36. * z);
-        let rad = (16. * z).min(f.radius as f32);
-        let col = match f.color {
-            2 => rgb(0x56b9ee),
-            3 => rgb(0xac82ef),
-            _ => accent,
-        };
-        let tint = if f.opacity == 0 { look.tint } else { f.opacity as f32 / 100. };
-        let fill = base.mix(col, if f.color == 0 { 0.05 + 0.14 * tint } else { 0.32 }).mix(bg, 1. - (1. - k) * tint);
-        let surface = |q: Rect| {
-            ui.p.fill(q, rad, fill.mix(c.text, 0.10 * f.border.min(3) as f32));
-            ui.p.fill(q.inset(1., 1.), (rad - 1.).max(0.), fill);
-        };
-        let split = *piece == Island::Apps && look.dock == Dock::Split && r.w > 44.;
-        if split {
-            surface(rect(r.x, r.y, r.w * 0.38, r.h));
-            surface(rect(r.x + r.w * 0.38 + 4., r.y, r.w * 0.62 - 4., r.h));
-        } else {
-            surface(r);
-        }
-        if *t == "Apps" {
-            let d = (cfg.bar.icon_size * 0.57).min(step / 4.5) * z;
-            for j in -1..=1 {
-                let b = if j == 0 && cfg.bar.magnify { d * 1.22 } else { d };
-                let mid = if split { r.x + r.w * [0.19, 0.56, 0.80][(j + 1) as usize] } else { r.cx() + (j as f32) * (d + 4.) };
-                let lift = if j == 0 && look.lift_icons && !cfg.bar.magnify && st.look.animations { 2. } else { 0. };
-                ui.p.fill(rect(mid - b / 2., y - b / 2. - lift, b, b), b * 0.27, [c.accent, c.text, c.accent][(j + 1) as usize].mix(bg, k));
-            }
-        } else {
-            let text = if *t == "12:45" && cfg.general.clock == Clock::H12 {
-                "12:45 PM".into()
-            } else {
-                t.to_string()
-            };
-            ui.center(&text, r, (11.5 * z).min(w / ((text.len() as f32) * 0.63)), 600, c.text.mix(bg, k));
-        }
-    }
-    if sample_font {
-        ui.p.shared().set_family(&look.font);
-    }
 }

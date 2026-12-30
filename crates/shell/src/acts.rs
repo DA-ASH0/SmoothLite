@@ -134,7 +134,7 @@ impl App {
                 self.open(What::QuickUpdate, Some(at.monitor), from)
             }
             Act::Open(w) => {
-                if at.slot == Slot::Sheet && matches!(w, What::Settings(_)) && self.focus.is_some() {
+                if at.slot == Slot::Settings && matches!(w, What::Settings(_)) && self.focus.is_some() {
                     self.settings_return = Some(Act::Open(w.clone()));
                 }
                 let from = if matches!(at.slot, Slot::Bar(_)) || matches!(w, What::Windows(_)) { Some(at.from) } else { self.shown.panel.as_ref().filter(|p| p.monitor == at.monitor).map(|p| p.from) };
@@ -149,6 +149,7 @@ impl App {
                     self.open(w, Some(at.monitor), from)
                 }
             }
+            Act::Close if at.slot == Slot::Settings => self.close_explicitly(),
             Act::Close => self.close(true),
 
             Act::App(id) => self.app(&id, at.monitor),
@@ -593,7 +594,7 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Quit | Act::Reload => {
-                if at.slot != Slot::Sheet || !matches!(self.panel(), Some(What::Settings(_))) { return; }
+                if at.slot != Slot::Settings || !matches!(self.panel(), Some(What::Settings(_))) { return; }
                 let action = if matches!(a, Act::Quit) { SettingsCommand::Quit } else { SettingsCommand::Reload };
                 self.set_field(None);
                 self.open_menu(What::Menu(Menu::SettingsPrompt(action, false)), at.monitor, at.from.x, at.from.y);

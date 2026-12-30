@@ -116,6 +116,11 @@ impl Side {
 #[derive(Default, Clone)]
 pub struct Shown {
     pub panel: Option<Panel>,
+    // Only the foreground panel owns keyboard input. An inactive Settings
+    // window keeps its own surface, native target and scroll position.
+    pub parked_settings: Option<Panel>,
+    pub settings_scroll: Option<f32>,
+    pub settings_hidden: bool,
     /// Logical offsets relative to each display. Never persisted as desktop pixels.
     pub settings_positions: std::collections::HashMap<isize, (f32, f32)>,
     pub menu: Option<Panel>,
@@ -127,9 +132,45 @@ pub struct Shown {
     pub cargo: Option<Cargo>,
 }
 
-/// The layers of a screen, from the top.
+impl Shown {
+    pub fn settings(&self) -> Option<&Panel> {
+        self.panel.as_ref().filter(|p| matches!(p.what, What::Settings(_))).or(self.parked_settings.as_ref())
+    }
+
+    pub fn present(&mut self, p: Panel) {
+        if matches!(p.what, What::Settings(_)) {
+            self.parked_settings = None;
+            self.settings_hidden = false;
+            self.settings_scroll = Some(0.);
+        } else {
+            self.dismiss(false);
+        }
+        self.panel = Some(p);
+    }
+
+    pub fn resume_settings(&mut self) -> Option<isize> {
+        let p = self.parked_settings.take()?;
+        let monitor = p.monitor;
+        self.panel = Some(p);
+        Some(monitor)
+    }
+
+    pub fn dismiss(&mut self, explicit: bool) -> Option<Panel> {
+        let p = self.panel.take()?;
+        if matches!(p.what, What::Settings(_)) {
+            if explicit {
+                self.settings_scroll = None;
+            } else {
+                self.parked_settings = Some(p.clone());
+            }
+        }
+        Some(p)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
+    Settings,
     Menu,
     Sheet,
     Pop,
@@ -144,6 +185,12 @@ struct SettingsWindow {
     bounds: Option<Rect>,
 }
 
+// Do not accept a requested rectangle until Windows confirms it. Even
+// after an unsuccessful move the native bounds may have changed.
+fn confirmed_position(want: Rect, center: Rect, mut place: impl FnMut(Rect) -> bool) -> Option<Rect> {
+    [want, want, center].into_iter().find(|&r| place(r))
+}
+
 impl SettingsWindow {
     fn new(gfx: &Gfx) -> Result<Self> {
         let h = win::settings_window()?;
@@ -156,17 +203,22 @@ impl SettingsWindow {
         create().inspect_err(|_| win::destroy(h))
     }
 
-    fn place(&mut self, r: Rect, m: &Monitor, radius: i32) -> Result<()> {
-        if self.bounds == Some(r) { return Ok(()); }
-        // The shared renderer works in monitor coordinates, the HWND starts at the title bar.
+    fn place(&mut self, want: Rect, center: Rect, m: &Monitor, radius: i32) -> Result<Option<Rect>> {
+        if self.bounds == Some(want) { return Ok(Some(want)); }
+        let Some(r) = confirmed_position(want, center, |r| {
+            win::place_settings(self.h, m.x + r.x as i32, m.y + r.y as i32, r.w as i32, r.h as i32)
+        }) else {
+            self.bounds = None;
+            win::visible(self.h, false);
+            return Ok(None);
+        };
         self.root.SetOffset(windows_numerics::Vector3 { X: -r.x, Y: -r.y, Z: 0. })?;
-        win::place(self.h, m.x + r.x as i32, m.y + r.y as i32, r.w as i32, r.h as i32);
         if self.bounds.is_none_or(|old| old.w != r.w || old.h != r.h) {
             win::region(self.h, (0, 0), &[(0, 0, r.w as i32, r.h as i32, radius)]);
         }
         if self.bounds.is_none() { win::visible(self.h, true); }
         self.bounds = Some(r);
-        Ok(())
+        Ok(Some(r))
     }
 }
 
@@ -204,6 +256,9 @@ pub struct Overlay {
     carriers: Vec<(Island, Carrier)>,
     banners: Vec<Surface>,
     pop: Option<Surface>,
+    preferences: Option<Surface>,
+    pub placement_failed: bool,
+    pub recentered: bool,
     sheet: Option<Surface>,
     menu: Option<Surface>,
     tip: Option<Surface>,
@@ -284,6 +339,9 @@ impl Overlay {
             carriers: vec![],
             banners: vec![],
             pop: None,
+            preferences: None,
+            placement_failed: false,
+            recentered: false,
             sheet: None,
             menu: None,
             tip: None,
@@ -337,7 +395,7 @@ impl Overlay {
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.preferences, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
         }
         for s in &mut self.banners { s.redo(&cx, &self.style)?; }
@@ -382,7 +440,7 @@ impl Overlay {
 
     pub fn prepare_reload<'a>(&'a mut self, st: &State, motion: Motion, batch: &mut Vec<crate::surface::Replacement<'a>>) -> Result<()> {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain(self.sheet.iter_mut()) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain(self.preferences.iter_mut()) {
             batch.push(s.prepare_reload(&cx)?);
         }
         Ok(())
@@ -395,10 +453,10 @@ impl Overlay {
         self.input == h || self.settings_handle() == Some(h)
     }
     pub fn handle(&self, slot: Slot) -> isize {
-        if slot == Slot::Sheet { self.settings_handle().unwrap_or(self.input) } else { self.input }
+        if slot == Slot::Settings { self.settings_handle().unwrap_or(self.input) } else { self.input }
     }
     pub fn input_origin(&self, slot: Slot) -> (i32, i32) {
-        if slot == Slot::Sheet {
+        if slot == Slot::Settings {
             if let Some(r) = self.settings.as_ref().and_then(|w| w.bounds) { return (r.x as i32, r.y as i32); }
         }
         (self.input_bounds.0, self.input_bounds.1)
@@ -420,15 +478,16 @@ impl Overlay {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
-        let settings = panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)));
+        let panel = panel.filter(|p| !matches!(p.what, What::Settings(_)));
+        let prefs = shown.settings().filter(|p| !shown.settings_hidden && p.monitor == self.m.id).cloned();
+        let settings = prefs.is_some();
         let work = settings.then(|| self.settings_area(st));
         let pos = shown.settings_positions.get(&self.m.id).copied();
         if settings && self.settings.is_none() {
             let window = SettingsWindow::new(&self.gfx)?;
-            if let Some(old) = self.sheet.take() { self.panels.Children()?.Remove(&old.glass.root)?; }
             self.settings = Some(window);
         } else if !settings && self.settings.is_some() {
-            self.sheet = None;
+            self.preferences = None;
             self.settings = None;
         }
         let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
@@ -529,7 +588,7 @@ impl Overlay {
         if panel.as_ref().is_some_and(|p| p.what == What::Start) {
             remove_closing_start(&self.panels, &mut self.leaving)?;
         }
-        let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
+        let slots = [(&mut self.preferences, prefs, (0.5, 0.5)), (&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
         let effect = st.cfg.look.start_effect;
         let slide = if bottom { 16. } else { -16. } * self.scale;
         let delay = self.reveal_at.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now()));
@@ -610,8 +669,19 @@ impl Overlay {
                 (None, None) => {}
             }
         }
-        if let (Some(window), Some(sheet)) = (&mut self.settings, &self.sheet) {
-            window.place(px(sheet.rect, self.scale), &self.m, (crate::surface::corners(st, &sheet.what, sheet.rect.h) * self.scale) as i32)?;
+        if let (Some(window), Some(sheet)) = (&mut self.settings, &mut self.preferences) {
+            let center = layout::settings(cx.ctx, (sheet.rect.w, sheet.rect.h), work.unwrap(), None);
+            let want = px(sheet.rect, self.scale);
+            let radius = (crate::surface::corners(st, &sheet.what, sheet.rect.h) * self.scale) as i32;
+            match window.place(want, px(center, self.scale), &self.m, radius)? {
+                None => self.placement_failed = true,
+                Some(actual) if actual != want => {
+                    self.recentered = true;
+                    sheet.update(&cx, &sheet.what.clone(), center, topic::POSITION, None)?;
+                }
+                _ => {}
+            }
+            if let Some(at) = shown.settings_scroll { sheet.page.restore_scroll(&cx, &sheet.what, at)?; }
         }
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
         if st.banners.active() || !self.banners.is_empty() { self.arrange_banners(st, motion, dirty)?; }
@@ -633,7 +703,7 @@ impl Overlay {
                 .iter()
                 .filter(|(i, _)| self.side.shows(*i))
                 .map(|(_, s)| s.rect)
-                .chain([&self.pop, &self.sheet, &self.menu, &self.tip].into_iter().flatten().map(|s| s.rect))
+                .chain([&self.pop, &self.sheet, &self.preferences, &self.menu, &self.tip].into_iter().flatten().map(|s| s.rect))
                 .chain(self.leaving.iter().map(|(s, _)| s.rect));
             let count = q.ids().count();
             let slots = crate::banners::slots(self.settings_area(st), obstacles, count);
@@ -864,7 +934,7 @@ impl Overlay {
                 out.push(Slot::Bar(*i));
             }
         }
-        for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Menu, &mut self.menu)] {
+        for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Settings, &mut self.preferences), (Slot::Menu, &mut self.menu)] {
             if let Some(s) = s {
                 if std::mem::take(&mut s.swapped) {
                     out.push(slot);
@@ -879,6 +949,7 @@ impl Overlay {
     pub fn surface(&self, s: Slot) -> Option<&Surface> {
         match s {
             Slot::Menu => self.menu.as_ref(),
+            Slot::Settings => self.preferences.as_ref(),
             Slot::Sheet => self.sheet.as_ref(),
             Slot::Pop => self.pop.as_ref(),
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
@@ -889,12 +960,22 @@ impl Overlay {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let surface = match s {
             Slot::Menu => self.menu.as_mut(),
+            Slot::Settings => self.preferences.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
             Slot::Pop => self.pop.as_mut(),
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
         }?;
         Some(f(&cx, surface))
     }
+    pub fn window_hit(&self, h: isize, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
+        if self.settings_handle() == Some(h) {
+            let f = self.preferences.as_ref()?;
+            let (x, y) = f.local(x, y)?;
+            return Some((Slot::Settings, f.page.hit(x, y)));
+        }
+        self.hit(st, x, y)
+    }
+
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
         let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop];
@@ -1127,7 +1208,7 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.preferences, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             soon(s.tick(now));
         }
         for s in &mut self.banners { soon(s.tick(now)); }
@@ -1213,6 +1294,58 @@ fn plan_thumbs(list: &[(isize, Rect)], shown: bool, pending_at: Option<Instant>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_survives_focus_loss_start_and_other_panels_until_explicit_close() {
+        let panel = |what| Panel { what, monitor: 7, from: rect(0., 0., 0., 0.) };
+        let settings = panel(What::Settings(Page::Motion));
+        let mut shown = Shown::default();
+        shown.present(settings.clone());
+        shown.dismiss(false);
+        assert!(shown.panel.is_none());
+        assert_eq!(shown.resume_settings(), Some(7));
+        for other in [What::Start, What::Quick(Quick::Main), What::Switcher, What::Weather] {
+            shown.present(panel(other.clone()));
+            assert_eq!(shown.panel.as_ref().unwrap().what, other);
+            assert_eq!(shown.settings(), Some(&settings));
+            shown.dismiss(true);
+            assert_eq!(shown.resume_settings(), Some(7));
+            assert_eq!(shown.panel.as_ref(), Some(&settings));
+        }
+        shown.dismiss(true);
+        assert!(shown.settings().is_none());
+    }
+
+    #[test]
+    fn explicit_launch_replaces_parked_page_and_scroll_but_return_does_not() {
+        let mut shown = Shown::default();
+        let launch = |page| Panel { what: What::Settings(page), monitor: 3, from: rect(0., 0., 0., 0.) };
+        shown.present(launch(Page::Search));
+        shown.settings_scroll = Some(88.);
+        shown.dismiss(false);
+        shown.resume_settings();
+        assert_eq!(shown.settings_scroll, Some(88.));
+        shown.dismiss(false);
+        shown.present(launch(Page::General));
+        assert_eq!(shown.settings(), Some(&launch(Page::General)));
+        assert_eq!(shown.settings_scroll, Some(0.));
+        assert!(shown.parked_settings.is_none());
+    }
+
+    #[test]
+    fn native_position_retries_then_centers_and_never_accepts_a_failed_move() {
+        let want = rect(65., 121., 700., 550.);
+        let center = rect(300., 200., 700., 550.);
+        for success in 1..=4 {
+            let mut attempts = vec![];
+            let actual = confirmed_position(want, center, |r| {
+                attempts.push(r);
+                attempts.len() == success
+            });
+            assert_eq!(attempts, [want, want, center][..success.min(3)]);
+            assert_eq!(actual, [Some(want), Some(want), Some(center), None][success - 1]);
+        }
+    }
+
     #[test]
     fn refreshes_do_not_starve_pending_window_previews() {
         let t0 = Instant::now();

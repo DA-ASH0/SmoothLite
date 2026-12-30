@@ -37,7 +37,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
     Banners,
-    Sample,
     Minute,
     Second,
     Stats,
@@ -109,6 +108,15 @@ pub struct Unsaved {
     pub own: bool,
     pub stash: bool,
     pub screen: bool,
+}
+
+impl Unsaved {
+    // A failed batch must remain pending, including when Quit initiated it.
+    fn flush(&mut self, write: impl FnOnce(&Self) -> bool) -> bool {
+        if !write(self) { return false; }
+        *self = Self::default();
+        true
+    }
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -492,6 +500,18 @@ impl App {
                 let _ = s.refresh(&self.st, self.motion, &self.shown, topic::ALL);
             }
         }
+        if let Some(screen) = self.screens.iter_mut().find(|s| s.placement_failed || s.recentered) {
+            self.shown.settings_positions.remove(&screen.m.id);
+            screen.recentered = false;
+            if std::mem::take(&mut screen.placement_failed) {
+                if matches!(self.panel(), Some(What::Settings(_))) { self.dismiss_panel(false, true); }
+                self.shown.parked_settings = None;
+                self.activate_settings = false;
+                self.dirty |= topic::VIEW;
+                self.say("Settings unavailable", "Windows could not position Settings. Try opening it again.");
+            }
+        }
+        if !self.shown.settings_hidden && !failed { self.shown.settings_scroll = None; }
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
         self.take_off();
         if std::mem::take(&mut self.reveal) {
@@ -516,7 +536,7 @@ impl App {
             if let Some(h) = self.screen(self.st.monitor).and_then(Overlay::settings_handle) {
                 if !self.run.hands_off && wins::foreground() != h { win::focus(h); }
             } else {
-                self.close(false);
+                self.dismiss_panel(false, true);
                 self.say("Settings unavailable", "Try opening Settings again.");
             }
         }
@@ -647,14 +667,6 @@ impl App {
                 }
             }
             Tick::Haul => self.haul(),
-            Tick::Sample => {
-                if matches!(self.panel(), Some(What::Settings(Page::General | Page::Look | Page::Bar | Page::Motion | Page::Widgets))) {
-                    self.dirty |= topic::VIEW;
-                    if self.st.look.animations && self.st.sample_time.elapsed().as_millis() < 1850 {
-                        self.after(Tick::Sample, 33);
-                    }
-                }
-            }
             Tick::Look => {
                 if !self.run.trial && self.st.cfg.general.replace_taskbar {
                     taskbar::cover();
@@ -787,9 +799,10 @@ impl App {
                     return;
                 }
                 // A Settings-to-overlay handoff can queue deactivation after its successor opens.
-                if !on && self.screens.iter().any(|s| s.owns(h) && s.owns(other)) {
+                if !on && self.screens.iter().any(|s| s.owns(other)) {
                     return;
                 }
+                if on && wins::foreground() == h { self.resume_settings(h); }
                 self.active = on;
                 if self.tray_menu.is_some() {
                     self.tray_foreground(false);
@@ -801,16 +814,21 @@ impl App {
                 }
                 // Clicking anywhere else closes what is open. If it is on another screen, the keyboard has only gone there.
                 let here = |p: &Option<Panel>| p.as_ref().is_some_and(|p| self.screen(p.monitor).is_none_or(|s| s.owns(h)));
-                // What is in the middle of the screen is a window of its own, and stays next to the others.
-                if !on && !self.soft && here(&self.shown.panel) && !self.panel().is_some_and(in_the_middle) {
+                let panel_here = here(&self.shown.panel);
+                if !on && !self.soft && panel_here && !self.panel().is_some_and(in_the_middle) {
                     self.close(false);
                 } else if !on {
                     if here(&self.shown.menu) {
                         self.close_menu();
                     }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) {
+                    if panel_here && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) {
                         // What is typed now goes elsewhere.
                         self.set_field(None);
+                        if matches!(self.panel(), Some(What::Settings(_))) {
+                            self.show_focus(None);
+                            self.shown.dismiss(false);
+                            self.dirty |= topic::VIEW;
+                        }
                     }
                 }
             }
@@ -1343,14 +1361,18 @@ impl App {
             for s in &mut self.screens {
                 s.check_strip(&self.st);
             }
-            if matches!(self.panel(), Some(What::Settings(_))) { self.dirty |= topic::VIEW; }
+            if self.shown.settings().is_some() { self.dirty |= topic::VIEW; }
             return;
         }
         self.start_over();
     }
     pub fn start_over(&mut self) {
-        let settings = self.shown.panel.clone().filter(|p| matches!(p.what, What::Settings(_)));
-        let active = self.screens.iter().any(|s| s.owns(wins::foreground()));
+        let settings = self.shown.settings().cloned();
+        let scroll = self.settings_scroll();
+        let front = wins::foreground();
+        let active = self.screens.iter().any(|s| s.settings_handle() == Some(front));
+        let parked = self.shown.parked_settings.is_some();
+        let hidden = self.shown.settings_hidden;
         let positions = std::mem::take(&mut self.shown.settings_positions);
         self.close_menu();
         if matches!(self.grab, crate::input::Grab::Settings(..)) { win::capture(None); }
@@ -1380,9 +1402,15 @@ impl App {
                 p.monitor = self.here();
                 self.shown.settings_positions.remove(&p.monitor);
             }
-            self.st.monitor = p.monitor;
-            self.shown.panel = Some(p);
-            self.activate_settings = active;
+            self.shown.settings_scroll = scroll;
+            self.shown.settings_hidden = hidden;
+            if parked {
+                self.shown.parked_settings = Some(p);
+            } else {
+                self.st.monitor = p.monitor;
+                self.shown.panel = Some(p);
+            }
+            self.activate_settings = active && !parked && !hidden;
             self.dirty |= topic::VIEW;
         }
         self.wallpaper();
@@ -1591,9 +1619,16 @@ impl App {
             }
         }
         self.covered = covered;
-        // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && wins::fullscreen(front) == Some(p.monitor)) {
-            self.close(false);
+        // Suspend only the Settings surface. Returning from fullscreen
+        // must never activate it over the user's application.
+        let hidden = self.shown.settings().is_some_and(|p| self.game || wins::fullscreen(front) == Some(p.monitor));
+        if hidden != self.shown.settings_hidden {
+            if hidden {
+                self.shown.settings_scroll = self.settings_scroll();
+                if matches!(self.panel(), Some(What::Settings(_))) { self.close(false); }
+            }
+            self.shown.settings_hidden = hidden;
+            self.dirty |= topic::VIEW;
         }
         self.aside();
     }
@@ -1697,6 +1732,21 @@ impl App {
 
     // Panels.
 
+    fn settings_scroll(&self) -> Option<f32> {
+        self.screens.iter().find_map(|s| s.surface(Slot::Settings).map(|s| s.page.scroll_offset())).or(self.shown.settings_scroll)
+    }
+
+    // Returning to an existing HWND is different from launching Settings:
+    // keep the page, drafts and scroll, without requesting foreground.
+    pub fn resume_settings(&mut self, h: isize) {
+        if self.shown.parked_settings.is_none() || !self.screens.iter().any(|s| s.settings_handle() == Some(h)) { return; }
+        self.close(false);
+        if let Some(monitor) = self.shown.resume_settings() {
+            self.st.monitor = monitor;
+            self.dirty |= topic::VIEW;
+        }
+    }
+
     pub fn panel(&self) -> Option<&What> {
         self.shown.panel.as_ref().map(|p| &p.what)
     }
@@ -1752,7 +1802,8 @@ impl App {
         }
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
-        self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
+        self.show_focus(None);
+        self.shown.present(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
         self.shown.tip = None;
         self.st.monitor = monitor;
@@ -1781,7 +1832,7 @@ impl App {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 let front = wins::foreground();
                 if front != h {
-                    if !self.screens.iter().any(|s| s.owns(front)) {
+                    if self.screens.iter().any(|s| s.settings_handle() == Some(front)) || !self.screens.iter().any(|s| s.owns(front)) {
                         self.before = front;
                     }
                     win::focus(h);
@@ -1795,7 +1846,7 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
-        self.shown.panel = Some(Panel { what, monitor, from });
+        self.shown.present(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
         self.dirty |= topic::VIEW;
@@ -1851,9 +1902,6 @@ impl App {
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {
-                self.st.sample = None;
-                self.st.sample_time = Instant::now();
-                self.after(Tick::Sample, 33);
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
@@ -1864,12 +1912,21 @@ impl App {
             _ => {}
         }
     }
-    /// Close what is open. `back`: return the keyboard to whoever had it.
+    // Dismissing a flyout or launching an app never closes Settings.
     pub fn close(&mut self, back: bool) {
+        self.dismiss_panel(back, false);
+    }
+
+    pub fn close_explicitly(&mut self) {
+        self.dismiss_panel(true, true);
+    }
+
+    fn dismiss_panel(&mut self, back: bool, explicit: bool) {
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
-        let Some(p) = self.shown.panel.take() else { return };
+        self.show_focus(None);
+        let Some(p) = self.shown.dismiss(explicit) else { return };
         if p.what == What::Switcher {
             self.clear_switch();
         }
@@ -2375,9 +2432,6 @@ impl App {
 
     /// Change the settings and do whatever follows from the change.
     pub fn set(&mut self, f: impl FnOnce(&mut Config)) {
-        if self.st.sample.take().is_some() {
-            self.dirty |= topic::VIEW;
-        }
         let was = self.st.cfg.clone();
         f(&mut self.st.cfg);
         self.st.cfg.repair();
@@ -2479,27 +2533,28 @@ impl App {
     }
 
     fn flush_changes(&mut self) -> bool {
-        let u = std::mem::take(&mut self.unsaved);
         let st = &self.st;
-        let mut ok = true;
-        if u.config {
-            ok &= st.cfg.save(&file("config.toml")).is_ok();
-        }
-        if u.todos {
-            ok &= store::save(&file("todos.json"), &st.todos).is_ok();
-        }
-        if u.own {
-            ok &= store::save(&file("events.json"), &st.own).is_ok();
-        }
-        if u.stash {
-            ok &= store::save(&file("stash.json"), &st.stash).is_ok();
-        }
-        if u.screen {
-            ok &= store::save(&file("screen.json"), &st.screen).is_ok();
-        }
+        let ok = self.unsaved.flush(|u| {
+            let mut ok = true;
+            if u.config {
+                ok &= st.cfg.save(&file("config.toml")).is_ok();
+            }
+            if u.todos {
+                ok &= store::save(&file("todos.json"), &st.todos).is_ok();
+            }
+            if u.own {
+                ok &= store::save(&file("events.json"), &st.own).is_ok();
+            }
+            if u.stash {
+                ok &= store::save(&file("stash.json"), &st.stash).is_ok();
+            }
+            if u.screen {
+                ok &= store::save(&file("screen.json"), &st.screen).is_ok();
+            }
+            ok
+        });
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.
-            self.unsaved = u;
             self.later(Tick::Save, 30_000);
         }
         ok
@@ -2579,6 +2634,14 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_quit_save_preserves_the_whole_batch_until_retry_succeeds() {
+        let mut pending = Unsaved { config: true, screen: true, ..Default::default() };
+        assert!(!pending.flush(|_| false));
+        assert!(pending.flush(|u| u.config && u.screen && !u.todos));
+        assert!(!pending.config && !pending.screen);
+    }
 
     #[test]
     fn only_quick_updates_share_the_network_button() {

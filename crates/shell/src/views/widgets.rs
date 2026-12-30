@@ -397,7 +397,7 @@ fn limits(ui: &mut Ui, mut a: Rect) {
         ui.right("Even pace", key, 12., 400, ui.c.dim);
     }
     title(ui, &mut a, tr("AI limits"), "");
-    ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
+    ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     a.cut_top(4.0);
     if plans(st).next().is_none() {
         let foot = a.cut_bottom(36.0);
@@ -472,7 +472,7 @@ fn github(ui: &mut Ui, mut a: Rect) {
     title(ui, &mut a, "GitHub", user);
     if user.is_empty() || st.github.is_empty() {
         ui.empty(rect(a.x, a.y, a.w, a.h - 46.0), g::CODE, if user.is_empty() { tr("Whose contributions?") } else { tr("Nothing to show yet") }, tr("Enter a user name in settings"));
-        ui.button(a.cut_bottom(36.0), None, tr("Open settings"), Kind::Normal, Act::Open(What::Settings(Page::Feeds)));
+        ui.button(a.cut_bottom(36.0), None, tr("Weather and accounts"), Kind::Normal, Act::Open(What::Settings(Page::Feeds)));
         return;
     }
     let today = st.today();

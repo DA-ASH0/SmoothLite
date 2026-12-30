@@ -215,7 +215,7 @@ fn verify_settings(gfx: &Rc<Gfx>, st: &State, scale: f32) -> Result<()> {
         let ctx = Ctx { apps: 0, monitor: 1, w, h };
         let motion = smooth_motion::Motion { reduced: true, ..Default::default() };
         let cx = Cx { gfx, st, motion, ctx, scale, lens: &lens };
-        for page in [Page::Look, Page::Tray, Page::About, Page::Search, Page::Alerts] {
+        for page in [Page::General, Page::Look, Page::Bar, Page::Motion, Page::Widgets, Page::Tray, Page::About, Page::Search, Page::Alerts] {
             let what = What::Settings(page);
             let r = layout::middle(ctx, views::size(st, &gfx.shared, ctx, &what));
             let mut s = Surface::new(&cx, &style, (w * scale, h * scale), &what, r, (0.5, 0.5))?;
@@ -238,6 +238,18 @@ fn verify_settings(gfx: &Rc<Gfx>, st: &State, scale: f32) -> Result<()> {
             s.page.scroll(&cx, &what, 120.)?;
             let body = order.iter().find(|p| matches!(p, crate::surface::Place::Body(_))).copied();
             let before = body.and_then(|p| s.page.place(p));
+            // No HWND or foreground operations. Paint Start beside the same
+            // Settings surface and check that a refresh preserves the offset.
+            let offset = s.page.scroll_offset();
+            let start = What::Start;
+            let other = layout::middle(ctx, views::size(st, &gfx.shared, ctx, &start));
+            let _start = Surface::new(&cx, &style, (w * scale, h * scale), &start, other, (0.5, 0.5))?;
+            s.update(&cx, &what, r, views::topic::VIEW, None)?;
+            assert_eq!(s.page.scroll_offset(), offset);
+            s.page.restore_scroll(&cx, &what, 0.)?;
+            assert_eq!(s.page.scroll_offset(), 0.);
+            s.page.restore_scroll(&cx, &what, offset)?;
+            assert_eq!(body.and_then(|p| s.page.place(p)), before);
             let layers = (s.glass.content.Children()?.Count()?, s.glass.above.Children()?.Count()?);
             for commit in [false, true] {
                 let pending = s.prepare_reload(&cx)?;
@@ -378,7 +390,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Update
         }
-        "clips" | "clips-pictures" | "clips-search" | "clips-empty" | "shot" | "pill-shot" => {
+        "github-empty" => {
+            st.cfg.feeds.github.clear();
+            What::Widget(Island::Github)
+        }
+        "clips-disabled" | "clips" | "clips-pictures" | "clips-search" | "clips-empty" | "shot" | "pill-shot" => {
             copy(st);
             if name.ends_with("pictures") {
                 st.sort = Sort::Pictures;
@@ -386,7 +402,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             if name.ends_with("search") {
                 st.drafts.insert(Field::Clips, TextBox::new("the"));
             }
-            if name.ends_with("empty") {
+            if name == "clips-disabled" { st.cfg.feeds.clipboard = false; }
+            if name.ends_with("empty") || name == "clips-disabled" {
                 st.stash = Default::default();
             }
             st.field = Some(Field::Clips);

@@ -356,11 +356,18 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
     }
 }
 /// Move and resize a window without activating or redrawing it.
-pub fn place(h: isize, x: i32, y: i32, w: i32, h_px: i32) {
+pub fn place(h: isize, x: i32, y: i32, w: i32, h_px: i32) -> bool {
     unsafe {
-        let _ = SetWindowPos(hwnd(h), None, x, y, w, h_px, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOOWNERZORDER);
+        SetWindowPos(hwnd(h), None, x, y, w, h_px, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOOWNERZORDER).is_ok()
     }
 }
+pub fn place_settings(h: isize, x: i32, y: i32, w: i32, height: i32) -> bool {
+    let mut actual = RECT::default();
+    place(h, x, y, w, height)
+        && unsafe { GetWindowRect(hwnd(h), &mut actual) }.is_ok()
+        && (actual.left, actual.top, actual.right, actual.bottom) == (x, y, x + w, y + height)
+}
+
 /// Let the window take clicks in these rounded boxes (`left, top, right, bottom, radius`) only.
 pub fn region(input: isize, origin: (i32, i32), boxes: &[(i32, i32, i32, i32, i32)]) {
     let (ox, oy) = origin;
