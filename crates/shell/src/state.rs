@@ -278,6 +278,7 @@ impl SettingsCommand {
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    Organize(crate::organize::Command),
     AlertAccess,
     ListenRipple,
     RetryAlerts,
@@ -545,7 +546,7 @@ pub struct State {
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
-    pub folder_target: Option<String>,
+    pub start: crate::organize::Editor,
     pub audio_pane: Option<AudioPane>,
     pub audio_index: usize,
     pub focused_tray: Option<usize>,
@@ -658,7 +659,7 @@ impl State {
             cover: None,
             levels: Default::default(),
             sound: Default::default(),
-            folder_target: None,
+            start: Default::default(),
             audio_pane: None,
             audio_index: 0,
             focused_tray: None,

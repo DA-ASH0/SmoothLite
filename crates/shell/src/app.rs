@@ -36,6 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    StartGesture,
     Banners,
     Minute,
     Second,
@@ -558,6 +559,7 @@ impl App {
             }
         }
         self.check_focus(quick_focus);
+        self.sync_start();
         self.demand();
         crate::uia::publish(self);
     }
@@ -622,6 +624,7 @@ impl App {
 
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::StartGesture => self.start_tick(),
             Tick::Minute => {
                 self.st.now = util::local_now();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
@@ -1127,7 +1130,8 @@ impl App {
             }
             Msg::StartLayout(ids) => {
                 st.pin_result = if ids.is_empty() { "No export available. Your existing pins are unchanged.".into() } else { format!("Read {} entries. Existing pins kept.", ids.len()) };
-                self.set(|c| crate::lite::merge(c, ids));
+                let existing = crate::views::start::pinned(st);
+                self.set(|c| crate::lite::merge(c, ids, &existing));
                 self.dirty |= topic::VIEW | topic::APPS;
             }
             Msg::Apps(v) => {
@@ -1395,6 +1399,7 @@ impl App {
         let hidden = self.shown.settings_hidden;
         let positions = std::mem::take(&mut self.shown.settings_positions);
         self.close_menu();
+        self.discard_start();
         if matches!(self.grab, crate::input::Grab::Settings(..)) { win::capture(None); }
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.shown.settings_positions = positions;
@@ -1532,8 +1537,9 @@ impl App {
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
         let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.start_pins.as_deref().map(mend));
+        let folders = crate::organize::Pins::read(st).remap(mend);
         st.taskbar_pins = mend(&st.taskbar_pins);
-        self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
+        self.set(|c| (c.bar.pins, c.bar.start_pins, c.look.folders) = (bar, start, folders));
     }
 
     /// Read the list of windows and match them with apps.
@@ -1863,6 +1869,7 @@ impl App {
         let was = std::mem::take(&mut self.soft);
         self.show_focus(None);
         if !matches!(what, What::Settings(_)) { self.suspend_settings_field(); }
+        if matches!(self.panel(), Some(What::Start)) && what != What::Start { self.discard_start(); }
         self.shown.present(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
         self.shown.tip = None;
@@ -1919,7 +1926,7 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
         match w {
             What::Start => {
-                self.st.folder_target = None;
+                self.st.start = Default::default();
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));
@@ -1991,6 +1998,9 @@ impl App {
         self.show_focus(None);
         if !explicit { self.suspend_settings_field(); }
         let Some(p) = self.shown.dismiss(explicit) else { return };
+        if p.what == What::Start {
+            self.discard_start();
+        }
         if p.what == What::Switcher {
             self.clear_switch();
         }

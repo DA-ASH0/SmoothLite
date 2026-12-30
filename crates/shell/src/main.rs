@@ -7,6 +7,7 @@ mod drop;
 mod guard;
 mod icons;
 mod input;
+mod organize;
 mod install;
 mod jobs;
 mod layout;

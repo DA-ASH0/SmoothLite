@@ -6,7 +6,9 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Config, Edge, Island};
+#[cfg(test)]
+use smooth_core::config::Config;
+use smooth_core::config::{Edge, Island};
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
@@ -509,11 +511,7 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
         Menu::Folder(id, page) => {
             let mut rows = vec![i(g::ADD, "New folder…", Act::NewFolder(id.clone()))];
             let groups = super::start::groups(st);
-            let assign = |name: String| {
-                let id = id.clone();
-                let pins = super::start::pinned(st);
-                Act::Set(Rc::new(move |c: &mut Config| super::start::assign(c, &pins, &id, &name)))
-            };
+            let assign = |name: String| Act::Organize(crate::organize::Command::Assign(id.clone(), (!name.is_empty()).then_some(name)));
             if st.cfg.look.folders.contains_key(id) {
                 rows.push(i(g::PIN, "Move to Pinned", assign(String::new())));
             }

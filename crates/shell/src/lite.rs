@@ -151,10 +151,11 @@ mod tests {
         let mut c = Config::default();
         c.bar.start_pins = Some(vec!["Local".into(), "B".into()]);
         let sample = vec!["A".into(), "B".into(), "A".into()];
-        merge(&mut c, sample.clone());
-        merge(&mut c, sample);
-        merge(&mut c, vec![]);
-        assert_eq!(c.bar.start_pins.unwrap(), vec!["A", "B", "Local"]);
+        for ids in [sample.clone(), sample, vec![]] {
+            let existing = c.bar.start_pins.clone().unwrap();
+            merge(&mut c, ids, &existing);
+        }
+        assert_eq!(c.bar.start_pins.unwrap(), vec!["A", "Local", "B"]);
     }
     #[test]
     fn migrate_once() {
@@ -187,7 +188,7 @@ mod tests {
     }
 }
 
-pub fn merge(c: &mut Config, ids: Vec<String>) {
+pub fn merge(c: &mut Config, ids: Vec<String>, existing: &[String]) {
     let mut list = Vec::new();
     for id in ids.into_iter().filter(|s| !s.trim().is_empty() && s.len() < 1024).take(512) {
         if !list.contains(&id) {
@@ -197,11 +198,10 @@ pub fn merge(c: &mut Config, ids: Vec<String>) {
     if list.is_empty() {
         return;
     }
-    for id in c.bar.start_pins.iter().flatten() {
-        if !list.contains(id) {
-            list.push(id.clone())
-        }
-    }
+    // New Windows pins lead, but overlapping entries must not reshuffle
+    // either a local folder or the implicit dock order on repeated imports.
+    list.retain(|id| !existing.contains(id));
+    list.extend_from_slice(existing);
     c.bar.start_pins = Some(list);
 }
 

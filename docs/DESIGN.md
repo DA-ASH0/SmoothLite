@@ -1,5 +1,15 @@
 # How SmoothLite works
 
+## Compact Start folders
+
+A folder uses the first member’s slot and previews up to four apps. The existing ordered Start IDs and app-to-folder map are enough to rebuild both levels. Reading a legacy layout leaves its interleaved pins intact. Moving an item rebuilds top-level units in visual order, including each folder’s ordered members. Shortcut resolution carries the folder mapping to the replacement ID. Windows import prepends only new IDs, using the effective dock list when Start is still implicit.
+
+The editor owns a draft, up to 64 undo steps and one reversal of the last Done while Start stays open. A concurrent change to saved pins blocks a stale save. Closing Start discards the draft. Neither the editor nor its undo writes dock pins. Layout and existing pin commands outside the editor keep their own behavior.
+
+Pointer capture distinguishes a click, a 450 ms hold, a drag and vertical touch scrolling. The center of a second app needs 280 ms of continuous dwell before release can open naming. No gesture opens a document or launches the held app after the threshold. Only the Start panel takes primary pointer contacts directly. Settings keeps its separate input window. Move and position rows share the same model as drag. Stable item identity restores focus after a move.
+
+Synthetic review uses start-grid, start-folder, start-edit, start-name, start-move, start-insert, start-compact and start-inside. Compact samples use 420 by 360 logical units. Sample icons can use initials. Check hardware touch, real icons, screen reader announcements, cross-monitor capture, taskbar transitions and outside clicks with independent Settings on an authorized desktop.
+
 ## Maintenance after 0.6.10
 
 More apps uses the dock's monitor order and a scrolling grid of up to five columns. Tab and arrow navigation bring the focused tile into view even with only one row of space. Hide and Show again compare the complete app ID without ASCII case distinctions. Different profile suffixes remain separate.

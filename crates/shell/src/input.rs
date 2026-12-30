@@ -1,6 +1,9 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
 use crate::app::{App, Tick};
+mod start;
+use start::StartPress;
+use crate::organize::{Command, Page};
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
@@ -20,6 +23,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// What the held mouse button is doing. Screens are given by their input window.
 pub enum Grab {
+    Start(StartPress),
+    StartPan(isize, Slot, f32),
     /// Offset in the title bar and the original position for cancellation.
     Settings((f32, f32), Rect, isize),
     None,
@@ -34,6 +39,7 @@ pub enum Grab {
         y: f32,
         drag: Option<String>,
         take: Option<u64>,
+        pan: bool,
     },
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
@@ -78,7 +84,14 @@ impl App {
                     }
                 }
             }
-            Ev::Press(h, b, x, y) => self.press(h, b, x, y),
+            Ev::Press(h, b, x, y) => self.press(h, b, x, y, false),
+            Ev::StartTouch(h, x, y) => self.press(h, Button::Left, x, y, true),
+            Ev::TouchCancel => {
+                if matches!(self.grab, Grab::Start(_) | Grab::StartPan(..) | Grab::Press { .. } | Grab::Text(Field::Search | Field::FolderName, _)) {
+                    win::capture(None);
+                    self.let_go();
+                }
+            }
             Ev::Release(h, b, x, y) => self.release(h, b, x, y),
             // Letting go ourselves also reports this, perhaps after the next press.
             Ev::Lost if !win::captured() => self.let_go(),
@@ -128,6 +141,19 @@ impl App {
         if h == self.screens[n].input { self.at_the_edge(n); }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         match &self.grab {
+            Grab::Start(_) => self.start_motion(n, h, x, y),
+            Grab::StartPan(win, slot, prev) if *win == h => {
+                let (slot, dy) = (*slot, *prev - y);
+                self.grab = Grab::StartPan(h, slot, y);
+                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.scroll(cx, &s.what, dy));
+            }
+            Grab::StartPan(..) => (),
+            Grab::Press { win, slot, place, pan: true, y: prev, .. } if *win == h && (y - prev).abs() > 8. => {
+                let (slot, place, dy) = (*slot, *place, *prev - y);
+                self.feel(n, slot, place, None);
+                self.grab = Grab::StartPan(h, slot, y);
+                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.scroll(cx, &s.what, dy));
+            }
             Grab::Settings(..) => {}
             Grab::None => {
                 self.point(n, h, Some((x, y)));
@@ -362,7 +388,11 @@ impl App {
         }
     }
 
-    fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
+    fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32, touch: bool) {
+        if matches!(self.grab, Grab::Start(_) | Grab::StartPan(..)) {
+            win::capture(None);
+            return self.let_go();
+        }
         let Some(n) = self.index(h) else { return };
         if matches!(self.grab, Grab::Window | Grab::Settings(..)) {
             // Any other button means "never mind".
@@ -386,6 +416,11 @@ impl App {
         let returning = slot == Slot::Settings && wins::foreground() != h;
         if returning { self.keep_open(h); }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
+            if touch && self.screens[n].surface(slot).is_some_and(|s| s.what == What::Start && s.page.out.body.is_some_and(|(r, _)| r.contains(x - s.rect.x, y - s.rect.y))) {
+                win::capture(Some(h));
+                self.grab = Grab::StartPan(h, slot, y);
+                return;
+            }
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(
@@ -417,6 +452,10 @@ impl App {
         }
         win::capture(Some(h));
         self.grab = match (&spot.act, button) {
+            (Act::Organize(Command::Tile(item, all)), Button::Left) => {
+                self.later(Tick::StartGesture, 450);
+                Grab::Start(StartPress::new(h, slot, item.clone(), *all, touch, x, y))
+            }
             (Act::MoveSettings, Button::Left) => {
                 let origin = self.screens[n].surface(Slot::Settings).unwrap().rect;
                 Grab::Settings((x - origin.x, y - origin.y), origin, self.screens[n].m.id)
@@ -436,7 +475,7 @@ impl App {
                     self.squeeze(n, slot, true);
                 }
                 self.feel(n, slot, place, Some((x, y)));
-                Grab::Press { win: h, slot, place, label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take }
+                Grab::Press { win: h, slot, place, label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take, pan: touch && matches!(place, Place::Body(_)) }
             }
         };
     }
@@ -478,6 +517,13 @@ impl App {
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
+            Grab::Start(p) => {
+                self.clear_start_gesture();
+                if button == Button::Left && h == p.win {
+                    self.start_release(n, p, x, y);
+                }
+                return;
+            }
             Grab::Settings((dx, dy), original, source) => {
                 // Capture stays on the source until release. A new monitor gets its own scale and work area.
                 let dest = util::monitor_at(sx, sy);
@@ -561,6 +607,7 @@ impl App {
     pub fn let_go(&mut self) {
         match std::mem::replace(&mut self.grab, Grab::None) {
             Grab::None => {}
+            Grab::Start(_) | Grab::StartPan(..) => self.clear_start_gesture(),
             Grab::Settings(_, original, monitor) => {
                 self.shown.settings_positions.insert(monitor, (original.x, original.y));
                 self.dirty |= topic::VIEW;
@@ -695,6 +742,10 @@ impl App {
     }
 
     fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
+        if matches!(self.grab, Grab::Start(_) | Grab::StartPan(..)) {
+            win::capture(None);
+            self.let_go();
+        }
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, _)) = self.screens[n].window_hit(h, &self.st, x, y) else { return };
@@ -750,7 +801,8 @@ impl App {
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
         match self.panel()? {
-            What::Start if self.st.folder_target.is_some() => Some(Field::FolderName),
+            What::Start if matches!(self.st.start.page, crate::organize::Page::Name(_)) => Some(Field::FolderName),
+            What::Start if self.st.start.editing() => None,
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             _ => None,
@@ -932,6 +984,32 @@ impl App {
             }
             return;
         }
+        if matches!(self.grab, Grab::Start(_) | Grab::StartPan(..)) {
+            if k == VK_ESCAPE {
+                win::capture(None);
+                self.let_go();
+            }
+            self.key_used = true;
+            return;
+        }
+        if self.panel() == Some(&What::Start) {
+            let e = &self.st.start;
+            let cmd = match k {
+                VK_ESCAPE if e.page != Page::Grid => Some(Command::Return),
+                VK_ESCAPE if e.inside.is_some() && self.st.draft(Field::Search).is_empty() => Some(Command::Back),
+                VK_ESCAPE if e.editing() => Some(Command::Cancel),
+                VK_Z if ctrl && e.editing() && e.page == Page::Grid => Some(Command::Undo),
+                VK_F2 => self.focus.and_then(|(w, s, p)| match &self.screens[self.index(w)?].spot(s, p)?.0.act {
+                    Act::Organize(Command::Tile(x, _)) => Some(Command::Edit(Some(x.clone()))),
+                    _ => None,
+                }),
+                _ => None,
+            };
+            if let Some(cmd) = cmd {
+                self.key_used = true;
+                return self.start_command(cmd);
+            }
+        }
         if k == VK_F4 && win::held(VK_MENU) && matches!(self.panel(), Some(What::Settings(_))) {
             return self.close_explicitly();
         }
@@ -966,11 +1044,6 @@ impl App {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
-                    }
-                    Some(Field::FolderName) => {
-                        self.st.folder_target = None;
-                        self.set_field(Some(Field::Search));
-                        self.dirty |= topic::VIEW;
                     }
                     Some(Field::WifiPassword) => {
                         self.set_field(None);
@@ -1023,7 +1096,7 @@ impl App {
                     }).unwrap_or(false);
                     // Win opens Start in its search field. Route the context key to the
                     // actual Start button only when no item or query owns the key.
-                    if start_menu_key(&p.what, self.focus.is_some(), self.st.field, searching) {
+                    if !self.st.start.editing() && start_menu_key(&p.what, self.focus.is_some(), self.st.field, searching) {
                         let slot = Slot::Bar(Island::Apps);
                         let button = self.screens.iter().find(|s| s.m.id == p.monitor).and_then(|screen| {
                             screen.surface(slot)?.page.order().into_iter().find_map(|place| {

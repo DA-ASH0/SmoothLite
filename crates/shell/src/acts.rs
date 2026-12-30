@@ -131,6 +131,7 @@ impl App {
             self.close_menu();
         }
         match a {
+            Act::Organize(cmd) => self.start_command(cmd),
             Act::None | Act::Slide(_) => {}
             Act::Tree(m) => self.switch_tree(m),
             Act::BarLock(lock, k) => {
@@ -589,11 +590,10 @@ impl App {
             }
             Act::Set(f) | Act::Adjust(f) => self.set(|c| f(c)),
             Act::NewFolder(id) => {
-                self.st.drafts.insert(Field::Search, TextBox::default());
-                self.st.drafts.insert(Field::FolderName, TextBox::default());
-                self.st.folder_target = Some(id);
-                self.set_field(Some(Field::FolderName));
-                self.dirty |= topic::VIEW | topic::SEARCH | topic::EDIT;
+                use crate::organize::{Command, Item};
+                let pins = crate::organize::Editor::model(&self.st);
+                self.st.start.begin(pins, Some(Item::App(id)));
+                self.start_command(Command::New(None));
             }
             Act::RefreshTray => {
                 self.dirty |= topic::TRAY;
@@ -710,7 +710,7 @@ impl App {
         self.poke(id, Poke::Hop(STEP));
         wins::activate(w);
     }
-    fn launch(&mut self, id: String, admin: bool) {
+    pub(crate) fn launch(&mut self, id: String, admin: bool) {
         self.expect();
         self.close(false);
         self.starts(&id);
@@ -778,18 +778,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::FolderName => {
-                let name: String = text.chars().filter(|c| !c.is_control()).take(32).collect();
-                if let Some(id) = self.st.folder_target.take() {
-                    if !name.is_empty() {
-                        let pins = crate::views::start::pinned(&self.st);
-                        self.set(|c| crate::views::start::assign(c, &pins, &id, &name));
-                    }
-                }
-                clear(self);
-                self.set_field(Some(Field::Search));
-                self.dirty |= topic::VIEW;
-            }
+            Field::FolderName => self.save_start_name(&text),
             Field::Search | Field::Filter | Field::Clips => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();

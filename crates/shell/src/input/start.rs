@@ -1,0 +1,268 @@
+//! Start owns a captured contact until release or cancellation. Nothing in
+//! the pointer path writes a config or launches an app after a hold or drag.
+use super::*;
+use crate::organize::{Item, Mark};
+
+#[derive(PartialEq, Debug, Clone, Copy)]
+enum Phase {
+    Tap,
+    Hold,
+    Drag,
+    Pan,
+}
+
+pub struct StartPress {
+    pub(super) win: isize,
+    slot: Slot,
+    item: Item,
+    all: bool,
+    touch: bool,
+    origin: (f32, f32),
+    at: (f32, f32),
+    since: Instant,
+    phase: Phase,
+    center: Option<(Item, Instant)>,
+}
+impl StartPress {
+    pub(super) fn new(win: isize, slot: Slot, item: Item, all: bool, touch: bool, x: f32, y: f32) -> Self {
+        Self { win, slot, item, all, touch, origin: (x, y), at: (x, y), since: Instant::now(), phase: Phase::Tap, center: None }
+    }
+    fn motion(&mut self, x: f32, y: f32, selected: bool) {
+        self.at = (x, y);
+        let (dx, dy) = (x - self.origin.0, y - self.origin.1);
+        if matches!(self.phase, Phase::Tap | Phase::Hold) && dx.hypot(dy) > if self.touch { 9. } else { 5. } {
+            self.phase = if self.touch && self.phase == Phase::Tap && !selected && dy.abs() > dx.abs() { Phase::Pan } else { Phase::Drag };
+        }
+    }
+    fn click(&self, elapsed: Duration) -> Option<Command> {
+        if self.phase != Phase::Tap {
+            return None;
+        }
+        Some(if elapsed >= Duration::from_millis(450) { Command::Edit(Some(self.item.clone())) } else { Command::Tile(self.item.clone(), self.all) })
+    }
+    fn target(&mut self, hit: Option<(Command, Rect)>, root: bool, now: Instant) -> Option<Mark> {
+        let prev = self.center.take();
+        let (cmd, r) = hit?;
+        if cmd == Command::Back && matches!(self.item, Item::App(_)) {
+            return Some(Mark::Out);
+        }
+        let Command::Tile(x, false) = cmd else { return None };
+        if x == self.item {
+            return None;
+        }
+        let at = (self.at.0 - r.x) / r.w;
+        if !(0.25..=0.75).contains(&at) || matches!(self.item, Item::Folder(_)) || !root {
+            return Some(Mark::Edge(x, at > 0.5));
+        }
+        if matches!(x, Item::Folder(_)) {
+            return Some(Mark::Group(x));
+        }
+        let start = prev.filter(|(v, _)| *v == x).map_or(now, |(_, t)| t);
+        self.center = Some((x.clone(), start));
+        Some(if now.duration_since(start) >= Duration::from_millis(280) { Mark::Group(x) } else { Mark::Wait(x) })
+    }
+}
+impl App {
+    pub(crate) fn sync_start(&mut self) {
+        let pane = self.front().filter(|(n, slot)| self.screens[*n].surface(*slot).is_some_and(|s| s.what == What::Start));
+        win::start_area(pane.map(|(n, slot)| {
+            let s = &self.screens[n];
+            let r = s.surface(slot).unwrap().rect;
+            (s.input, rect(s.m.x as f32 + r.x * s.scale, s.m.y as f32 + r.y * s.scale, r.w * s.scale, r.h * s.scale))
+        }));
+        let (Some((n, slot)), Some(cmd)) = (pane, self.st.start.focus.take()) else { return };
+        let page = &self.screens[n].surface(slot).unwrap().page;
+        if let Some(place) = page.order().into_iter().find(|p| matches!(page.spot(*p).map(|s|&s.act),Some(Act::Organize(c)) if *c==cmd)) {
+            self.focus_on(n, slot, place);
+        }
+    }
+    pub(crate) fn discard_start(&mut self) {
+        if matches!(self.grab, Grab::Start(_) | Grab::StartPan(..)) {
+            win::capture(None);
+            self.let_go();
+        }
+        self.st.start = Default::default();
+        self.st.drafts.remove(&Field::FolderName);
+        win::start_area(None);
+    }
+    pub(super) fn clear_start_gesture(&mut self) {
+        self.cancel(Tick::StartGesture);
+        let was_dragging = self.st.start.dragging.take().is_some();
+        if self.st.start.mark.take().is_some() || was_dragging {
+            self.dirty |= topic::VIEW;
+        }
+    }
+    fn start_hit(&self, n: usize, p: &StartPress) -> Option<(Command, Rect)> {
+        let (x, y) = p.at;
+        let s = &self.screens[n];
+        let (slot, place) = s.window_hit(p.win, &self.st, x, y)?;
+        if slot != p.slot {
+            return None;
+        }
+        let (spot, r) = s.spot(slot, place?)?;
+        if let Act::Organize(cmd) = &spot.act {
+            Some((cmd.clone(), r))
+        } else {
+            None
+        }
+    }
+    pub(super) fn start_motion(&mut self, n: usize, h: isize, x: f32, y: f32) {
+        let Grab::Start(p) = &mut self.grab else { return };
+        if p.win != h {
+            return;
+        }
+        let dy = p.at.1 - y;
+        p.motion(x, y, self.st.start.selected.as_ref() == Some(&p.item));
+        let slot = p.slot;
+        match p.phase {
+            Phase::Pan => {
+                self.cancel(Tick::StartGesture);
+                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.scroll(cx, &s.what, dy));
+            }
+            Phase::Drag => self.start_tick(),
+            _ => (),
+        }
+    }
+    pub(crate) fn start_tick(&mut self) {
+        let Grab::Start(p) = &self.grab else { return };
+        let Some(n) = self.index(p.win) else { return };
+        if self.panel() != Some(&What::Start) || self.shown.menu.is_some() {
+            return;
+        }
+        let hit = self.start_hit(n, p);
+        let Grab::Start(p) = &mut self.grab else { return };
+        if p.phase == Phase::Tap {
+            if hit.as_ref().is_some_and(|(c, _)| *c == Command::Tile(p.item.clone(), p.all)) {
+                p.phase = Phase::Hold;
+                let x = p.item.clone();
+                self.start_command(Command::Edit(Some(x)));
+            }
+        } else if p.phase == Phase::Drag {
+            if self.st.start.dragging.is_none() {
+                self.st.start.dragging = Some(p.item.clone());
+                self.dirty |= topic::VIEW;
+            }
+            let mark = p.target(hit, self.st.start.inside.is_none(), Instant::now());
+            let slot = p.slot;
+            let (x, y) = p.at;
+            let scroll = self.screens[n].surface(slot).and_then(|s| {
+                let (x, y) = s.local(x, y)?;
+                let (area, _) = s.page.out.body?;
+                if !area.contains(x, y) {
+                    return None;
+                }
+                if y < area.y + 18. {
+                    Some(-14.)
+                } else if y > area.bottom() - 18. {
+                    Some(14.)
+                } else {
+                    None
+                }
+            });
+            if let Some(by) = scroll {
+                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.scroll(cx, &s.what, by));
+                self.later(Tick::StartGesture, 40);
+            } else if matches!(mark, Some(Mark::Wait(_))) {
+                self.later(Tick::StartGesture, 30);
+            } else {
+                self.cancel(Tick::StartGesture);
+            }
+            if self.st.start.mark != mark {
+                self.st.start.mark = mark;
+                self.dirty |= topic::VIEW;
+            }
+        }
+    }
+    pub(super) fn start_release(&mut self, n: usize, mut p: StartPress, x: f32, y: f32) {
+        if self.panel() != Some(&What::Start) || self.shown.menu.is_some() {
+            return;
+        }
+        p.motion(x, y, self.st.start.selected.as_ref() == Some(&p.item));
+        let hit = self.start_hit(n, &p);
+        match p.phase {
+            Phase::Tap if hit.as_ref().is_some_and(|(c, _)| *c == Command::Tile(p.item.clone(), p.all)) => {
+                if let Some(cmd) = p.click(p.since.elapsed()) {
+                    self.start_command(cmd)
+                }
+            }
+            Phase::Drag => {
+                let parent = self.st.start.inside.clone();
+                let cmd = match p.target(hit, parent.is_none(), Instant::now()) {
+                    Some(Mark::Edge(x, after)) => Command::Place(parent, Some(x), after),
+                    Some(Mark::Group(Item::Folder(n))) => Command::Place(Some(n), None, false),
+                    Some(Mark::Group(x)) => Command::New(Some(x)),
+                    Some(Mark::Out) => Command::Out,
+                    _ => return,
+                };
+                self.st.start.begin(crate::organize::Editor::model(&self.st), Some(p.item));
+                self.start_command(cmd);
+            }
+            _ => (),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn contact(touch: bool) -> StartPress {
+        StartPress::new(1, Slot::Sheet, Item::App("A".into()), false, touch, 10., 10.)
+    }
+    fn target(item: Item) -> Option<(Command, Rect)> {
+        Some((Command::Tile(item, false), rect(100., 0., 100., 80.)))
+    }
+    #[test]
+    fn release_at_hold_threshold_selects_and_never_activates_even_if_timer_is_late() {
+        let mut p = contact(false);
+        assert_eq!(p.click(Duration::from_millis(449)), Some(Command::Tile(p.item.clone(), false)));
+        assert_eq!(p.click(Duration::from_millis(450)), Some(Command::Edit(Some(p.item.clone()))));
+        for phase in [Phase::Pan, Phase::Drag, Phase::Hold] {
+            p.phase = phase;
+            assert_eq!(p.click(Duration::from_millis(500)), None);
+        }
+    }
+    #[test]
+    fn touch_pan_never_becomes_a_tap_or_drop_and_hold_never_becomes_a_launch() {
+        let mut p = contact(true);
+        p.motion(10., 21., false);
+        assert_eq!(p.phase, Phase::Pan);
+        p.motion(10., 10., true);
+        assert_eq!(p.phase, Phase::Pan);
+        let mut p = contact(true);
+        p.phase = Phase::Hold;
+        p.motion(11., 11., true);
+        assert_eq!(p.phase, Phase::Hold);
+        p.motion(11., 40., true);
+        assert_eq!(p.phase, Phase::Drag);
+        p.motion(10., 10., true);
+        assert_eq!(p.phase, Phase::Drag);
+    }
+    #[test]
+    fn edges_reorder_center_requires_an_uninterrupted_dwell() {
+        let mut p = contact(false);
+        let b = Item::App("B".into());
+        let t = Instant::now();
+        p.motion(105., 25., false);
+        assert_eq!(p.phase, Phase::Drag);
+        assert_eq!(p.target(target(b.clone()), true, t), Some(Mark::Edge(b.clone(), false)));
+        p.motion(150., 25., false);
+        assert_eq!(p.target(target(b.clone()), true, t), Some(Mark::Wait(b.clone())));
+        assert_eq!(p.target(target(b.clone()), true, t + Duration::from_millis(279)), Some(Mark::Wait(b.clone())));
+        assert_eq!(p.target(target(b.clone()), true, t + Duration::from_millis(280)), Some(Mark::Group(b.clone())));
+        assert_eq!(p.target(None, true, t), None);
+        assert_eq!(p.target(target(b.clone()), true, t + Duration::from_secs(2)), Some(Mark::Wait(b.clone())));
+        assert_eq!(p.target(target(b.clone()), false, t), Some(Mark::Edge(b.clone(), false)));
+        p.motion(186., 25., false);
+        assert_eq!(p.target(target(b.clone()), false, t), Some(Mark::Edge(b, true)));
+    }
+    #[test]
+    fn pinned_back_target_moves_out_and_folder_tiles_cannot_nest() {
+        let mut p = contact(false);
+        let f = Item::Folder("Tools".into());
+        p.motion(145., 25., false);
+        assert_eq!(p.target(target(f.clone()), true, Instant::now()), Some(Mark::Group(f.clone())));
+        assert_eq!(p.target(Some((Command::Back, rect(0., 0., 100., 40.))), false, Instant::now()), Some(Mark::Out));
+        p.item = Item::Folder("Games".into());
+        assert_eq!(p.target(target(f.clone()), true, Instant::now()), Some(Mark::Edge(f, false)));
+    }
+}

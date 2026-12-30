@@ -428,6 +428,34 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tab = Tab::Notes;
             What::Home
         }
+        "start-folder" | "start-edit" | "start-move" | "start-name" | "start-compact" | "start-grid" | "start-inside" | "start-insert" => {
+            use crate::organize::{Item, Mark, Page as OrganizerPage, Pins};
+            let ids: Vec<_> = st.apps.iter().map(|a| a.id.clone()).collect();
+            st.cfg.bar.start_pins = Some(ids.clone());
+            for i in [2, 4, 6, 7] {
+                st.cfg.look.folders.insert(ids[i].clone(), "Tools".into());
+            }
+            if matches!(name, "start-compact" | "start-inside") {
+                st.cfg.look.start_width = 420;
+                st.cfg.look.start_height = 360;
+            }
+            if name != "start-grid" && name != "start-folder" {
+                let item = if name == "start-inside" { Item::App(ids[2].clone()) } else { Item::Folder("Tools".into()) };
+                st.start.begin(Pins::read(st), Some(item));
+            }
+            match name {
+                "start-inside" | "start-folder" => st.start.inside = Some("Tools".into()),
+                "start-move" => st.start.page = OrganizerPage::Positions(None),
+                "start-insert" => st.start.mark = Some(Mark::Edge(Item::App(ids[0].clone()), false)),
+                "start-name" => {
+                    st.start.page = OrganizerPage::Name(None);
+                    st.field = Some(Field::FolderName);
+                    st.drafts.insert(Field::FolderName, TextBox::new("Tools"));
+                }
+                _ => {}
+            }
+            What::Start
+        }
         "start" | "start-dock" => {
             if let Some(id) = crate::views::start::pinned(st).last() {
                 st.cfg.look.folders.insert(id.clone(), "Tools".into());

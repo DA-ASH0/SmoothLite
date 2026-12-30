@@ -4,6 +4,17 @@ A Windows 11 taskbar built on [Smooth 0.6.0](https://github.com/fursonek/smooth)
 
 > **Save your work first.** Manage process → End acts immediately and can lose unsaved work on other displays and virtual desktops.
 
+## Start folders in development
+
+Open a folder tile to see its apps. Use **← Pinned** to go back. Choose **Edit Start**, hold a tile for about half a second or focus it and press **F2**. Holding an unpinned app in All apps adds it to the draft.
+
+- Drag to a tile edge to reorder. Pause over the middle of another pinned app until the folder prompt appears, then release and name the folder. Drop on a folder to move into it.
+- To move out, drag an app to **← Pinned** or choose **Move out**. An empty folder disappears.
+- Without dragging, select a tile and choose **Move** to pick a destination and position. Use **New folder** on an app or **Rename** on a folder. Tab and the arrow keys move focus. Enter or Space activates a button.
+- **Undo** or Ctrl+Z reverses a draft change. **Done** saves the layout. **Cancel** discards the draft. Escape cancels a drag or naming step, goes back a level, then leaves editing. You can undo the last save while Start is still open.
+
+Start initially follows the dock. Saving a changed Start layout creates an independent pin list and leaves the dock alone. Import adds new Windows pins ahead of the existing Start list while keeping local order and folders.
+
 ## 0.6.10 · Calendar
 
 Month navigation stays in place across six full weeks. Select a day and scroll through its details without moving the calendar. Home uses the same layout where space permits.
@@ -100,7 +111,7 @@ Full Settings remains available while locked. Select a group in the sidebar to r
 - Right-click Start for Task Manager, Windows Settings, Power options and other Windows tools. Short displays group some commands under **Windows tools → Management**. Right-click network or volume for updates and SmoothLite settings. Right-click an app on the dock or in Start for **Pin to the bar** or **Unpin from the bar**, even when locked. Unlock for icon and layout changes.
 - Open **Quick controls → Background apps** for all available third-party tray icons, including icons hidden by earlier SmoothLite preferences. When enabled, **Win+B** focuses the first icon. Right-click for the app menu. Shift + right-click offers a confirmed end-process action for eligible owners.
 - **Features → Background apps → Refresh** asks apps to register again. Apps may withhold an icon or supply no image.
-- Open Start and click **Layout** to adjust width, height, columns, icon size, recent files or all apps. Search uses its own results layout. Import Windows pins if the OS supports export. Right-click an app → **Move to folder** to create or pick a collapsible category. Move the last app out to remove a folder.
+- Open Start and click **Layout** to adjust width, height, columns, icon size, recent files or all apps. Search uses its own results layout. Import Windows pins if the OS supports export. Right-click an app → **Move to folder** to create or pick a folder, then choose **Done**.
 - **System → About and updates → Check for updates** reads stable releases from this repository. Choosing **Update and restart** checks the release asset size, GitHub SHA-256 digest and version and starts the replacement. These checks do not provide a separate publisher signature. Automatic checks are disabled.
 
 ## Build and test

@@ -38,6 +38,8 @@ pub enum Ev {
     Move(isize, i32, i32),
     Leave(isize),
     Press(isize, Button, i32, i32),
+    StartTouch(isize, i32, i32),
+    TouchCancel,
     Release(isize, Button, i32, i32),
     /// The mouse was taken away in the middle of a drag.
     Lost,
@@ -77,12 +79,18 @@ pub enum Call {
 }
 
 thread_local! {
+    static START: Cell<Option<(isize, smooth_core::Rect)>> = const { Cell::new(None) };
+    static CONTACT: Cell<Option<(isize, u16)>> = const { Cell::new(None) };
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
     static TEXT_CURSOR: Cell<bool> = const { Cell::new(false) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
+}
+
+pub fn start_area(area: Option<(isize, smooth_core::Rect)>) {
+    START.set(area);
 }
 
 /// Observe only while a click could dismiss something. Do no hit testing or
@@ -174,6 +182,29 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         };
         let [shell, explorer, call] = IDS.get();
         match m {
+            // Consume only primary contacts beginning over Start. Let Windows
+            // promote every other pointer normally (notably independent Settings).
+            WM_POINTERDOWN if w.0 & (0x2000 << 16) != 0 && START.get().is_some_and(|(win, r)| win == me && r.contains(x as f32, y as f32)) => {
+                if CONTACT.replace(Some((me, w.0 as u16))).is_some() {
+                    push(Ev::TouchCancel);
+                }
+                push(Ev::StartTouch(me, x, y));
+            }
+            WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERCAPTURECHANGED if CONTACT.get() == Some((me, w.0 as u16)) => {
+                if m == WM_POINTERCAPTURECHANGED || w.0 & (0x8000 << 16) != 0 {
+                    CONTACT.set(None);
+                    push(Ev::TouchCancel);
+                } else if m == WM_POINTERUP {
+                    CONTACT.set(None);
+                    push(Ev::Release(me, Button::Left, x, y));
+                } else {
+                    push(Ev::Move(me, x, y));
+                }
+            }
+            WM_CANCELMODE if CONTACT.get().is_some_and(|(win, _)| win == me) => {
+                CONTACT.set(None);
+                push(Ev::TouchCancel);
+            }
             WM_MOUSEMOVE => {
                 if WATCHED.replace(me) != me {
                     let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
