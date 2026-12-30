@@ -672,6 +672,48 @@ impl Drop for Source {
 fn known_dir(id: &GUID) -> Option<PathBuf> {
     unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(take).filter(|p| !p.is_empty()).map(PathBuf::from) }
 }
+/// Fixed Windows destinations. Never execute a WinX shortcut or search PATH for an elevated command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowsTool {
+    Mobility, Events, Devices, Disks, Computer, PowerShell(bool), Tasks, Explorer, Search, Run,
+}
+
+impl WindowsTool {
+    fn command(self) -> (&'static str, &'static str, bool) {
+        use WindowsTool::*;
+        match self {
+            Mobility => ("mblctr.exe", "", false),
+            Events => ("eventvwr.exe", "", false),
+            Devices => ("control.exe", "/name Microsoft.DeviceManager", false),
+            Disks => ("diskmgmt.msc", "", false),
+            Computer => ("compmgmt.msc", "", false),
+            PowerShell(admin) => (r"WindowsPowerShell\v1.0\powershell.exe", "", admin),
+            Tasks => ("taskmgr.exe", "/0", false),
+            Explorer => ("explorer.exe", "shell:::{52205fd8-5dfb-447d-801a-d0b52f2e83e1}", false),
+            Search => ("explorer.exe", "shell:::{2559a1f8-21d7-11d4-bdaf-00c04f60b9f0}", false),
+            Run => ("explorer.exe", "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}", false),
+        }
+    }
+
+    pub fn launch(self) -> bool {
+        let (file, args, admin) = self.command();
+        let folder = if file == "explorer.exe" { &FOLDERID_Windows } else { &FOLDERID_System };
+        let Some(dir) = known_dir(folder) else { return false };
+        let path = dir.join(file);
+        path.is_file() && crate::util::run(&path.to_string_lossy(), args, admin)
+    }
+}
+
+#[test]
+fn only_explicit_admin_shell_elevates() {
+    use WindowsTool::*;
+    for tool in [Mobility, Events, Devices, Disks, Computer, PowerShell(false), Tasks, Explorer, Search, Run] {
+        assert!(!tool.command().2);
+    }
+    assert_eq!(PowerShell(true).command(), (PowerShell(false).command().0, "", true));
+    assert_ne!(Search.command(), Run.command());
+}
+
 fn steam_dirs() -> Vec<PathBuf> {
     steam_libs().into_iter().map(|l| l.join("steamapps")).filter(|d| d.is_dir()).take(8).collect()
 }

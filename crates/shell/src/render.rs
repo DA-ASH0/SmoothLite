@@ -440,18 +440,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-powershell" => What::Menu(Menu::StartApp(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe".into())),
         "menu-process" => What::Menu(Menu::Process("Notes".into(), Box::new(Menu::App("Notes".into())))),
         "menu-end" => What::Menu(Menu::ConfirmEnd("Notes".into(), st.process_windows("Notes"), Box::new(Menu::App("Notes".into())))),
-        "menu-explorer" => What::Menu(Menu::ConfirmExplorer),
+        "menu-explorer" => What::Menu(Menu::ConfirmExplorer(Island::Apps)),
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "windows-tools" => What::Menu(Menu::WindowsTools),
+        "management" => What::Menu(Menu::Management),
         "system-tools" | "system-tools-edit" => {
             st.cfg.bar.locked = name == "system-tools";
             What::Menu(Menu::SystemTools)
         }
-        "menu-tray-locked" => What::Menu(Menu::Tray(None, "Notes".into())),
+        "menu-tray-locked" => What::Menu(Menu::Tray(Some(42), "Notes".into())),
         "menu-quick" | "menu-quick-edit" => {
             st.cfg.bar.locked = name == "menu-quick";
             What::Menu(Menu::QuickSettings)
         }
-        "locked-bar" => What::Menu(Menu::EditBar(Island::Apps)),
+        "locked-bar" => What::Menu(Menu::SystemTools),
         "edit-bar" | "edit-style" | "edit-behaviour" | "edit-features" | "edit-system" => {
             st.cfg.bar.locked = false;
             What::Menu(match name {

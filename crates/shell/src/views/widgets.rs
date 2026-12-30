@@ -37,7 +37,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
-            Island::Memory | Island::Cpu => (360., rows_height(max, PAD * 2. + 30. + 98. + 32. + FOOT, APP_ROW, TOP)),
+            Island::Memory | Island::Cpu => (360., rows_height(max, PAD * 2. + 30. + 98. + 32., APP_ROW, TOP)),
             Island::Network => (360., (PAD * 2. + 30. + 2. * 94. + FOOT).min(max)),
             Island::Disk => (360., rows_height(max.min(580.), PAD * 2. + 30. + FOOT, DRIVE_ROW, st.stats.disks.len().max(1))),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
@@ -82,7 +82,6 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let memory = i == Island::Memory;
             let info = if !memory && st.cpu.len() >= 2 { format!("{} samples", st.cpu.len()) } else { String::new() };
             title(ui, &mut a, if memory { tr("Memory") } else { tr("Processor") }, &info);
-            shortcut(ui, &mut a, g::SPEED, "Task Manager", "taskmgr.exe");
             usage(ui, a.cut_top(88.), memory);
             a.cut_top(10.);
             let mut labels = a.cut_top(32.);
@@ -283,7 +282,7 @@ fn share(v: f32) -> String {
 }
 fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     let (st, c) = (ui.st, ui.c);
-    if ui.ctx.h - 90. < PAD * 2. + 30. + 98. + 32. + FOOT + TOP as f32 * APP_ROW {
+    if ui.ctx.h - 90. < PAD * 2. + 30. + 98. + 32. + TOP as f32 * APP_ROW {
         a.cut_right(12.);
     }
     for p in st.top.iter().take(TOP) {

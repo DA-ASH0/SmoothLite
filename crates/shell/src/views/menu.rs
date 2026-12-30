@@ -1,5 +1,6 @@
 //! Right-click menus.
 use super::settings::island_name;
+use smooth_platform::apps::WindowsTool;
 use smooth_platform::apps::{Destination, Origin, SteamTask};
 use crate::search;
 use crate::state::*;
@@ -29,11 +30,15 @@ pub enum FileFocus {
     FirstAction,
     Process,
     Edits,
+    Tools,
+    Management,
 }
 
 impl FileFocus {
     pub fn transition(old: &Menu, new: &Menu) -> Option<Self> {
         match (old, new) {
+            (Menu::WindowsTools, Menu::SystemTools) => Some(Self::Tools),
+            (Menu::Management, Menu::WindowsTools) => Some(Self::Management),
             (Menu::Process(..), Menu::AppActions(_) | Menu::App(_)) => Some(Self::Process),
             (Menu::AppEdits(_), Menu::AppActions(_)) => Some(Self::Edits),
             (Menu::AppActions(_), Menu::App(_) | Menu::StartApp(_)) => Some(Self::Actions),
@@ -48,7 +53,9 @@ impl FileFocus {
 
     pub fn matches(self, act: &Act) -> bool {
         matches!((self, act),
-            (Self::Process, Act::Tree(Menu::Process(..)))
+            (Self::Tools, Act::Tree(Menu::WindowsTools))
+            | (Self::Management, Act::Tree(Menu::Management))
+            | (Self::Process, Act::Tree(Menu::Process(..)))
             | (Self::Edits, Act::Tree(Menu::AppEdits(_)))
             | (Self::Actions, Act::Tree(Menu::AppActions(_)))
             | (Self::FirstAction, Act::Launch(_) | Act::NewWindow(_) | Act::Admin(_) | Act::BarLock(..) | Act::Pin(_) | Act::Unpin(_))
@@ -65,11 +72,12 @@ pub fn parent(m: &Menu) -> Option<Menu> {
         Menu::Branch(k, _) => Some(Menu::EditBar(*k)),
         Menu::Widgets(k) | Menu::TraySettings(k) => Some(Menu::Branch(*k, Section::Features)),
         Menu::WindowsTools => Some(Menu::SystemTools),
+        Menu::Management => Some(Menu::WindowsTools),
         Menu::AppActions(root) | Menu::AppFiles(root, _) => Some(*root.clone()),
         Menu::ManageFiles(root, from, _) => Some(Menu::AppFiles(root.clone(), *from)),
         Menu::Process(_, from) | Menu::AppEdits(from) => Some(*from.clone()),
         Menu::ConfirmEnd(id, _, from) | Menu::ConfirmRestart(id, _, from) => Some(Menu::Process(id.clone(), from.clone())),
-        Menu::ConfirmExplorer => Some(Menu::WindowsTools),
+        Menu::ConfirmExplorer(k) => Some(Menu::Branch(*k, Section::System)),
         Menu::ConfirmTray(pid, key) => Some(Menu::Tray(Some(*pid), key.clone())),
         _ => None,
     }
@@ -248,6 +256,11 @@ fn with_files(st: &State, root: &Menu, id: &str, mut rows: Vec<Option<Item>>) ->
     }
 }
 
+// Do nothing before taking focus or dismissing an adjacent panel for a menu with no actions.
+pub fn suppressed(st: &State, m: &Menu) -> bool {
+    st.cfg.bar.locked && matches!(m, Menu::Bar | Menu::EditBar(_) | Menu::Branch(..) | Menu::Widgets(_) | Menu::TraySettings(_) | Menu::Tray(None, _))
+}
+
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     items_for_page(st, monitor, m, 6)
 }
@@ -259,57 +272,68 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
     let adjust = |label: &str, f: Change| i(g::EDIT, label, Act::Adjust(f));
     let toggle = |label: &str, on: bool, f: Change| i(if on { g::CHECK } else { NONE }, &format!("{label}    {}", if on { "On" } else { "Off" }), Act::Adjust(f));
     match m {
-        Menu::SystemTools => {
-            let mut rows = vec![
-                i(g::SPEED, "Task Manager", Act::Url("taskmgr.exe".into())),
-                i(g::SETTINGS, "Control Panel", Act::Url("control.exe".into())),
-                i(g::SETTINGS, "Windows Settings", Act::Url("ms-settings:".into())),
-                i(g::WINDOW, "More Windows tools", Act::Tree(Menu::WindowsTools)),
-                None,
+        Menu::SystemTools | Menu::WindowsTools | Menu::Management => {
+            use WindowsTool::*;
+            let tool = |glyph, label, cmd| i(glyph, label, Act::WindowsTool(cmd));
+            let settings = |glyph, label, uri: &str| i(glyph, label, Act::Url(uri.into()));
+            let management = [
+                tool(g::WINDOW, "Device Manager", Devices),
+                settings(g::GLOBE, "Network connections", "ms-settings:network"),
+                tool(g::WINDOW, "Disk Management", Disks),
+                tool(g::WINDOW, "Computer Management", Computer),
             ];
+            if matches!(m, Menu::Management) {
+                let mut rows = vec![i(g::BACK, "Management", Act::Tree(Menu::WindowsTools)), None];
+                rows.extend(management);
+                return rows;
+            }
+            let mut rows = vec![];
+            if matches!(m, Menu::WindowsTools) {
+                rows.extend([i(g::BACK, "Windows tools", Act::Tree(Menu::SystemTools)), None]);
+            }
+            rows.push(settings(g::APPS, "Installed apps", "ms-settings:appsfeatures"));
+            if st.battery.is_some() {
+                rows.push(tool(g::WINDOW, "Mobility Center", Mobility));
+            }
+            rows.extend([
+                settings(g::POWER, "Power options", "ms-settings:powersleep"),
+                tool(g::CLOCK, "Event Viewer", Events),
+                settings(g::SETTINGS, "System", "ms-settings:about"),
+            ]);
+            if matches!(m, Menu::WindowsTools) {
+                rows.push(i(g::WINDOW, "Management", Act::Tree(Menu::Management)));
+            } else {
+                rows.extend(management);
+            }
+            rows.extend([
+                tool(g::WINDOW, "Windows PowerShell", PowerShell(false)),
+                tool(g::SHIELD, "Windows PowerShell (Admin)", PowerShell(true)),
+            ]);
+            if matches!(m, Menu::WindowsTools) { return rows; }
+            rows.extend([
+                None,
+                tool(g::SPEED, "Task Manager", Tasks),
+                settings(g::SETTINGS, "Windows Settings", "ms-settings:"),
+                tool(g::FOLDER, "File Explorer", Explorer),
+                tool(g::SEARCH, "Search", Search),
+                tool(g::KEYBOARD, "Run", Run),
+                None,
+                i(g::WINDOW, "Desktop", Act::ShowDesktop),
+                None,
+            ]);
             if st.cfg.bar.locked {
                 rows.push(i(UNLOCK, "Unlock taskbar", Act::BarLock(false, Island::Apps)));
             } else {
                 rows.push(i(g::EDIT, "Edit taskbar", Act::Tree(Menu::EditBar(Island::Apps))));
                 rows.push(i(g::LOCK, "Lock taskbar", Act::BarLock(true, Island::Apps)));
             }
-            rows.extend([
-                i(g::SETTINGS, "SmoothLite settings", Act::Open(What::Settings(Page::General))),
-                i(g::REFRESH, "Check for updates", Act::Open(What::Update)),
-                None,
-                i(g::POWER, "Power and sign out", menu(Menu::Power)),
-            ]);
             rows
         }
-        Menu::WindowsTools => {
-            let link = |gl, label, path: &str| i(gl, label, Act::Url(path.into()));
-            vec![
-                i(g::BACK, "Windows tools", Act::Tree(Menu::SystemTools)),
-                None,
-                link(g::FOLDER, "File Explorer", "explorer.exe"),
-                link(g::WINDOW, "Windows Terminal", "wt.exe"),
-                link(g::APPS, "Installed apps", "ms-settings:appsfeatures"),
-                link(g::WINDOW, "Device Manager", "devmgmt.msc"),
-                link(g::GLOBE, "Network connections", "ms-settings:network"),
-                link(g::WINDOW, "Display settings", "ms-settings:display"),
-                link(g::POWER, "Power options", "ms-settings:powersleep"),
-                None,
-                i(g::RESTART, "Restart Explorer…", Act::Tree(Menu::ConfirmExplorer)),
-            ]
-        }
-        Menu::QuickSettings => {
-            let mut rows = vec![i(g::REFRESH, "Check for updates", Act::Open(What::QuickUpdate)), None];
-            rows.extend(items(st, monitor, &Menu::EditBar(Island::Status)));
-            rows
-        }
-        Menu::EditBar(_) | Menu::Branch(..) | Menu::Widgets(_) | Menu::TraySettings(_) if st.cfg.bar.locked => {
-            vec![
-                i(g::SPEED, "Task Manager", Act::Url("taskmgr.exe".into())),
-                i(g::SETTINGS, "SmoothLite settings", Act::Open(What::Settings(Page::General))),
-                None,
-                i(g::CLOSE, "Quit SmoothLite", Act::Quit),
-            ]
-        }
+        Menu::QuickSettings => vec![
+            i(g::REFRESH, "Check for updates", Act::Open(What::QuickUpdate)),
+            i(g::SETTINGS, "SmoothLite settings", Act::Open(What::Settings(Page::General))),
+        ],
+        _ if suppressed(st, m) => vec![],
         Menu::EditBar(k) => {
             let mut rows = vec![i(QUESTION, island_name(*k), Act::None)];
             for group in Section::ALL {
@@ -472,14 +496,10 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
                 }
                 Section::System => {
                     rows.extend([
-                        i(g::SETTINGS, "SmoothLite settings", Act::Open(What::Settings(Page::General))),
                         i(g::SHIELD, "Privacy", Act::Open(What::Settings(Page::Privacy))),
-                        i(g::REFRESH, "Check for updates", Act::Open(What::Update)),
-                        None,
-                        i(g::SPEED, "Task Manager", Act::Url("taskmgr.exe".into())),
                         i(g::SETTINGS, "Windows Settings", Act::Url("ms-settings:".into())),
                         None,
-                        i(g::CLOSE, "Quit SmoothLite", Act::Quit),
+                        i(g::RESTART, "Restart Explorer…", Act::Tree(Menu::ConfirmExplorer(k))),
                     ]);
                 }
             }
@@ -684,7 +704,7 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
             i(g::CLOSE, "Cancel", Act::None),
             bad(g::STOP, "End process", Act::EndProcess(*pid, key.clone())),
         ],
-        Menu::ConfirmExplorer => vec![
+        Menu::ConfirmExplorer(_) => vec![
             i(QUESTION, "Restart Windows Explorer?", Act::None),
             i(QUESTION, "File transfers may be interrupted.", Act::None),
             None, i(g::CLOSE, "Cancel", Act::None), bad(g::RESTART, "Restart Explorer", Act::RestartExplorer)
@@ -779,7 +799,7 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
         Menu::Tray(pid, key) => {
             let (glyph, label) = if super::quick::pinned(&st.cfg, key) { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
             let mut rows = if st.cfg.bar.locked {
-                vec![i(g::SETTINGS, "SmoothLite settings", Act::Open(What::Settings(Page::General)))]
+                vec![]
             } else {
                 vec![i(glyph, label, super::quick::toggle_pin(key.clone())), i(g::EDIT, "Edit tray", Act::Tree(Menu::TraySettings(Island::Tray)))]
             };
@@ -837,6 +857,17 @@ fn layout_rows(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
     // Back, two page controls, pin management, picker and result status.
     let capacity = (((available - 2. * GAP) / 26.).floor() as usize).saturating_sub(6).clamp(1, 6);
     let mut rows = items_for_page(st, ctx.monitor, m, capacity);
+    // Keep Task Manager and unlocking on the root even when the full Win+X list cannot fit.
+    if matches!(m, Menu::SystemTools) && rows.iter().flatten().count() as f32 * 26. + 3. * GAP > available {
+        let first_group = rows.iter().position(Option::is_none).unwrap();
+        rows.splice(..first_group, [Some(Item {
+            glyph: g::WINDOW, label: "Windows tools".into(), act: Act::Tree(Menu::WindowsTools), bad: false, detail: None,
+        })]);
+        if rows.iter().flatten().count() as f32 * 24. + 3. * GAP > available {
+            // Lock is also available on the Edit taskbar page.
+            rows.retain(|row| !matches!(row, Some(Item { act: Act::BarLock(true, _), .. })));
+        }
+    }
     if matches!(m, Menu::AppActions(_)) && rows.iter().flatten().count() as f32 * 26. + rows.iter().filter(|r| r.is_none()).count() as f32 * GAP > available {
         if let Some(at) = rows.iter().position(taskbar_edit) {
             rows.retain(|row| !taskbar_edit(row));
@@ -884,7 +915,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let minimum = match m {
         Menu::AppFiles(..) => 210.,
         Menu::App(_) | Menu::StartApp(_) | Menu::AppActions(_) | Menu::AppEdits(_) => 182.,
-        Menu::QuickSettings | Menu::EditBar(_) | Menu::Branch(..) | Menu::TraySettings(_) | Menu::Widgets(_) | Menu::SystemTools | Menu::WindowsTools => 208.,
+        Menu::QuickSettings | Menu::EditBar(_) | Menu::Branch(..) | Menu::TraySettings(_) | Menu::Widgets(_) | Menu::SystemTools | Menu::WindowsTools | Menu::Management => 208.,
         _ => 120.,
     };
     let w = w.fold(minimum, f32::max).min(320.0);
@@ -1047,7 +1078,7 @@ mod editor_tests {
             st.cfg.bar.edge = edge;
             let depth = crate::layout::strip(&st);
             let y = if edge == Edge::Top { 1. } else { ctx.h - 1. };
-            for menu in [&root, &actions, &edits, &process, &Menu::SystemTools, &Menu::QuickSettings] {
+            for menu in [&root, &actions, &edits, &process, &Menu::SystemTools, &Menu::WindowsTools, &Menu::Management, &Menu::QuickSettings] {
                 let dimensions = size(&st, &sh, ctx, menu);
                 let r = crate::layout::at(&st, ctx, 798., y, dimensions);
                 assert!(r.x >= 8. && r.right() <= ctx.w - 8. && r.y >= 8. && r.bottom() <= ctx.h - 8., "{menu:?} {r:?}");
@@ -1294,7 +1325,7 @@ mod editor_tests {
         st.wins[1].pid = 99;
         assert_ne!(st.process_windows(id), *snapshot);
         assert!(!items(&st, 1, &root).iter().flatten().any(|i| matches!(i.act, Act::Tree(Menu::ConfirmRestart(..)))));
-        for m in [Menu::ConfirmRestart(id.clone(), snapshot.clone(), from.clone()), Menu::ConfirmEnd(id.clone(), snapshot.clone(), from.clone()), Menu::ConfirmExplorer, Menu::ConfirmTray(42, "Demo".into())] {
+        for m in [Menu::ConfirmRestart(id.clone(), snapshot.clone(), from.clone()), Menu::ConfirmEnd(id.clone(), snapshot.clone(), from.clone()), Menu::ConfirmExplorer(Island::Apps), Menu::ConfirmTray(42, "Demo".into())] {
             let rows = items(&st, 1, &m);
             assert!(matches!(rows.iter().flatten().find(|i| i.glyph != QUESTION).unwrap().act, Act::None));
             assert!(parent(&m).is_some());
@@ -1306,19 +1337,52 @@ mod editor_tests {
         assert!(!Config::parse("[bar]\nlocked = false").bar.locked);
     }
     #[test]
-    fn quick_settings_adds_only_a_manual_check_before_the_status_menu() {
+    fn quick_has_only_update_and_settings_and_empty_menus_never_open() {
         let mut st = state();
         for locked in [true, false] {
             st.cfg.bar.locked = locked;
             let rows = items(&st, 1, &Menu::QuickSettings);
-            let status = items(&st, 1, &Menu::EditBar(Island::Status));
-            let check = rows[0].as_ref().unwrap();
-            assert_eq!(check.label, "Check for updates");
-            assert!(matches!(check.act, Act::Open(What::QuickUpdate)));
-            assert!(rows[1].is_none());
-            assert!(!status.iter().flatten().any(|i| matches!(i.act, Act::Open(What::Update | What::QuickUpdate))));
-            let label = |row: &Option<Item>| row.as_ref().map(|i| i.label.clone());
-            assert!(rows[2..].iter().map(label).eq(status.iter().map(label)));
+            assert_eq!(rows.len(), 2);
+            assert!(matches!(rows[0].as_ref().unwrap().act, Act::Open(What::QuickUpdate)));
+            assert!(matches!(rows[1].as_ref().unwrap().act, Act::Open(What::Settings(Page::General))));
+            for menu in [Menu::Bar, Menu::EditBar(Island::Status), Menu::Tray(None, "Demo".into()), Menu::Branch(Island::Apps, Section::System)] {
+                let rows = items(&st, 1, &menu);
+                assert_eq!(suppressed(&st, &menu), locked);
+                assert_eq!(rows.is_empty(), locked);
+                assert!(!rows.iter().flatten().any(|i| matches!(i.act, Act::Quit | Act::WindowsTool(WindowsTool::Tasks) | Act::Open(What::Settings(Page::General) | What::Update))));
+            }
+            assert!(!suppressed(&st, &Menu::Tray(Some(42), "Demo".into())));
+        }
+    }
+    #[test]
+    fn start_tools_preserve_destinations_at_both_heights() {
+        let mut st = state();
+        st.battery = Some(smooth_platform::power::Battery { percent: 73, charging: false, plugged: false, saver: false, minutes: None });
+        for locked in [true, false] {
+            st.cfg.bar.locked = locked;
+            let mut ctx = Ctx { apps: 8, monitor: 1, w: 800., h: 900. };
+            let full = layout_rows(&st, ctx, &Menu::SystemTools);
+            let labels = |rows: &[Option<Item>]| rows.iter().flatten().filter(|i| !matches!(i.act, Act::Tree(_) | Act::BarLock(..))).map(|i| i.label.clone()).collect::<Vec<_>>();
+            let mut expected = labels(&full);
+            assert_eq!(expected.len(), 17);
+            assert!(full.iter().flatten().all(|i| matches!(&i.act, Act::WindowsTool(_) | Act::Url(_) | Act::ShowDesktop | Act::BarLock(..) | Act::Tree(Menu::EditBar(_)))));
+            assert!(full.iter().flatten().any(|i| matches!(&i.act, Act::Url(u) if u == "ms-settings:powersleep")));
+            ctx.h = 350.;
+            let mut compact = Vec::new();
+            for menu in [Menu::SystemTools, Menu::WindowsTools, Menu::Management] {
+                let rows = layout_rows(&st, ctx, &menu);
+                let height: f32 = rows.iter().map(|r| if r.is_some() { row_height(&st, ctx, &rows) } else { GAP }).sum();
+                assert!(height <= ctx.h - crate::layout::strip(&st) - 25.9, "{menu:?} {height}");
+                assert_eq!(rows.iter().flatten().any(|i| matches!(i.act, Act::WindowsTool(WindowsTool::Tasks))), menu == Menu::SystemTools);
+                if let Some(back) = parent(&menu) {
+                    let focus = FileFocus::transition(&menu, &back).unwrap();
+                    assert!(layout_rows(&st, ctx, &back).iter().flatten().any(|i| focus.matches(&i.act)));
+                }
+                compact.extend(labels(&rows));
+            }
+            compact.sort();
+            expected.sort();
+            assert_eq!(compact, expected);
         }
     }
     #[test]

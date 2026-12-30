@@ -87,6 +87,7 @@ impl App {
                 }
             }
             Act::Open(What::Menu(m)) => {
+                if crate::views::menu::suppressed(&self.st, &m) { return; }
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
                     self.close(false);
@@ -451,6 +452,20 @@ impl App {
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
+            }
+            Act::WindowsTool(tool) => {
+                self.expect();
+                self.close(false);
+                let link = self.link.clone();
+                util::thread("Windows tool", move || {
+                    if !tool.launch() {
+                        link.send(jobs::Msg::ActionFailed(if matches!(tool, apps::WindowsTool::PowerShell(true)) {
+                            "Administrator launch cancelled or unavailable."
+                        } else {
+                            "Windows could not open this tool."
+                        }));
+                    }
+                });
             }
             Act::Url(u) => {
                 self.expect();

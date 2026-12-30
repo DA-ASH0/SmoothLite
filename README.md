@@ -49,7 +49,7 @@ Full Settings remains available while locked. Select a group in the sidebar to r
 
 - Click the clock for a month with appointments, independent of the media pill.
 - Click network or sound to open Quick controls. Select the volume mixer to adjust individual apps.
-- Right-click Start for Task Manager, Control Panel, other Windows tools, power and updates. While unlocked, right-click an app for pinning and icon controls.
+- Right-click Start for Task Manager, Windows Settings, Power options and other Windows tools. Short displays group some commands under **Windows tools → Management**. Right-click network or volume for updates and SmoothLite settings. While unlocked, right-click an app for pinning and icon controls.
 - The tray arrow counts distinct owner processes among overflow icons, not every background process. Click it for a five-column grid. While unlocked, Shift + right-click an icon to pin or unpin it. The upgrade moves automatic pins to the flyout when the previous limit was Max. Explicit pins stay. Use **Features > System tray** to restore automatic pinning.
 - **Manage tray icons** lists registered third-party icons including hidden or missing images. **Refresh icons** asks running apps to register again. On opening or refreshing this view, a local check for process names starting with iCloud helps distinguish a running helper from an icon. No process list is saved. Some apps never publish a tray icon.
 - Open Start and click **Layout** to adjust width, height, columns, icon size, recent files or all apps. Search uses its own results layout. Import Windows pins if the OS supports export. Right-click an app → **Move to folder** to create or pick a collapsible category. Move the last app out to remove a folder.

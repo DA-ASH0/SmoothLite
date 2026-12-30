@@ -1877,6 +1877,7 @@ impl App {
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        if matches!(&what, What::Menu(m) if crate::views::menu::suppressed(&self.st, m)) { return; }
         self.menu_focus = None;
         self.clear_tray_menu();
         self.shown.tip = None;

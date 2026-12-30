@@ -2,6 +2,16 @@
 
 ## 0.6.8 development
 
+### Start and context menus
+
+Right-click Start for the three Win+X shortcut groups, followed by taskbar locking and editing. Power options goes to the Windows power settings page. Session commands stay in their existing panels. Task Manager is a built-in shortcut only here. Ordinary app search and Windows keyboard shortcuts remain available.
+
+The stock Control Panel link resolves to Windows Settings. Use fixed destinations and the stock Windows PowerShell pair, with explicit elevation only for Admin. Explorer may substitute Terminal on some systems. Show Mobility Center when battery data is available. These are equivalents, not a live copy of Explorer’s menu. Keep the confirmed Restart Explorer command under the unlocked editor’s System section.
+
+Quick’s context menu offers Check for updates first for keyboard continuity, then SmoothLite settings. Locked surfaces without applicable actions leave focus alone. App menus, tray owner actions and widget controls retain their own commands. Quit remains in Settings.
+
+Synthetic review on 246ee5a plus these changes covered system-tools, system-tools-edit, windows-tools and management at full or constrained height, including 150% light mode. At 800 × 350 logical pixels the grouped pages keep Task Manager and unlocking on the root. Both menu-quick states match. CPU and Memory reclaim the footer space. Retest real Windows launches, consent cancellation, focus, screen readers and mixed-DPI anchoring separately.
+
 ### Steam shortcuts and Excel history
 
 AppsFolder can return ERROR_NOT_FOUND for the argument string of the plain Steam client. For a target matching the verified client and protocol registration, read the typed property directly. Accept only a successful VT_EMPTY or a valid empty VT_LPWSTR. Errors, unsupported types, null strings, game IDs and nonempty arguments never qualify. Keep the existing selection-time registration check.

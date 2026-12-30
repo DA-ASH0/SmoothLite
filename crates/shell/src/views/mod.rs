@@ -76,7 +76,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(Menu::ConfirmEnd(id, ..)) => format!("End {}? All windows close. Unsaved work may be lost.", st.app_name(id)),
         What::Menu(Menu::ConfirmRestart(id, ..)) => format!("Restart {}? Close all windows and reopen on exit.", st.app_name(id)),
-        What::Menu(Menu::ConfirmExplorer) => "Restart Windows Explorer? File transfers may be interrupted.".into(),
+        What::Menu(Menu::ConfirmExplorer(_)) => "Restart Windows Explorer? File transfers may be interrupted.".into(),
         What::Menu(Menu::ConfirmTray(pid, _)) => format!("End tray process {pid}? Unsaved work may be lost."),
         What::Menu(Menu::StartApp(id) | Menu::App(id) | Menu::Process(id, _)) => st.app_name(id),
         What::Menu(_) => tr("Menu").into(),
