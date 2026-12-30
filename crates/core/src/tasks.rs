@@ -148,7 +148,7 @@ pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)]) -> V
             None => exe,
         };
         let id = id.to_string();
-        if !out.contains(&id) {
+        if !out.iter().any(|existing| existing == &id || id.contains(":\\") && existing.eq_ignore_ascii_case(&id)) {
             out.push(id);
         }
     }
@@ -245,6 +245,24 @@ mod tests {
         assert_eq!(good, s(&["Edge", "Steam", "Vpn", "Gone", r"C:\other.exe", r"D:\only.exe"]));
         assert_eq!(mend(&good, &shortcuts, &apps), good);
         assert_eq!(mend(&pins, &shortcuts, &[]), pins, "before the apps are known");
+    }
+    #[test]
+    fn fallback_pin_survives_case_changes_catalog_refresh_and_unpin() {
+        let path = r"C:\Demo\Firefox.exe";
+        let pins = s(&["A", path, "B", r"c:\demo\firefox.EXE"]);
+        assert_eq!(mend(&pins, &[], &[]), s(&["A", path, "B"]));
+        let apps = [("Browser", path)];
+        let pins = mend(&pins, &[], &apps);
+        assert_eq!(pins, s(&["A", "Browser", "B"]));
+        let mut order = s(&["A", path, "B"]);
+        let windows = [(1, "Browser".into()), (2, "Browser".into())];
+        let tasks = arrange(&mut order, &pins, &windows, &[]);
+        assert_eq!(tasks.len(), 3);
+        assert!(tasks[1].pinned);
+        assert_eq!(tasks[1].windows, [1, 2]);
+        let rest = s(&["A", "B"]);
+        assert!(!arrange(&mut order, &rest, &windows, &[])[1].pinned);
+        assert_eq!(ids(&arrange(&mut order, &rest, &[], &[])), "AB");
     }
     #[test]
     fn profiles_of_a_browser_stay_apart() {

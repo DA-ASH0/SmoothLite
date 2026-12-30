@@ -912,7 +912,6 @@ impl Page {
 }
 
 pub struct Surface {
-    split: Option<[Glass; 2]>,
     pub what: What,
     key: views::Key,
     /// The list under the chrome changed since anyone asked: places have new numbers.
@@ -973,7 +972,7 @@ impl Surface {
         }
         glass.style(style, &finish(cx.st, what))?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { split: None, what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass, what)?, glass, old: vec![], rect: r };
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass, what)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
@@ -985,38 +984,9 @@ impl Surface {
     pub fn start_tab(&mut self, cx: &Cx, menu: Option<Rect>, delay: Duration) -> Result<()> {
         self.page.tab(cx, self.rect, menu, delay)?;
         // The rim and its shadow would otherwise run straight through the join.
-        self.split.as_ref().map_or(&self.glass, |pair| &pair[0]).outline(menu.is_none())
+        self.glass.outline(menu.is_none())
     }
 
-    pub fn dock(&mut self, cx: &Cx, style: &GlassStyle, overlay: (f32, f32)) -> Result<()> {
-        let halves = views::bar::halves(cx.st, cx.ctx, self.rect);
-        if !matches!(self.what, What::Island(smooth_core::config::Island::Apps)) || halves.is_none() {
-            if let Some(pair) = self.split.take() {
-                for g in pair {
-                    self.glass.root.Children()?.Remove(&g.root)?;
-                }
-                self.glass.backing(true)?;
-            }
-            return Ok(());
-        }
-        let rects = halves.unwrap();
-        let fresh = self.split.is_none();
-        if fresh {
-            let pair = [Glass::new(cx.gfx, overlay)?, Glass::new(cx.gfx, overlay)?];
-            for g in &pair {
-                g.style(style, &finish(cx.st, &self.what))?;
-                g.set_anchor(self.glass.anchor().0, self.glass.anchor().1)?;
-                g.show()?;
-                self.glass.root.Children()?.InsertAtBottom(&g.root)?;
-            }
-            self.glass.backing(false)?;
-            self.split = Some(pair);
-        }
-        for (g, r) in self.split.as_ref().unwrap().iter().zip(rects) {
-            g.move_to(self.shape(cx, r), if fresh { None } else { cx.motion.follow() })?;
-        }
-        Ok(())
-    }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
         let key = views::key(cx.st, what);
@@ -1069,11 +1039,6 @@ impl Surface {
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
         self.glass.style(style, &finish(cx.st, &self.what))?;
-        if let Some(pair) = &self.split {
-            for g in pair {
-                g.style(style, &finish(cx.st, &self.what))?;
-            }
-        }
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }

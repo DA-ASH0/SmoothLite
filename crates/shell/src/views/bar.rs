@@ -13,7 +13,6 @@ use smooth_core::{rect, Rect};
 
 pub const H: f32 = 50.0;
 pub const PILL_H: f32 = 46.0;
-pub const SPLIT_GAP: f32 = 8.0;
 pub fn height(st: &State) -> f32 {
     if st.cfg.look.compact_bar {
         40.
@@ -28,30 +27,14 @@ pub fn slot(st: &State) -> f32 {
         48.
     }
 }
-/// Width of the first background, with room on both sides of the icons.
-pub fn shortcut_width(st: &State, ctx: Ctx) -> Option<f32> {
-    if st.cfg.look.dock != smooth_core::config::Dock::Split {
-        return None;
-    }
-    let tasks = st.tasks_on(ctx.monitor);
-    split_at(st, ctx, &tasks)
-}
-
-fn split_at(st: &State, ctx: Ctx, tasks: &[smooth_core::tasks::Task]) -> Option<f32> {
-    if st.cfg.look.dock != smooth_core::config::Dock::Split {
-        return None;
-    }
-    let pins = tasks.iter().take(ctx.apps).take_while(|t| t.pinned).count();
-    (pins < tasks.len()).then_some(10. + slot(st) * (1 + pins) as f32)
+/// Start and overflow do not count as app groups.
+pub fn divider(st: &State, visible: &[smooth_core::tasks::Task]) -> Option<usize> {
+    let n = visible.iter().take_while(|task| task.pinned).count();
+    (st.cfg.look.dock == smooth_core::config::Dock::Split && n > 0 && n < visible.len()).then_some(n)
 }
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 
-pub fn halves(st: &State, ctx: Ctx, dock: Rect) -> Option<[Rect; 2]> {
-    let pins = shortcut_width(st, ctx)?;
-    let next = pins + SPLIT_GAP;
-    (dock.w > next).then(|| [rect(dock.x, dock.y, pins, dock.h), rect(dock.x + next, dock.y, dock.w - next, dock.h)])
-}
 /// The picture of a screenshot in the pill.
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
@@ -554,7 +537,6 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let icon = st.cfg.bar.icon_size;
     let step = slot(st);
     let tasks = st.tasks_on(ctx.monitor);
-    let split = split_at(st, ctx, &tasks);
     f.gap(5.0);
     f.add(step, |ui, r| {
         let a = r.inset(2., 3.);
@@ -564,11 +546,12 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         s.pic = Some(START.into());
     });
     let n = tasks.len().min(ctx.apps);
-    for t in &tasks[..n] {
-        if split == Some(f.x + 5.) {
-            f.gap(10. + SPLIT_GAP);
-        }
+    let boundary = divider(st, &tasks[..n]);
+    for (index, t) in tasks[..n].iter().enumerate() {
         f.add(step, |ui, r| {
+            if boundary == Some(index) {
+                ui.p.fill(rect(r.x, r.cy() - 11., 1., 22.), 0., c.text.alpha(0.42));
+            }
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
@@ -586,7 +569,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 "Running"
             };
             if on || alert {
-                ui.p.fill(r.inset(2., 3.), 13., if alert { c.warn } else { c.accent }.alpha(0.18));
+                // Give the rule breathing room without shrinking the hit target.
+                let adjacent = boundary == Some(index) || boundary == Some(index + 1);
+                ui.p.fill(r.inset(if adjacent { 4. } else { 2. }, 3.), 13., if alert { c.warn } else { c.accent }.alpha(0.18));
             }
             let s = ui.spot(r.inset(2., 3.), &format!("{name}{open}, {status}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
@@ -634,9 +619,6 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     }
     if n < tasks.len() {
-        if split == Some(f.x + 5.) {
-            f.gap(10. + SPLIT_GAP);
-        }
         f.add(step, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });

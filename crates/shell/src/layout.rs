@@ -35,15 +35,10 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len();
     let step = bar::slot(st);
-    let split = st.cfg.look.dock == smooth_core::config::Dock::Split;
-    let windows = tasks.iter().any(|task| !task.pinned);
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + gap).sum();
         let (least, room) = (10.0 + step, ctx.w - MARGIN * 2.0 - others);
         ctx.apps = fit_apps(n, step, least, room);
-        if split && (windows || ctx.apps < n) {
-            ctx.apps = fit_apps(n, step, least + 10. + bar::SPLIT_GAP, room);
-        }
         if ctx.apps >= n.min(4) && room >= least {
             break;
         }
@@ -230,41 +225,45 @@ mod tests {
                 for edge in [Edge::Bottom, Edge::Top] {
                     st.cfg.bar.edge = edge;
                     let bar = islands(&st, &sh, &mut ctx, None)[0].1;
-                    let [pins, apps] = bar::halves(&st, ctx, bar).unwrap();
-                    assert_eq!(pins.right() + bar::SPLIT_GAP, apps.x);
-                    assert_eq!(apps.right(), bar.right());
-                    assert_eq!(pins.h, if compact { 40. } else { 50. });
+                    assert_eq!(bar::divider(&st, &st.tasks_on(ctx.monitor)[..ctx.apps]), Some(3));
+                    assert_eq!(bar.w, 10. + bar::slot(&st) * (1 + ctx.apps + usize::from(ctx.apps < st.tasks.len())) as f32);
+                    assert_eq!(bar.h, if compact { 40. } else { 50. });
                     assert_eq!(strip(&st), if compact { 58. } else { 62. });
                     assert!(strip(&st) >= MARGIN + bar::PILL_H);
                     assert!(bar.x >= MARGIN && bar.right() <= width - MARGIN);
                     assert_eq!(ctx.apps < 12, width == 380.);
-                    let menu = start(&st, ctx, pins, (640., 680.));
+                    let menu = start(&st, ctx, bar, (640., 680.));
                     assert_eq!(menu.cx(), width / 2.);
                     for &join in StartJoin::ALL {
                         st.cfg.look.start_join = join;
                         let tab = crate::views::dock::Join::new(&st, ctx, bar, menu);
-                        assert_eq!(tab.pivot, (pins.x + 5. + bar::slot(&st) / 2., pins.cy()));
+                        assert_eq!(tab.pivot, (bar.x + 5. + bar::slot(&st) / 2., bar.cy()));
                         assert!(tab.lip.0 >= menu.x && tab.lip.1 <= menu.right());
-                        assert_eq!(tab.foot.1 == pins.right(), join == StartJoin::Full);
+                        assert_eq!(tab.foot.1 == bar.right(), join == StartJoin::Full);
                         assert_eq!(tab.lip.2 < tab.foot.2, edge == Edge::Bottom);
-                        for k in [1., 1.25, 2.] {
+                        for k in [1., 1.25, 1.5, 2.] {
                             let mut rows = vec![];
                             tab.input_rows(k, &mut rows);
                             assert!(!rows.is_empty());
                             assert!(rows.windows(2).all(|pair| pair[0].3 == pair[1].1));
                             let foot = if edge == Edge::Bottom { rows.last() } else { rows.first() }.unwrap();
-                            assert_eq!(foot.0, (tab.foot.0 * k).round() as i32);
-                            assert_eq!(foot.2, (tab.foot.1 * k).round() as i32);
-                            assert!(foot.2 < (apps.x * k) as i32);
+                            // The last raster row samples the curve half a pixel before its endpoint.
+                            for (actual, end) in [(foot.0, tab.foot.0), (foot.2, tab.foot.1)] {
+                                assert!((actual - (end * k).round() as i32).abs() <= 1);
+                            }
                             assert!(rows.iter().all(|&(l, t, r, b, _)| l < r && t < b));
                         }
                     }
                 }
             }
         }
+        let sorted = st.tasks_on(ctx.monitor);
+        for one_group in [&sorted[..0], &sorted[..3], &sorted[3..]] {
+            assert_eq!(bar::divider(&st, one_group), None);
+        }
         for dock in [Dock::Quiet, Dock::Balanced] {
             st.cfg.look.dock = dock;
-            assert!(bar::shortcut_width(&st, ctx).is_none());
+            assert!(bar::divider(&st, &sorted).is_none());
             assert_eq!(st.tasks_on(ctx.monitor), st.tasks);
         }
     }

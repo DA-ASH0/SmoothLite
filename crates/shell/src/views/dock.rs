@@ -18,6 +18,7 @@ pub struct Join {
     panel: Color,
     radius: f32,
     bend: f32,
+    mark_start: bool,
 }
 
 #[test]
@@ -39,12 +40,12 @@ fn dock_inherits_glass_and_keeps_custom_opacity_at_the_join() {
 }
 
 impl Join {
-    pub fn new(st: &State, ctx: Ctx, dock: Rect, menu: Rect) -> Self {
+    pub fn new(st: &State, _ctx: Ctx, dock: Rect, menu: Rect) -> Self {
         let bottom = st.cfg.bar.edge == Edge::Bottom;
         let x = dock.x + 5. + super::bar::slot(st) / 2.;
         let y = if bottom { menu.bottom() } else { menu.y };
         let end = dock.cy();
-        let w = super::bar::halves(st, ctx, dock).map_or(dock.w, |pair| pair[0].w);
+        let w = dock.w;
         let (width, flare, bend) = match st.cfg.look.start_join {
             StartJoin::Full => (w, 16., 0.35),
             StartJoin::Petals => (super::bar::slot(st) + 10., 13., 0.4),
@@ -73,7 +74,8 @@ impl Join {
         } else {
             (st.pal.tint.0, pal.tint.1)
         };
-        Self { area, pill, pivot: (x, end), lip: (l, r, y), foot: (a, b, end), bend, color, panel, radius }
+        let mark_start = st.cfg.look.dock != smooth_core::config::Dock::Split;
+        Self { area, pill, mark_start, pivot: (x, end), lip: (l, r, y), foot: (a, b, end), bend, color, panel, radius }
     }
 
     /// Rasterise the same cubic sides as Painter::bridge at pixel centres.
@@ -108,7 +110,7 @@ impl Join {
     pub fn paint(&self, p: &Painter) {
         // Follow the existing glass edge instead of stacking translucent fills.
         p.bridge(self.lip, self.foot, self.bend, self.pill, self.radius, (self.panel, self.color));
-        if self.foot.1 - self.foot.0 > 80. {
+        if self.mark_start && self.foot.1 - self.foot.0 > 80. {
             let ink = if self.color.r < 0.5 { Color::WHITE } else { Color::BLACK };
             p.fill(rect(self.pivot.0 * 2. - self.pill.x - 5., self.pivot.1 - 11., 1., 22.), 0., ink.alpha(0.2));
         }

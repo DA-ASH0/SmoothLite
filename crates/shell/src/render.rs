@@ -81,6 +81,17 @@ pub fn run(args: &[String]) -> Result<()> {
             StartJoin::Full
         };
         st.cfg.look.actions_first = has("actions");
+        if has("browser") {
+            let id = r"C:\Demo\Firefox.exe".to_string();
+            st.tasks.truncate(3);
+            st.taskbar_pins.truncate(3);
+            st.active = 101;
+            st.owner.insert(st.active, id.clone());
+            st.wins.push(os::wins::Win { hwnd: st.active, pid: 101, monitor: 1, title: String::new(), exe: id.clone(), aumid: String::new(), minimized: false });
+            st.names.insert(id.clone(), "Firefox".into());
+            if has("pinned") { st.taskbar_pins.push(id.clone()); }
+            st.tasks.push(Task { id, windows: vec![st.active], pinned: has("pinned") });
+        }
         if has("empty-stats") {
             st.stats = Default::default();
             st.top.clear();
@@ -283,7 +294,6 @@ fn verify_dock(gfx: &Rc<Gfx>, st: &State, scale: f32, compact: bool) -> Result<(
         let cx = Cx { gfx, st, motion, ctx, scale, lens: &lens };
         let what = What::Island(Island::Apps);
         let mut bar = Surface::new(&cx, &style, size, &what, dock, edge)?;
-        bar.dock(&cx, &style, size)?;
         let icons: Vec<_> = bar.page.out.sprites.iter().filter(|s| s.magnify).collect();
         assert!(icons.len() > 1);
         assert!(matches!(icons[0].draw, Drawn::Mark(_)));
@@ -575,6 +585,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Quick(Quick::Main)
         }
         "weather" => What::Weather,
+        "menu-browser" => What::Menu(Menu::App(r"C:\Demo\Firefox.exe".into())),
         "menu-steam" | "menu-steam-start" | "menu-steam-edit" | "menu-actions-edit" | "menu-taskbar-edit" => {
             st.apps[6].name = "Steam".into();
             st.apps[6].target = r"C:\Demo\Steam.exe".into();
@@ -943,12 +954,9 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, compact: bool, sh
                     let what = What::Island(i);
                     if i == Island::Apps {
                         let pal = crate::surface::finish(st, &what);
-                        let halves = views::bar::halves(st, ctx, r);
-                        for a in halves.as_ref().map_or(std::slice::from_ref(&r), |v| v.as_slice()) {
-                            let radius = crate::surface::corners(st, &what, a.h);
-                            p.fill_gradient(*a, radius, &[(0., pal.tint.0), (1., pal.tint.1)], false);
-                            if start.is_none() || a.x != r.x { p.stroke(*a, radius, 1., pal.rim); }
-                        }
+                        let radius = crate::surface::corners(st, &what, r.h);
+                        p.fill_gradient(r, radius, &[(0., pal.tint.0), (1., pal.tint.1)], false);
+                        if start.is_none() { p.stroke(r, radius, 1., pal.rim); }
                         if let Some(menu) = start {
                             views::dock::Join::new(st, ctx, r, menu).paint(p);
                         }

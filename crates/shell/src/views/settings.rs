@@ -351,7 +351,7 @@ fn rows(l: &mut List, p: Page) {
             let look = &cfg.look;
             l.section("Taskbar");
             let desc = match look.dock {
-                Dock::Split => "Keep pinned apps in their own group",
+                Dock::Split => "Show pinned apps first with a thin divider",
                 Dock::Balanced => "Keep all apps together in one row",
                 Dock::Quiet => "Keep all apps together in one row",
             };

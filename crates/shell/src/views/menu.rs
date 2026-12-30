@@ -59,7 +59,7 @@ impl FileFocus {
             | (Self::Process, Act::Tree(Menu::Process(..)))
             | (Self::Edits, Act::Tree(Menu::AppEdits(_)))
             | (Self::Actions, Act::Tree(Menu::AppActions(_)))
-            | (Self::FirstAction, Act::Launch(_) | Act::NewWindow(_) | Act::Admin(_) | Act::BarLock(..) | Act::Pin(_) | Act::Unpin(_))
+            | (Self::FirstAction, Act::Launch(_) | Act::NewWindow(_) | Act::Admin(_) | Act::BarLock(..) | Act::ChooseIcon(_) | Act::ResetIcon(_) | Act::Tree(Menu::Process(..)) | Act::CloseApp(_))
             | (Self::First, Act::OpenDocument(_))
             | (Self::Files, Act::Tree(Menu::AppFiles(..))))
     }
@@ -586,7 +586,6 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
             None, i(g::CLOSE, "Cancel", Act::None), bad(g::RESTART, "Restart Explorer", Act::RestartExplorer)
         ],
         Menu::App(id) => {
-            let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, monitor).len();
             let open = windows > 0;
             let game = id.starts_with("steam:");
@@ -604,9 +603,9 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
                 // The way to them without a mouse to hover with.
                 v.push(i(g::APPS, tr("All windows"), Act::Windows(id.clone())));
             }
+            v.extend(search::bar_pin(st, id).map(|(glyph, label, act)| i(glyph, label, act)));
             if !st.cfg.bar.locked {
                 v.push(None);
-                v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
                 v.push(if st.cfg.bar.icons.contains_key(id) {
                     i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone()))
                 } else {
@@ -726,11 +725,11 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
 }
 
 fn taskbar_edit(row: &Option<Item>) -> bool {
-    matches!(row, Some(Item { act: Act::Pin(_) | Act::Unpin(_) | Act::ChooseIcon(_) | Act::ResetIcon(_) | Act::HideApp(_) | Act::Tree(Menu::EditBar(_)), .. }))
+    matches!(row, Some(Item { act: Act::ChooseIcon(_) | Act::ResetIcon(_) | Act::HideApp(_) | Act::Tree(Menu::EditBar(_)), .. }))
 }
 
 fn primary(row: &Option<Item>) -> bool {
-    matches!(row, Some(Item { act: Act::OpenDocument(_) | Act::Steam(..) | Act::Tree(Menu::AppFiles(..) | Menu::App(_) | Menu::StartApp(_)), .. }
+    matches!(row, Some(Item { act: Act::Pin(_) | Act::Unpin(_) | Act::OpenDocument(_) | Act::Steam(..) | Act::Tree(Menu::AppFiles(..) | Menu::App(_) | Menu::StartApp(_)), .. }
         | Item { glyph: QUESTION, .. }))
 }
 
@@ -966,7 +965,7 @@ mod editor_tests {
                     Act::Tree(m @ Menu::AppEdits(_)) => layout_rows(&st, ctx, m).iter().flatten().count() - 1,
                     _ => 1,
                 }).sum::<usize>();
-                assert_eq!(rows.iter().flatten().filter(|i| !matches!(i.act, Act::Steam(..) | Act::Tree(Menu::AppFiles(..)))).count() + 1, count);
+                assert_eq!(rows.iter().flatten().filter(|i| !matches!(i.act, Act::Pin(_) | Act::Unpin(_) | Act::Steam(..) | Act::Tree(Menu::AppFiles(..)))).count() + 1, count);
             }
         }
         for id in ["steam://rungameid/100", "Steam", r"D:\Other\Steam.exe"] {
@@ -1165,11 +1164,41 @@ mod editor_tests {
     }
 
     #[test]
+    fn pin_is_direct_and_unique_even_on_short_locked_menus() {
+        let mut st = state();
+        let exe = r"C:\Demo\Firefox.exe";
+        st.wins.push(smooth_platform::wins::Win { hwnd: 1, pid: 7, monitor: 1, title: String::new(), exe: exe.into(), aumid: String::new(), minimized: false });
+        st.owner.insert(1, exe.into());
+        st.apps.push(smooth_platform::apps::App { id: "Browser".into(), ..Default::default() });
+        for invalid in ["", "unknown", "https://invalid", r"C:\Demo\Firefox.exe -p", "steam://open/store"] {
+            assert!(search::bar_pin(&st, invalid).is_none());
+        }
+        for (root, id) in [(Menu::App(exe.into()), exe), (Menu::StartApp("Browser".into()), "Browser")] {
+            for locked in [true, false] {
+                st.cfg.bar.locked = locked;
+                for pinned in [true, false] {
+                    st.cfg.bar.pins = Some(if pinned { vec![id.to_ascii_lowercase()] } else { vec![] });
+                    for h in [350., 900.] {
+                        let ctx = Ctx { apps: 8, monitor: 1, w: 800., h };
+                        let rows = layout_rows(&st, ctx, &root);
+                        let pins = |a: &Act| matches!(a, Act::Pin(_) | Act::Unpin(_));
+                        let mut direct = rows.iter().flatten().filter(|i| pins(&i.act));
+                        assert_eq!(matches!(direct.next().unwrap().act, Act::Unpin(_)), pinned);
+                        assert!(direct.next().is_none());
+                        let branch = Menu::AppActions(Box::new(root.clone()));
+                        assert!(!items(&st, 1, &branch).iter().flatten().any(|i| pins(&i.act)));
+                    }
+                }
+            }
+        }
+    }
+    #[test]
     fn locked_start_exposes_admin_without_editor_controls() {
-        let st = state();
+        let mut st = state();
+        st.apps.push(smooth_platform::apps::App { id: "PowerShell".into(), ..Default::default() });
         let rows = items(&st, 1, &Menu::StartApp("PowerShell".into()));
         assert!(matches!(&rows[1].as_ref().unwrap().act, Act::Admin(id) if id == "PowerShell"));
-        assert!(!rows.iter().flatten().any(|i| matches!(i.act, Act::Pin(_) | Act::Unpin(_))));
+        assert!(rows.iter().flatten().any(|i| matches!(i.act, Act::Pin(_))));
         assert!(!items(&st, 1, &Menu::StartApp("steam:1".into())).iter().flatten().any(|i| matches!(i.act, Act::Admin(_) | Act::Tree(Menu::AppFiles(..)))));
     }
     #[test]
@@ -1309,7 +1338,7 @@ mod editor_tests {
         {
             let list = items(&st, 0, &m);
             assert!(!list.iter().flatten().any(|i| matches!(i.act, Act::BarLock(false, _))));
-            assert!(!list.iter().flatten().any(|i| matches!(i.act, Act::Adjust(_) | Act::Tree(Menu::EditBar(_) | Menu::Branch(..) | Menu::Widgets(_)) | Act::Pin(_) | Act::Unpin(_))));
+            assert!(!list.iter().flatten().any(|i| matches!(i.act, Act::Adjust(_) | Act::Tree(Menu::EditBar(_) | Menu::Branch(..) | Menu::Widgets(_)) | Act::ChooseIcon(_) | Act::HideApp(_))));
         }
     }
     #[test]

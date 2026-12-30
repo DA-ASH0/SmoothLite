@@ -794,6 +794,24 @@ impl State {
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)
     }
+    /// Never turn a raw window-supplied ID into a launch command. Outside
+    /// AppsFolder use only a process image or an existing profile shortcut.
+    pub fn can_pin(&self, id: &str) -> bool {
+        if id.is_empty() || id.contains(['"', '\0']) {
+            return false;
+        }
+        if let Some(game) = id.strip_prefix("steam://rungameid/") {
+            return self.app(id).is_some() && !game.is_empty() && game.bytes().all(|b| b.is_ascii_digit());
+        }
+        if id.contains(":\\") {
+            let path = std::path::Path::new(id);
+            let ext = path.extension().and_then(|v| v.to_str()).unwrap_or_default();
+            return path.is_absolute() && id.matches(':').count() == 1
+                && (ext.eq_ignore_ascii_case("exe") && self.wins.iter().any(|w| w.exe.eq_ignore_ascii_case(id))
+                    || ext.eq_ignore_ascii_case("lnk") && self.shortcuts.iter().any(|s| s.file.eq_ignore_ascii_case(id)));
+        }
+        !id.contains([':', '/', '\\']) && self.app(id).is_some()
+    }
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
     }

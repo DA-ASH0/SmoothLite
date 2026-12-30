@@ -553,9 +553,6 @@ impl Overlay {
                 }
             }
         }
-        if let Some((_, apps)) = self.bar.iter_mut().find(|b| b.0 == Island::Apps) {
-            apps.dock(&cx, &self.style, size)?;
-        }
         for (i, s) in old {
             s.glass.pop_out(motion.popover())?;
             let c = self.carriers.iter().position(|c| c.0 == i).map(|k| self.carriers.remove(k).1);
@@ -892,16 +889,12 @@ impl Overlay {
             if let Some(join) = s.page.join() {
                 join.input_rows(k, &mut v);
             }
-            // The gap between pills must pass clicks through to the window underneath.
-            let halves = if s.what == What::Island(Island::Apps) { views::bar::halves(st, self.ctx, s.rect) } else { None };
-            for &part in halves.as_ref().map_or(std::slice::from_ref(&s.rect), |v| v.as_slice()) {
-                if let What::Island(i) = s.what {
-                    let r = px(self.to_the_edge(st, i, part), k);
-                    v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
-                }
-                let r = px(part, k);
-                v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (crate::surface::corners(st, &s.what, part.h) * k) as i32));
+            if let What::Island(i) = s.what {
+                let r = px(self.to_the_edge(st, i, s.rect), k);
+                v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
             }
+            let r = px(s.rect, k);
+            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (crate::surface::corners(st, &s.what, s.rect.h) * k) as i32));
         }
         if v != self.region {
             let bounds = smooth_core::layout::input_bounds(&v, self.m.w, self.m.h);

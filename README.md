@@ -4,6 +4,10 @@ A Windows 11 taskbar built on [Smooth 0.6.0](https://github.com/fursonek/smooth)
 
 > **Save your work first.** Manage process → End acts immediately and can lose unsaved work on other displays and virtual desktops.
 
+## App dock · development build
+
+**Split dock** uses one pill. A thin line separates pinned apps on the left from other open apps on the right when both groups are visible. Unpin an open app and it stays on the right until its last window closes. Pinning stays available on short displays. **Balanced** keeps its existing layout.
+
 ## 0.6.9 · Settings
 
 Leave Settings open while you use Start, Quick controls or another app. Click the existing Settings window to continue on the same page at the same scroll position. Choosing **SmoothLite Settings** from a menu or using the Quick controls gear opens **General**. Links to specific pages still go directly there.
@@ -81,7 +85,7 @@ Full Settings remains available while locked. Select a group in the sidebar to r
 
 - Click the clock for a month with appointments, independent of the media pill.
 - Click network or sound to open Quick controls. Select the volume mixer to adjust individual apps.
-- Right-click Start for Task Manager, Windows Settings, Power options and other Windows tools. Short displays group some commands under **Windows tools → Management**. Right-click network or volume for updates and SmoothLite settings. While unlocked, right-click an app for pinning and icon controls.
+- Right-click Start for Task Manager, Windows Settings, Power options and other Windows tools. Short displays group some commands under **Windows tools → Management**. Right-click network or volume for updates and SmoothLite settings. Right-click an app on the dock or in Start for **Pin to the bar** or **Unpin from the bar**, even when locked. Unlock for icon and layout changes.
 - Open **Quick controls → Background apps** for all available third-party tray icons, including icons hidden by earlier SmoothLite preferences. When enabled, **Win+B** focuses the first icon. Right-click for the app menu. Shift + right-click offers a confirmed end-process action for eligible owners.
 - **Features → Background apps → Refresh** asks apps to register again. Apps may withhold an icon or supply no image.
 - Open Start and click **Layout** to adjust width, height, columns, icon size, recent files or all apps. Search uses its own results layout. Import Windows pins if the OS supports export. Right-click an app → **Move to folder** to create or pick a collapsible category. Move the last app out to remove a folder.

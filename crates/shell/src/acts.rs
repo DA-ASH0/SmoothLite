@@ -192,14 +192,14 @@ impl App {
             Act::NewWindow(id) => self.launch(id, false),
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
-                if !v.contains(&id) {
+                if self.st.can_pin(&id) && !v.iter().any(|p| p.eq_ignore_ascii_case(&id)) {
                     v.push(id);
+                    self.set(|c| c.bar.pins = Some(v));
                 }
-                self.set(|c| c.bar.pins = Some(v));
             }
             Act::Unpin(id) => {
                 let mut v = self.st.pins().to_vec();
-                v.retain(|p| *p != id);
+                v.retain(|p| !p.eq_ignore_ascii_case(&id));
                 self.set(|c| c.bar.pins = Some(v));
             }
             Act::StartPin(id, on) => {

@@ -56,6 +56,17 @@ pub fn place(st: &State, id: &str) -> Option<(char, &'static str, Act)> {
     };
     Some((g::FOLDER, tr("Open file location"), act))
 }
+/// Pinning is an everyday app action, independent of layout editing.
+pub fn bar_pin(st: &State, id: &str) -> Option<(char, &'static str, Act)> {
+    if st.pins().iter().any(|p| p.eq_ignore_ascii_case(id)) {
+        Some((g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())))
+    } else if st.can_pin(id) {
+        Some((g::PIN, tr("Pin to the bar"), Act::Pin(id.into())))
+    } else {
+        None
+    }
+}
+
 /// What else can be done with an app: to run it, to have it at hand, to be rid of it.
 pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
     let mut run = vec![];
@@ -69,10 +80,7 @@ pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
     let mut v = vec![];
     let start = crate::views::start::pinned(st).iter().any(|p| p == id);
     v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
-    if !st.cfg.bar.locked {
-        let bar = st.pins().iter().any(|p| p == id);
-        v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
-    }
+    v.extend(bar_pin(st, id));
     let gone = match st.app(id).map_or(&Remove::No, |a| &a.remove) {
         Remove::No => vec![],
         // Steam asks by itself, and the list of Windows has a button of its own.

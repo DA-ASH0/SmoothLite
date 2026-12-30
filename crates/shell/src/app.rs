@@ -1523,13 +1523,14 @@ impl App {
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mut owner = HashMap::new();
+        let mut images = st.pins().iter().chain(&st.order).map(String::as_str).filter(|id| id.contains(":\\")).collect();
         for w in &list {
             let own = smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
             let app = || smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| st.apps[i].id.clone());
             let id = own.or_else(app).unwrap_or_else(|| {
                 // A pinned program that is not in the app list goes by its path.
                 if !w.exe.is_empty() {
-                    w.exe.clone()
+                    image_id(&mut images, &w.exe)
                 } else {
                     w.aumid.clone()
                 }
@@ -1538,9 +1539,8 @@ impl App {
         }
         let pairs: Vec<(isize, String)> = list.iter().map(|w| (w.hwnd, owner[&w.hwnd].clone())).collect();
         let pins = st.pins().to_vec();
-        if st.cfg.bar.pins.is_none() && self.pins_were != pins {
-            // The taskbar's pins arrive after the first look at the windows, and again with better ids. An arrangement
-            // of one's own is in the settings.
+        if self.pins_were != pins && (st.cfg.bar.pins.is_none() || st.cfg.look.dock == smooth_core::config::Dock::Split) {
+            // Apply the saved order on pin changes only, leaving an in-progress drag alone.
             smooth_core::tasks::pins_first(&mut st.order, &pins);
             self.pins_were.clone_from(&pins);
         }
@@ -2635,9 +2635,30 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
     (listening && playing).then_some(incoming)
 }
 
+/// Match fallback images by full path, keeping pin spelling ahead of window spelling.
+/// Profile shortcuts and registered app IDs have already been resolved separately.
+fn image_id<'a>(images: &mut Vec<&'a str>, exe: &'a str) -> String {
+    if let Some(id) = images.iter().find(|id| id.eq_ignore_ascii_case(exe)) {
+        return (*id).into();
+    }
+    images.push(exe);
+    exe.into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallback_windows_share_the_pin_but_not_another_installation() {
+        let pinned = r"C:\Demo\Firefox.exe";
+        let mut images = vec![pinned];
+        assert_eq!(image_id(&mut images, r"c:\demo\FIREFOX.exe"), pinned);
+        let other = r"D:\Demo\Firefox.exe";
+        assert_eq!(image_id(&mut images, other), other);
+        assert_eq!(image_id(&mut images, r"d:\demo\firefox.exe"), other);
+        assert_eq!(images, [pinned, other]);
+    }
 
     #[test]
     fn failed_quit_save_preserves_the_whole_batch_until_retry_succeeds() {

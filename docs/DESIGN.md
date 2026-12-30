@@ -1,5 +1,13 @@
 # How SmoothLite works
 
+## App dock after 0.6.9
+
+Split retains the saved layout value, one glass backing and one input region. Count only visible app buttons when drawing the divider. Start and overflow do not create a group. Keep the existing per-monitor filter, running indicators and Windows process controls. The full Start join spans the pill. Balanced and legacy Quiet retain their ordering.
+
+Pin and Unpin belong on the dock and Start app menu roots while locked or editing. They stay out of App actions and Taskbar edits. Recheck the target before adding a pin. Prefer registered identities and separate browser profile shortcuts. For an unregistered program, use the process image path, preserving its spelling across windows. Never capture the window title, browsing address or command line for a new pin. Leave file and tray controls alone.
+
+Use detached bar and start-dock samples with browser, pinned, compact, small-bar, top and verify-dock. Compare menu-browser with browser and short at 150% before and after pinned. Also check menu-steam-edit and menu-steam-start on a short display. Real Firefox profiles, keyboard return, Narrator, hover magnification, live glass and mixed displays still need desktop testing.
+
 ## Independent Settings window in 0.6.9
 
 The existing normal-order Settings window has a separate surface and automation slot. Only one panel owns keyboard input. Switching to Start, Quick or a dock app parks Settings with its page and scroll intact. Returning to the window resumes it without reopening the page. A new Settings command opens General at the top. Named page shortcuts and internal navigation retain their targets. Menus remain modal and confirmation requests retain their generation and command checks.
@@ -131,7 +139,7 @@ When desktop space is reserved, Comfortable uses 62 logical pixels and Compact u
 | Area | Behaviour | Desktop verification still required |
 | --- | --- | --- |
 | Start | Start stays horizontally centred on the active monitor. Full pill rises from Petals and widens across the shortcuts with a continuous blue-violet join. Closing reverses the curves. Normal speed uses 225 ms in and 160 ms out. Reduced motion uses zero. | Check mouse and Win key, rapid reversals, hidden dock, left and centre layouts, search, mixed DPI and display changes. |
-| Dock | Split dock keeps pins in place when opened and groups other window apps separately. More apps stays separate from the tray. New profiles use Comfortable (50 logical pixels tall with 30-pixel icons), Lift, Frosted and Dots and bars. Saved sizes, magnification and glass preferences take precedence. | Check pin changes, overflow, the gap between groups, tray focus, live blur and the join on both edges. |
+| Dock | Split dock keeps pins in place when opened and groups other window apps separately. More apps stays separate from the tray. New profiles use Comfortable (50 logical pixels tall with 30-pixel icons), Lift, Frosted and Dots and bars. Saved sizes, magnification and glass preferences take precedence. | Check pin changes, overflow, the divider between visible groups, tray focus, live blur and the join on both edges. |
 | Appearance → Dock and Start | Alternatives include Balanced, Quiet, Compact, Still, Enlarge, Corner badges, Tinted, Solid, Petals bridge, Swept edge, Slide, Fade and Instant. Descriptions stack above choices on narrow screens. Use the sample renderer with `start-dock` and `settings-dock`. The optional `verify-dock` flag exercises the compositor off-screen with sample data. | Verify keyboard and screen reader access, scrolling and persistence on the desktop. Static samples cannot confirm live animation timing. |
 | Settings | Functionality → Start and search offers Petals by default, Tiles, Home and Orbit. Files first shows up to three files. Actions first keeps them under Files and pins. Appearance → Widget layout offers Separate pills by default or Shared strip. | Verify keyboard focus and persistence across a normal user-initiated relaunch. Check scrolling and screen reader names. |
 | App files | With Show recent files on, Start and dock app menus request up to 32 entries each from Recent and Frequent, in that order. SmoothLite pins come first (up to four local files per app). Files first shows three entries. Files and pins and SmoothLite pins have six entries per page. Late results wait for navigation or Show latest files when a selection is active. | Verify keyboard focus and pointer stability, paging, mixed DPI, missing files and registered default handlers. |
