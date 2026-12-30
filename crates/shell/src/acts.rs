@@ -30,6 +30,10 @@ impl App {
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         if let Some(p) = self.shown.menu.as_mut() {
+            self.menu_focus = match &p.what {
+                What::Menu(old) => crate::views::menu::FileFocus::transition(old, &m),
+                _ => None,
+            };
             self.st.defer_destinations = false;
             p.what = What::Menu(m);
             self.focus = None;

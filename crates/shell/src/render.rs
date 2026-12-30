@@ -360,7 +360,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
-        "menu-excel" | "menu-files" | "menu-more-files" | "menu-file-pins" => {
+        "menu-excel" | "menu-files" | "menu-more-files" | "menu-file-pins" | "menu-duplicates" | "menu-legacy" | "menu-loading" | "menu-ready" => {
             let id = "Notes".to_string();
             st.apps[6].name = "Excel".into();
             st.apps[6].target = r"C:\Office\Excel.exe".into();
@@ -370,10 +370,29 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             for label in ["Inventory", "Orders", "Expenses", "Revenue", "Planning", "Staffing"] {
                 st.destinations.push(Destination::local(&format!(r"C:\Demo\{label}.xlsx")).unwrap());
             }
+            match name {
+                "menu-loading" => {
+                    st.destinations.clear();
+                    st.loading_files = true;
+                }
+                "menu-ready" => st.defer_destinations = true,
+                "menu-duplicates" | "menu-legacy" => {
+                    st.destinations = vec![
+                        Destination::local(r"C:\Demo\Sales\Plan.xlsx").unwrap(),
+                        Destination::local(r"C:\Demo\Finance\Plan.xlsx").unwrap(),
+                        Destination::cloud("https://sample.sharepoint.com/One/Plan.xlsx").unwrap(),
+                        Destination::cloud("https://sample.sharepoint.com/Two/Plan.xlsx").unwrap(),
+                    ];
+                    if name == "menu-legacy" {
+                        st.cfg.search.app_files.get_mut(&id).unwrap().push("unsupported".into());
+                    }
+                }
+                _ => {}
+            }
             let root = Menu::App(id);
             What::Menu(match name {
                 "menu-excel" => root,
-                "menu-file-pins" => Menu::ManageFiles(Box::new(root), 0, 0),
+                "menu-file-pins" | "menu-legacy" => Menu::ManageFiles(Box::new(root), 0, 0),
                 _ => Menu::AppFiles(Box::new(root), usize::from(name == "menu-more-files")),
             })
         }

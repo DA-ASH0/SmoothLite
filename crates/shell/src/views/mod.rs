@@ -65,6 +65,11 @@ pub fn title(st: &State, w: &What) -> String {
         What::Settings(_) => tr("Settings").into(),
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
+        What::Menu(Menu::AppFiles(_, page) | Menu::ManageFiles(_, _, page)) => {
+            let name = if matches!(w, What::Menu(Menu::AppFiles(..))) { "Files and pins" } else { "SmoothLite pins" };
+            let status = if st.loading_files { ", loading files" } else if st.defer_destinations { ", files ready" } else { "" };
+            format!("{name}, page {}{status}", page + 1)
+        }
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(Menu::ConfirmEnd(id, _)) => format!("End {}? All windows close. Unsaved work may be lost.", st.app_name(id)),
         What::Menu(Menu::ConfirmRestart(id, _)) => format!("Restart {}? Close all windows and reopen on exit.", st.app_name(id)),

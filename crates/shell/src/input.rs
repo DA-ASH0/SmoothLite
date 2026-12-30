@@ -855,21 +855,31 @@ impl App {
         if self.shown.panel.is_none() && self.shown.menu.is_none() {
             return;
         }
-        let menu = self.shown.menu.is_some();
+        // A menu owns all input, even before a row has keyboard focus.
+        if let Some(panel) = &self.shown.menu {
+            self.key_used = true;
+            let focused = matches!(self.focus, Some((_, Slot::Menu, _)));
+            match menu_key(k, shift, focused) {
+                MenuKey::Back => {
+                    let parent = match &panel.what {
+                        What::Menu(m) => crate::views::menu::parent(m),
+                        _ => None,
+                    };
+                    if let Some(m) = parent {
+                        self.switch_tree(m);
+                    } else {
+                        self.close_menu();
+                    }
+                }
+                MenuKey::Step(by) => self.step(by),
+                MenuKey::Activate => self.press_focus(false),
+                MenuKey::Right => self.go(1.0, 0.0),
+                MenuKey::Ignore => {}
+            }
+            return;
+        }
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
-            VK_LEFT | VK_ESCAPE if menu => {
-                let parent = self.shown.menu.as_ref().and_then(|p| match &p.what {
-                    What::Menu(m) => crate::views::menu::parent(m),
-                    _ => None,
-                });
-                if let Some(m) = parent {
-                    self.switch_tree(m);
-                } else {
-                    self.close_menu();
-                }
-                return;
-            }
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
@@ -893,7 +903,6 @@ impl App {
             }
             _ if self.clips_key(k, ctrl) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
-            VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
                 let n = self.st.results.len().min(crate::views::start::ROWS);
                 if n > 0 {
@@ -901,11 +910,6 @@ impl App {
                     self.dirty |= topic::SEARCH;
                 }
                 return;
-            }
-            VK_RETURN | VK_SPACE if menu && self.focus.is_none() => {
-                // A context menu must never submit a search or launch the item behind it.
-                self.key_used = true;
-                return self.step(1);
             }
             VK_RETURN if self.focus.is_none() => {
                 if searching {
@@ -926,7 +930,7 @@ impl App {
                 self.key_used = true;
                 return self.press_focus(false);
             }
-            VK_APPS | VK_F10 if (k == VK_APPS || shift) && !menu => return self.press_focus(true),
+            VK_APPS | VK_F10 if k == VK_APPS || shift => return self.press_focus(true),
             _ => {}
         }
         if let (Some(f), None) = (self.st.field, self.focus) {
@@ -956,7 +960,11 @@ impl App {
     pub fn front(&self) -> Option<(usize, Slot)> {
         let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
-        let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
+        if self.shown.menu.is_some() {
+            // Before the menu's first paint there is no eligible keyboard target yet.
+            return self.screens[n].surface(Slot::Menu).map(|_| (n, Slot::Menu));
+        }
+        let slot = [Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
         Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what).map(Slot::Bar))?))
     }
     /// Move the focus along the reading order.
@@ -1067,7 +1075,19 @@ impl App {
         if self.hover.is_some_and(|h| swapped.contains(&(h.0, h.1))) {
             self.hover = None;
         }
-        if std::mem::take(&mut self.focus_tray) && self.panel() == Some(&What::Quick(Quick::Main)) && self.shown.menu.is_none() {
+        // Resolve against the newly painted page, never the old row number.
+        if let Some(goal) = self.menu_focus.take() {
+            if let Some((n, Slot::Menu)) = self.front() {
+                let target = self.screens[n].surface(Slot::Menu).and_then(|s| {
+                    let order = s.page.order();
+                    order.iter().copied().find(|&p| s.page.spot(p).is_some_and(|spot| goal.matches(&spot.act)))
+                        .or_else(|| order.first().copied())
+                });
+                if let Some(p) = target {
+                    self.focus_on(n, Slot::Menu, p);
+                }
+            }
+        } else if std::mem::take(&mut self.focus_tray) && self.panel() == Some(&What::Quick(Quick::Main)) && self.shown.menu.is_none() {
             if let Some((n, slot)) = self.front() {
                 let p = self.screens[n].surface(slot).and_then(|s| first_tray(s.page.order().into_iter().filter_map(|p| Some((p, &s.page.spot(p)?.act)))));
                 if let Some(p) = p {
@@ -1341,6 +1361,9 @@ impl App {
     /// Asked for by a screen reader.
     pub fn asked(&mut self, h: isize, id: usize, what: Ask) {
         let Some((slot, place)) = crate::uia::decode(id) else { return };
+        if !crate::uia::available(self.shown.menu.is_some(), slot) {
+            return;
+        }
         let Some(n) = self.index(h) else { return };
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         match (what, &s.act) {
@@ -1367,6 +1390,27 @@ impl App {
         let side = if ux + 180.0 > s.ctx.w { -90.0 } else { 90.0 };
         self.shown.picker = Some(Panel { what: What::Tip(text), monitor: id, from: rect(ux + side - 20.0, uy + 10.0, 40.0, 20.0) });
         self.dirty |= topic::VIEW;
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum MenuKey {
+    Back,
+    Right,
+    Step(isize),
+    Activate,
+    Ignore,
+}
+
+fn menu_key(key: VIRTUAL_KEY, shift: bool, focused: bool) -> MenuKey {
+    match key {
+        VK_ESCAPE | VK_LEFT => MenuKey::Back,
+        VK_TAB if shift => MenuKey::Step(-1),
+        VK_UP => MenuKey::Step(-1),
+        VK_RETURN | VK_SPACE if focused => MenuKey::Activate,
+        VK_RIGHT => MenuKey::Right,
+        VK_RETURN | VK_SPACE | VK_TAB | VK_DOWN => MenuKey::Step(1),
+        _ => MenuKey::Ignore,
     }
 }
 
@@ -1406,6 +1450,21 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_menu_consumes_editing_keys_before_any_field_or_clipboard_handler() {
+        for focused in [false, true] {
+            for shift in [false, true] {
+                for key in [VK_BACK, VK_DELETE, VK_INSERT, VK_V, VK_X, VK_C, VK_A, VK_HOME, VK_END] {
+                    // Ctrl is intentionally never dispatched to the field while a menu is open.
+                    assert_eq!(menu_key(key, shift, focused), MenuKey::Ignore);
+                }
+                assert_eq!(menu_key(VK_TAB, shift, focused), MenuKey::Step(if shift { -1 } else { 1 }));
+                assert_eq!(menu_key(VK_ESCAPE, shift, focused), MenuKey::Back);
+                assert_eq!(menu_key(VK_RETURN, shift, focused), if focused { MenuKey::Activate } else { MenuKey::Step(1) });
+            }
+        }
+    }
 
     #[test]
     fn win_b_skips_controls_and_hidden_icons() {

@@ -23,6 +23,16 @@ When desktop space is reserved, Comfortable uses 62 logical pixels and Compact u
 | Manual updates | A check clears any previous offer, suppresses duplicate requests and displays the time of a successful check. A failed check can retry only the lookup. A failed download or verification names the running version and explicitly labels the restart on retry. | Check the panel with and without connectivity, dismissal while fetching and recovery after an interrupted download. The in-memory probe stops before replacement. |
 | System panels | CPU and RAM show top apps and open Task Manager. Download and upload have independent scales and peaks over the displayed samples. Drives separate activity from capacity, with scrolling above a fixed action. AI usage shows the last update for older data and stops predicting exhaustion after 30 minutes without a fresh reading. | Check scrolling, keyboard navigation, high DPI and long translated labels. Compare idle and active traffic, mounted drives, round trips to Windows settings, and real provider refresh. |
 
+### App menu input and recovery
+
+An open menu owns keyboard input and Windows UI Automation focus, including before a row is selected. Editing and clipboard shortcuts cannot target the search field behind it. Paging focuses the first file or pin command after layout. Back returns to SmoothLite pins on the originating page or Files and pins in the app menu. Loading is a status row. When focus or hover would be displaced, the same space offers Show latest files once new items are available.
+
+Duplicate names use numbered labels. Local duplicates also show a parent folder when available. Local pin controls expose the folder to screen readers and on hover. Cloud duplicates use only their number and view-only filename. Older unsupported pins count toward the same four slots until removed individually in SmoothLite pins. Their saved values are never presented or launched. Check focus announcements, duplicate labels, pagination and delayed results on the desktop before closing live verification.
+
+### Separate follow-up for general Start Recent
+
+The inherited general Start Recent list in platform apps::recent accepts existing shortcut targets including executable files. Start displays those through Act::Url. This is separate from the per-app document reader. Review target filtering and compatibility with synthetic fixtures in a later change. General Start Recent behaviour is unchanged here.
+
 ### Windows menu parity remains open
 
 [GetList](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-iapplicationdocumentlists-getlist) can return items also pinned in Windows. It offers no reliable pin marker or complete pinned category. Only explicit SmoothLite file pins get a pin glyph. Windows taskbar app pins, SmoothLite app layout and SmoothLite file pins remain separate. [Custom destination lists](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nn-shobjidl_core-icustomdestinationlist) let apps publish their own tasks. No supported general way to enumerate or invoke another app's entire task list was identified. Existing launch, window, tray and confirmed process actions remain available. Native custom categories, app-specific Jump List commands and complete Windows pin management remain unresolved.
@@ -31,7 +41,7 @@ The reader checks the full [argument property](https://learn.microsoft.com/en-us
 
 ### Sample review
 
-The native renderer accepts start-dock, menu-excel, menu-files, menu-more-files, menu-file-pins, menu-powershell, menu-process, menu-end and menu-explorer. Optional arguments include mark=0 through mark=3, actions and strip. Fixtures use sample data. The preview uses initials for packaged apps. No fixture performs an app action.
+The native renderer accepts start-dock, menu-excel, menu-files, menu-more-files, menu-file-pins, menu-duplicates, menu-legacy, menu-loading, menu-ready, menu-powershell, menu-process, menu-end and menu-explorer. Optional arguments include mark=0 through mark=3, actions and strip. Fixtures use sample data. The preview uses initials for packaged apps. No fixture performs an app action.
 
 Review A found ambiguous process targets and a missing upload rate in the strip. Review B restored the upload rate, named the target and action, added icon samples and clarified Files and pins. Static renders cannot establish motion, Windows data availability or real input behaviour. Owner acceptance remains open.
 

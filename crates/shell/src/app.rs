@@ -184,6 +184,7 @@ pub struct App {
     pub turned: i32,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
+    pub menu_focus: Option<crate::views::menu::FileFocus>,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
     pub focus_name: String,
@@ -302,6 +303,7 @@ impl App {
             turned: 0,
             grab: crate::input::Grab::None,
             focus_tray: false,
+            menu_focus: None,
             focus: None,
             focus_name: String::new(),
             soft: false,
@@ -1859,6 +1861,7 @@ impl App {
         self.st.drafts.remove(&Field::WifiPassword);
     }
     pub fn close_menu(&mut self) {
+        self.menu_focus = None;
         if self.shown.menu.take().is_some() {
             self.shown.tip = None;
             self.cancel(Tick::Tip);
@@ -1870,6 +1873,7 @@ impl App {
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        self.menu_focus = None;
         self.clear_tray_menu();
         self.shown.tip = None;
         self.cancel(Tick::Tip);

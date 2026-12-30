@@ -101,16 +101,28 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
     Some((slot, if id >> 19 & 1 == 1 { Place::Body(n) } else { Place::Chrome(n) }))
 }
 
+/// The menu is modal for automation just as it is for keyboard input.
+pub fn available(menu: bool, slot: Slot) -> bool {
+    !menu || slot == Slot::Menu
+}
+
 /// Copy what is shown now.
 pub fn publish(a: &App) {
     let all = a.screens.iter().map(|s| {
         let mut out = Snap { origin: (s.m.x, s.m.y), ..Default::default() };
         let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
         for slot in slots {
+            if !available(a.shown.menu.is_some(), slot) {
+                continue;
+            }
             let Some(f) = s.surface(slot).filter(|_| !matches!(slot, Slot::Bar(i) if !s.side.shows(i))) else { continue };
             let group = surface_no(slot) << 20 | GROUP;
             let px = |r: Rect| crate::surface::px(r, s.scale);
             let node = Node { id: group, parent: 0, name: crate::views::title(&a.st, &f.what), role: None, r: px(f.rect), value: 0.0, text: None, secret: false, hidden: false };
+            if slot == Slot::Menu {
+                // Until a row is focused the menu group owns focus, never Start search.
+                out.focus = group;
+            }
             out.nodes.push(node.clone());
             for p in f.page.order() {
                 let (Some(spot), Some(r)) = (f.page.spot(p), f.page.place(p)) else { continue };
@@ -136,13 +148,16 @@ pub fn publish(a: &App) {
                 });
             }
         }
-        if let Some((_, slot, p)) = a.focus.filter(|f| f.0 == s.input) {
+        if let Some((_, slot, p)) = a.focus.filter(|f| f.0 == s.input && available(a.shown.menu.is_some(), f.1)) {
             out.focus = encode(slot, p);
         }
         (s.input, Rc::new(out))
     });
     let all: HashMap<_, _> = all.collect();
     SNAPS.set(all);
+    if a.shown.menu.is_some() {
+        return;
+    }
     // The keyboard stays in the field while the arrows move through a list: say what is chosen.
     let chosen = match a.panel() {
         Some(What::Start) => a.st.results.get(a.st.selected).map(|h| format!("{}, {}", h.title, h.kind)),
@@ -458,6 +473,14 @@ impl IValueProvider_Impl for Item_Impl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn menu_excludes_background_focus_and_actions_until_dismissed() {
+        for slot in [Slot::Pop, Slot::Sheet, Slot::Bar(Island::Pill)] {
+            assert!(!available(true, slot));
+            assert!(available(false, slot));
+        }
+        assert!(available(true, Slot::Menu));
+    }
     #[test]
     fn numbers_lead_back_to_places() {
         let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));

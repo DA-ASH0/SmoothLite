@@ -17,7 +17,34 @@ struct Item {
     label: String,
     act: Act,
     bad: bool,
+    detail: Option<String>,
 }
+/// Resolve focus by action after layout. Loading and paging can change every index.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FileFocus {
+    First,
+    Files,
+    Pins,
+}
+
+impl FileFocus {
+    pub fn transition(old: &Menu, new: &Menu) -> Option<Self> {
+        match (old, new) {
+            (Menu::ManageFiles(..), Menu::AppFiles(..)) => Some(Self::Pins),
+            (Menu::AppFiles(..), Menu::App(_) | Menu::StartApp(_)) => Some(Self::Files),
+            (_, Menu::AppFiles(..) | Menu::ManageFiles(..)) => Some(Self::First),
+            _ => None,
+        }
+    }
+
+    pub fn matches(self, act: &Act) -> bool {
+        matches!((self, act),
+            (Self::First, Act::OpenDocument(_) | Act::Set(_))
+            | (Self::Files, Act::Tree(Menu::AppFiles(..)))
+            | (Self::Pins, Act::Tree(Menu::ManageFiles(..))))
+    }
+}
+
 const UNLOCK: char = '\u{E785}';
 const UNDO: char = '\u{E7A7}';
 pub fn parent(m: &Menu) -> Option<Menu> {
@@ -73,18 +100,69 @@ fn documents(st: &State, id: &str) -> Vec<(Destination, bool)> {
     list
 }
 
-fn file_row(doc: Destination, pinned: bool) -> Option<Item> {
-    Some(Item { glyph: if pinned { g::PIN } else { g::CLOCK }, label: doc.label(), act: Act::OpenDocument(doc), bad: false })
+fn file_rows(st: &State, id: &str, manage: bool) -> Vec<Item> {
+    let key = st.document_key(id);
+    let pins = st.cfg.search.app_files.get(key).map(Vec::as_slice).unwrap_or_default();
+    let mut rows = vec![];
+    let docs = documents(st, id);
+    let names: Vec<_> = docs.iter().map(|(d, _)| d.label()).collect();
+    for (n, (doc, pinned)) in docs.into_iter().enumerate() {
+        let local = doc.local_path();
+        if manage && (local.is_none() || (!pinned && pins.len() >= SearchCfg::MAX_APP_PINS)) {
+            continue;
+        }
+        let name = &names[n];
+        let count = names.iter().filter(|s| s.eq_ignore_ascii_case(name)).count();
+        let folder = local.and_then(|p| std::path::Path::new(p).parent());
+        let label = if count > 1 {
+            let ordinal = names[..=n].iter().filter(|s| s.eq_ignore_ascii_case(name)).count();
+            let parent = folder.and_then(|p| p.file_name()).and_then(|s| s.to_str());
+            match parent {
+                Some(dir) => format!("{ordinal}/{count} · {dir} · {name}"),
+                None => format!("{ordinal}/{count} · {name}"),
+            }
+        } else {
+            name.clone()
+        };
+        // Do not feed any part of the cloud address beyond the display name to UIA or tips.
+        let detail = folder.map(|p| p.to_string_lossy().into_owned());
+        if manage {
+            let Some(path) = local else { continue };
+            let (key, path) = (key.to_owned(), path.to_owned());
+            let act = Act::Set(Rc::new(move |cfg| cfg.search.set_pin(&key, &path, !pinned)));
+            let (glyph, verb) = if pinned { (g::UNPIN, "Unpin") } else { (g::PIN, "Pin") };
+            rows.push(Item { glyph, label: format!("{verb} {label}"), act, bad: false, detail });
+        } else {
+            let glyph = if pinned { g::PIN } else { g::CLOCK };
+            rows.push(Item { glyph, label, act: Act::OpenDocument(doc), bad: false, detail });
+        }
+    }
+    if manage {
+        // Keep unsupported legacy values opaque and removable, never executable.
+        for (index, raw) in pins.iter().enumerate().filter(|(_, p)| !smooth_platform::apps::document(p)) {
+            let (key, original) = (key.to_owned(), raw.clone());
+            let act = Act::Set(Rc::new(move |cfg| {
+                let Some(pins) = cfg.search.app_files.get_mut(&key) else { return };
+                if pins.get(index) == Some(&original) {
+                    pins.remove(index);
+                    if pins.is_empty() {
+                        cfg.search.app_files.remove(&key);
+                    }
+                }
+            }));
+            rows.push(Item { glyph: g::UNPIN, label: format!("Remove unsupported pin {}", index + 1), act, bad: false, detail: None });
+        }
+    }
+    rows
 }
 
 fn with_files(st: &State, root: &Menu, id: &str, mut rows: Vec<Option<Item>>) -> Vec<Option<Item>> {
     if id.starts_with("steam:") {
         return rows;
     }
-    let list = documents(st, id);
     let inline = if st.cfg.look.actions_first { 0 } else { 3 };
-    let mut files: Vec<_> = list.into_iter().take(inline).map(|(p, pin)| file_row(p, pin)).collect();
-    let more = Some(Item { glyph: g::FILE, label: "Files and pins".into(), act: Act::Tree(Menu::AppFiles(Box::new(root.clone()), 0)), bad: false });
+    let mut files: Vec<_> = file_rows(st, id, false).into_iter().take(inline).map(Some).collect();
+    let more = Some(Item { glyph: g::FILE, label: "Files and pins".into(), act: Act::Tree(Menu::AppFiles(Box::new(root.clone()), 0)), bad: false, detail: None });
     if files.is_empty() {
         let at = rows.iter().position(Option::is_none).unwrap_or(rows.len());
         rows.insert(at, more);
@@ -97,8 +175,8 @@ fn with_files(st: &State, root: &Menu, id: &str, mut rows: Vec<Option<Item>>) ->
 }
 
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
-    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
+    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false, detail: None });
+    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true, detail: None });
     let menu = |m| Act::Open(What::Menu(m));
     let adjust = |label: &str, f: Change| i(g::EDIT, label, Act::Adjust(f));
     let toggle = |label: &str, on: bool, f: Change| i(if on { g::CHECK } else { NONE }, &format!("{label}    {}", if on { "On" } else { "Off" }), Act::Adjust(f));
@@ -433,13 +511,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let key = st.document_key(id);
             let manage = matches!(m, Menu::ManageFiles(..));
             let mut rows = vec![i(g::BACK, if manage { "SmoothLite pins" } else { "Files and pins" }, Act::Tree(parent(m).unwrap())), None];
-            let mut docs = documents(st, id);
-            let room = docs.iter().filter(|(_, pin)| *pin).count() < SearchCfg::MAX_APP_PINS;
-            let editable = |(d, pin): &(Destination, bool)| d.local_path().is_some() && (*pin || room);
-            let can_manage = docs.iter().any(editable);
-            if manage {
-                docs.retain(editable);
-            }
+            let used = st.cfg.search.app_files.get(key).map_or(0, Vec::len);
+            let room = used < SearchCfg::MAX_APP_PINS;
+            let docs = file_rows(st, id, manage);
+            let can_manage = used > 0 || docs.iter().any(|row| matches!(&row.act, Act::OpenDocument(d) if d.local_path().is_some()));
             const PAGE: usize = 6;
             let last = docs.len().saturating_sub(1) / PAGE;
             let page = (*page).min(last);
@@ -447,17 +522,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 Menu::ManageFiles(_, from, _) => Menu::ManageFiles(root.clone(), *from, n),
                 _ => Menu::AppFiles(root.clone(), n),
             });
-            for (doc, pinned) in docs.into_iter().skip(page * PAGE).take(PAGE) {
-                if manage {
-                    let Some(path) = doc.local_path() else { continue };
-                    let (key, path) = (key.to_owned(), path.to_owned());
-                    let change = Act::Set(Rc::new(move |cfg| cfg.search.set_pin(&key, &path, !pinned)));
-                    let (icon, verb) = if pinned { (g::UNPIN, "Unpin") } else { (g::PIN, "Pin") };
-                    rows.push(i(icon, &format!("{verb} {}", doc.label()), change));
-                } else {
-                    rows.push(file_row(doc, pinned));
-                }
-            }
+            rows.extend(docs.into_iter().skip(page * PAGE).take(PAGE).map(Some));
             if page > 0 {
                 rows.push(i(g::UP, "Previous page", go(page - 1)));
             }
@@ -473,8 +538,19 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                     rows.push(i(g::PIN, "Pin a file to SmoothLite…", Act::PickDocument(key.to_owned())));
                 }
             }
-            if st.cfg.search.recent && (st.loading_files || st.defer_destinations) {
-                rows.push(i(g::FILE, "Show latest files", go(page)));
+            if st.cfg.search.recent && st.loading_files {
+                rows.push(i(QUESTION, "Loading files…", Act::None));
+            } else if st.cfg.search.recent && st.defer_destinations {
+                let pins = st.cfg.search.app_files.get(key).map(Vec::as_slice).unwrap_or_default();
+                let new_files = st.destinations.iter().any(|d| match d.local_path() {
+                    Some(path) => (!manage || room) && !pins.iter().any(|p| p.eq_ignore_ascii_case(path)),
+                    None => !manage,
+                });
+                rows.push(if new_files {
+                    i(g::FILE, "Show latest files", go(page))
+                } else {
+                    i(QUESTION, "No additional files", Act::None)
+                });
             }
             rows
         }
@@ -569,7 +645,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
+            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false, detail: None };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::File(path) => {
@@ -675,13 +751,13 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         if header || lock {
             ui.p.fill(r, 10., c.card);
         }
-        // Cloud URLs must never reach tooltip text or accessibility metadata.
-        let path = if let Act::OpenDocument(p) = &i.act { Some(p.local_path().unwrap_or(&i.label).to_owned()) } else { None };
+        let tip = match &i.act {
+            Act::OpenDocument(doc) => Some(doc.local_path().unwrap_or(&i.label).to_owned()),
+            _ => i.detail.clone(),
+        };
         let spot = ui.spot(r, &i.label, 10.0, i.act);
-        if let Some(path) = path {
-            spot.detail = path.clone();
-            spot.tip = Some(path);
-        }
+        spot.detail = i.detail.unwrap_or_default();
+        spot.tip = tip;
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
@@ -742,10 +818,23 @@ mod editor_tests {
         st.document_request = 5;
         st.loading_files = true;
         let before = [labels(&st, &root), labels(&st, &files)];
+        let loading = items(&st, 1, &files);
+        let last = loading.iter().flatten().last().unwrap();
+        assert_eq!(last.glyph, QUESTION);
+        assert!(matches!(last.act, Act::None));
+        assert!(crate::views::title(&st, &What::Menu(files.clone())).contains("loading files"));
         let cloud = Destination::cloud("https://sample.sharepoint.com/Demo/Plan.xlsx").unwrap();
         assert!(!st.accept_files(4, vec![], false));
+        assert!(st.accept_files(5, vec![], true));
+        let empty = items(&st, 1, &files);
+        assert!(matches!(empty.last().unwrap(), Some(Item { glyph: QUESTION, act: Act::None, .. })));
+        st.loading_files = true;
         assert!(st.accept_files(5, vec![cloud], true));
-        assert_eq!(before, [labels(&st, &root), labels(&st, &files)]);
+        assert_eq!(before[0], labels(&st, &root));
+        let after = labels(&st, &files);
+        assert_eq!(before[1].last().unwrap(), "Loading files…");
+        assert_eq!(after.last().unwrap(), "Show latest files");
+        assert_eq!(before[1][..before[1].len()-1], after[..after.len()-1]);
         assert!(!st.accept_files(5, vec![], false));
         assert!(items(&st, 1, &files).iter().flatten().any(|i| matches!(&i.act, Act::Tree(m) if m == &files)));
         st.defer_destinations = false;
@@ -779,6 +868,69 @@ mod editor_tests {
             }
             assert_eq!(count, 15);
         }
+    }
+
+    #[test]
+    fn file_focus_follows_commands_across_pages_and_back_in_both_entry_points() {
+        let mut st = state();
+        st.destinations = (1..=13).map(|n| Destination::local(&format!(r"C:\Demo\Book {n}.xlsx")).unwrap()).collect();
+        let target = |old: &Menu, new: &Menu| {
+            let goal = FileFocus::transition(old, new).unwrap();
+            items(&st, 1, new).into_iter().flatten().find(|row| goal.matches(&row.act)).unwrap().label
+        };
+        for root in [Menu::StartApp("Demo".into()), Menu::App("Demo".into())] {
+            let files = |n| Menu::AppFiles(Box::new(root.clone()), n);
+            let pins = |n| Menu::ManageFiles(Box::new(root.clone()), 1, n);
+            assert_eq!(target(&root, &files(0)), "Book 1.xlsx");
+            assert_eq!(target(&files(0), &files(1)), "Book 7.xlsx");
+            assert_eq!(target(&files(1), &files(0)), "Book 1.xlsx");
+            assert_eq!(target(&files(1), &pins(0)), "Pin Book 1.xlsx");
+            assert_eq!(target(&pins(0), &pins(1)), "Pin Book 7.xlsx");
+            assert_eq!(target(&pins(1), &files(1)), "SmoothLite pins");
+            assert_eq!(target(&files(1), &root), "Files and pins");
+        }
+    }
+
+    #[test]
+    fn duplicate_names_have_distinct_labels_and_only_local_folders_in_details() {
+        let mut st = state();
+        st.cfg.search.set_pin("Excel", r"C:\Demo\North\Plan.xlsx", true);
+        st.destinations = vec![
+            Destination::local(r"C:\Demo\South\Plan.xlsx").unwrap(),
+            Destination::cloud("https://sample.sharepoint.com/Private/Plan.xlsx").unwrap(),
+            Destination::cloud("https://sample.sharepoint.com/Other/Plan.xlsx").unwrap(),
+        ];
+        let files = file_rows(&st, "Excel", false);
+        assert!(files[0].label.contains("North") && files[1].label.contains("South"));
+        assert_ne!(files[2].label, files[3].label);
+        for row in &files[2..] {
+            assert!(row.label.ends_with("View only · Plan.xlsx"));
+            assert!(!row.label.contains("Private") && !row.label.contains("Other") && !row.label.contains("sharepoint"));
+            assert!(row.detail.is_none());
+        }
+        let pins = file_rows(&st, "Excel", true);
+        assert_eq!(pins.len(), 2);
+        assert_eq!(pins[0].detail.as_deref(), Some(r"C:\Demo\North"));
+        assert_eq!(pins[1].detail.as_deref(), Some(r"C:\Demo\South"));
+    }
+
+    #[test]
+    fn legacy_pins_use_real_capacity_and_only_offer_guarded_removal() {
+        let mut st = state();
+        st.cfg.search.recent = false;
+        st.cfg.search.app_files.insert("Demo".into(), vec!["private-old-link".into(), "old2".into(), "old3".into(), "old4".into()]);
+        let files = Menu::AppFiles(Box::new(Menu::App("Demo".into())), 0);
+        let list = items(&st, 1, &files);
+        assert!(!list.iter().flatten().any(|r| matches!(r.act, Act::PickDocument(_) | Act::OpenDocument(_))));
+        assert!(list.iter().flatten().any(|r| matches!(r.act, Act::Tree(Menu::ManageFiles(..)))));
+        let pins = file_rows(&st, "Demo", true);
+        assert_eq!(pins.len(), 4);
+        assert!(pins.iter().all(|r| r.label.starts_with("Remove unsupported pin") && r.detail.is_none()));
+        let Act::Set(remove) = &pins[0].act else { panic!() };
+        remove(&mut st.cfg);
+        remove(&mut st.cfg);
+        assert_eq!(st.cfg.search.app_files["Demo"], ["old2", "old3", "old4"]);
+        assert!(items(&st, 1, &files).iter().flatten().any(|r| matches!(r.act, Act::PickDocument(_))));
     }
 
     #[test]
