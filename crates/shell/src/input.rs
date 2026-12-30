@@ -20,6 +20,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// What the held mouse button is doing. Screens are given by their input window.
 pub enum Grab {
+    /// Offset in the title bar and the original position for cancellation.
+    Settings((f32, f32), Rect, isize),
     None,
     /// Pressed on a place; it counts when released on the same one.
     Press {
@@ -54,7 +56,7 @@ const NOTCH: f32 = 92.0;
 
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
-        self.screens.iter().position(|s| s.input == win)
+        self.screens.iter().position(|s| s.owns(win))
     }
 
     pub fn input(&mut self, e: Ev) {
@@ -108,9 +110,16 @@ impl App {
         if matches!(self.grab, Grab::Window) {
             return self.haul();
         }
+        if let Grab::Settings((dx, dy), _, monitor) = self.grab {
+            let (x, y) = self.screens[n].desktop_point(sx, sy);
+            self.shown.settings_positions.insert(monitor, (x - dx, y - dy));
+            self.dirty |= topic::POSITION;
+            return;
+        }
         self.at_the_edge(n);
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         match &self.grab {
+            Grab::Settings(..) => {}
             Grab::None => {
                 self.point(n, Some((x, y)));
                 self.point_clip();
@@ -368,7 +377,7 @@ impl App {
 
     fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
-        if matches!(self.grab, Grab::Window) {
+        if matches!(self.grab, Grab::Window | Grab::Settings(..)) {
             // Any other button means "never mind".
             win::capture(None);
             return self.let_go();
@@ -416,6 +425,10 @@ impl App {
         }
         win::capture(Some(h));
         self.grab = match (&spot.act, button) {
+            (Act::MoveSettings, Button::Left) => {
+                let origin = self.screens[n].surface(Slot::Sheet).unwrap().rect;
+                Grab::Settings((x - origin.x, y - origin.y), origin, self.screens[n].m.id)
+            }
             (Act::Slide(s), Button::Left) => {
                 let thick = spot.r.h > 26.0;
                 self.slide(s, r, thick, x);
@@ -461,6 +474,10 @@ impl App {
 
     fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
+        if matches!(self.grab, Grab::Settings(..)) && button != Button::Left {
+            win::capture(None);
+            return self.let_go();
+        }
         if matches!(self.grab, Grab::Window) {
             self.moved(h, sx, sy);
         }
@@ -469,6 +486,24 @@ impl App {
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
+            Grab::Settings((dx, dy), original, source) => {
+                // Capture stays on the source until release. A new monitor gets its own scale and work area.
+                let dest = util::monitor_at(sx, sy);
+                let target = self.screen(dest).unwrap_or(&self.screens[n]);
+                let (x, y) = target.desktop_point(sx, sy);
+                let id = target.m.id;
+                if let Some(p) = self.shown.panel.as_mut().filter(|p| matches!(p.what, What::Settings(_))) {
+                    if id != source {
+                        self.shown.settings_positions.insert(source, (original.x, original.y));
+                        p.monitor = id;
+                        self.st.monitor = id;
+                        self.activate_settings = true;
+                    }
+                    self.shown.settings_positions.insert(id, (x - dx, y - dy));
+                    self.dirty |= topic::VIEW;
+                }
+                return;
+            }
             Grab::Press { win, slot, place, label, button: b, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
@@ -533,6 +568,10 @@ impl App {
     pub fn let_go(&mut self) {
         match std::mem::replace(&mut self.grab, Grab::None) {
             Grab::None => {}
+            Grab::Settings(_, original, monitor) => {
+                self.shown.settings_positions.insert(monitor, (original.x, original.y));
+                self.dirty |= topic::VIEW;
+            }
             Grab::Press { win, slot, place, .. } => {
                 if let Some(n) = self.index(win) {
                     self.squeeze(n, slot, false);
@@ -721,8 +760,8 @@ impl App {
                 }
             }
         }
-        if let Some((n, _)) = self.front() {
-            win::cancel_ime(self.screens[n].input);
+        if let Some((n, slot)) = self.front() {
+            win::cancel_ime(self.screens[n].handle(slot));
         }
     }
     pub fn set_field(&mut self, f: Option<Field>) {
@@ -877,6 +916,32 @@ impl App {
                 MenuKey::Ignore => {}
             }
             return;
+        }
+        if k == VK_F4 && win::held(VK_MENU) && matches!(self.panel(), Some(What::Settings(_))) {
+            return self.close(true);
+        }
+        if matches!(self.grab, Grab::Settings(..)) {
+            if k == VK_ESCAPE { win::capture(None); self.let_go(); }
+            return;
+        }
+        if let Some((w, Slot::Sheet, p)) = self.focus.filter(|_| matches!(k, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_HOME)) {
+            if let Some(screen) = self.index(w).map(|n| &self.screens[n]) {
+                if matches!(screen.spot(Slot::Sheet, p), Some((spot, _)) if matches!(spot.act, Act::MoveSettings)) {
+                    let r = screen.surface(Slot::Sheet).unwrap().rect;
+                    let id = screen.m.id;
+                    let step = if shift { 1. } else { 24. };
+                    match k {
+                        VK_LEFT => { self.shown.settings_positions.insert(id, (r.x - step, r.y)); }
+                        VK_RIGHT => { self.shown.settings_positions.insert(id, (r.x + step, r.y)); }
+                        VK_UP => { self.shown.settings_positions.insert(id, (r.x, r.y - step)); }
+                        VK_DOWN => { self.shown.settings_positions.insert(id, (r.x, r.y + step)); }
+                        VK_HOME => { self.shown.settings_positions.remove(&id); }
+                        _ => unreachable!(),
+                    }
+                    self.dirty |= topic::POSITION;
+                    return;
+                }
+            }
         }
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
@@ -1057,7 +1122,7 @@ impl App {
             self.set_field(None);
         }
         if self.st.focused_tray.is_some() { self.hide_tip(); }
-        self.show_focus(Some((self.screens[n].input, slot, p)));
+        self.show_focus(Some((self.screens[n].handle(slot), slot, p)));
         // In the compact layout the grid heading can scroll offscreen.
         if self.st.focused_tray.is_some() && matches!(p, Place::Body(_)) {
             if let Some((spot, from)) = self.screens[n].spot(slot, p) {
@@ -1113,7 +1178,7 @@ impl App {
     /// After repainting: places have new numbers or are gone, and pages may be new.
     pub fn check_focus(&mut self) {
         // A list changed under its chrome: a place kept by number would be another control.
-        let swapped: Vec<(isize, Slot)> = self.screens.iter_mut().flat_map(|s| s.swapped().into_iter().map(move |slot| (s.input, slot))).collect();
+        let swapped: Vec<(isize, Slot)> = self.screens.iter_mut().flat_map(|s| s.swapped().into_iter().map(move |slot| (s.handle(slot), slot))).collect();
         if let Some((w, slot, p)) = self.focus.filter(|f| swapped.contains(&(f.0, f.1))) {
             // The tab that was pressed is still there, and the keyboard goes on from it.
             let name = self.index(w).and_then(|n| self.screens[n].spot(slot, p)).map(|s| s.0.label.as_str());
@@ -1125,7 +1190,19 @@ impl App {
             self.hover = None;
         }
         // Resolve against the newly painted page, never the old row number.
-        if let Some(goal) = self.menu_focus.take() {
+        if let Some(action) = self.settings_return.take().filter(|_| self.shown.menu.is_none()) {
+            if let Some((n, Slot::Sheet)) = self.front() {
+                let target = self.screens[n].surface(Slot::Sheet).and_then(|s| s.page.order().into_iter().rev().find(|&p| {
+                    s.page.spot(p).is_some_and(|spot| match (&spot.act, &action) {
+                        (Act::Quit, Act::Quit) | (Act::Reload, Act::Reload) => true,
+                        (Act::Open(What::Menu(Menu::SettingsPages(_))), Act::Open(What::Menu(Menu::SettingsPages(_)) | What::Settings(_))) => true,
+                        (Act::Open(What::Settings(x)), Act::Open(What::Settings(y))) => x == y && matches!(p, Place::Chrome(_)),
+                        _ => false,
+                    })
+                }));
+                if let Some(p) = target { self.focus_on(n, Slot::Sheet, p); }
+            }
+        } else if let Some(goal) = self.menu_focus.take() {
             if let Some((n, Slot::Menu)) = self.front() {
                 let target = self.screens[n].surface(Slot::Menu).and_then(|s| {
                     let order = s.page.order();
@@ -1178,7 +1255,8 @@ impl App {
                 let s = &self.screens[n];
                 if let Some(r) = s.surface(slot).and_then(|f| Some(f.page.caret()?.offset(f.rect.x, f.rect.y))) {
                     let r = crate::surface::px(r, s.scale);
-                    win::caret(s.input, r.x as i32 - s.input_bounds.0, r.y as i32 - s.input_bounds.1, r.h as i32);
+                    let (x, y) = s.input_origin(slot);
+                    win::caret(s.handle(slot), r.x as i32 - x, r.y as i32 - y, r.h as i32);
                 }
             }
         }
@@ -1394,7 +1472,7 @@ impl App {
         self.cancel(Tick::Unhover);
         if !self.run.hands_off {
             let front = wins::foreground();
-            if !self.screens.iter().any(|s| s.input == front) {
+            if !self.screens.iter().any(|s| s.owns(front)) {
                 self.before = front;
             }
             win::focus(h);
@@ -1438,6 +1516,7 @@ impl App {
             return;
         }
         let Some(n) = self.index(h) else { return };
+        if self.screens[n].handle(slot) != h { return; }
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         match (what, &s.act) {
             (Ask::Focus, _) => self.focus_on(n, slot, place),

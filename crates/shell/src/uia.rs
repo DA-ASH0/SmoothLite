@@ -108,11 +108,11 @@ pub fn available(menu: bool, slot: Slot) -> bool {
 
 /// Copy what is shown now.
 pub fn publish(a: &App) {
-    let all = a.screens.iter().map(|s| {
+    let all = a.screens.iter().flat_map(|s| std::iter::once(s.input).chain(s.settings_handle()).map(move |h| (s, h))).map(|(s, h)| {
         let mut out = Snap { origin: (s.m.x, s.m.y), ..Default::default() };
         let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
         for slot in slots {
-            if !available(a.shown.menu.is_some(), slot) {
+            if s.handle(slot) != h || !available(a.shown.menu.is_some(), slot) {
                 continue;
             }
             let Some(f) = s.surface(slot).filter(|_| !matches!(slot, Slot::Bar(i) if !s.side.shows(i))) else { continue };
@@ -148,10 +148,10 @@ pub fn publish(a: &App) {
                 });
             }
         }
-        if let Some((_, slot, p)) = a.focus.filter(|f| f.0 == s.input && available(a.shown.menu.is_some(), f.1)) {
+        if let Some((_, slot, p)) = a.focus.filter(|f| f.0 == h && available(a.shown.menu.is_some(), f.1)) {
             out.focus = encode(slot, p);
         }
-        (s.input, Rc::new(out))
+        (h, Rc::new(out))
     });
     let all: HashMap<_, _> = all.collect();
     SNAPS.set(all);

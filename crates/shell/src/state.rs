@@ -65,6 +65,8 @@ pub enum AudioPane {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    SettingsPages(Page),
+    SettingsPrompt(SettingsCommand, bool),
     App(String),
     StartApp(String),
     AppActions(Box<Menu>),
@@ -230,9 +232,29 @@ pub enum Claude {
     Code,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsCommand {
+    Quit,
+    Reload,
+}
+
+impl SettingsCommand {
+    pub fn prompt(self, failed: bool) -> &'static str {
+        match (self, failed) {
+            (Self::Quit, false) => "Quit SmoothLite and restore the Windows taskbar?",
+            (Self::Reload, false) => "Reload the interface and keep your settings?",
+            (Self::Quit, true) => "Couldn’t save changes. SmoothLite is still running.",
+            (Self::Reload, true) => "Reload failed. The previous interface is still active.",
+        }
+    }
+}
+
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    MoveSettings,
+    Reload,
+    ConfirmSettings(SettingsCommand),
     Tree(Menu),
     BarLock(bool, Island),
     UndoBar,

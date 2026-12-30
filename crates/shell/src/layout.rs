@@ -155,6 +155,23 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
+/// Keep confirmation away from the invoking button, even on a double click.
+pub fn settings_prompt(work: Rect, button: Rect, size: (f32, f32)) -> Rect {
+    let w = size.0.min(work.w);
+    let h = size.1.min(work.h);
+    let x = button.x.clamp(work.x, (work.right() - w).max(work.x));
+    let y = (button.y - h - 6.).clamp(work.y, (work.bottom() - h).max(work.y));
+    rect(x, y, w, h)
+}
+
+pub fn settings(ctx: Ctx, size: (f32, f32), work: Rect, position: Option<(f32, f32)>) -> Rect {
+    let w = size.0.min(work.w).max(1.);
+    let h = size.1.min(work.h).max(1.);
+    let center = middle(ctx, (w, h));
+    let (x, y) = position.unwrap_or((center.x, center.y));
+    rect(x.clamp(work.x, (work.right() - w).max(work.x)), y.clamp(work.y, (work.bottom() - h).max(work.y)), w, h)
+}
+
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
@@ -167,6 +184,25 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
     }
+    #[test]
+    fn settings_fit_the_work_area_after_scale_or_monitor_changes() {
+        for (w, h) in [(1920., 1080.), (800., 350.), (1280. / 1.5, 720. / 1.5)] {
+            let (ctx, _) = screen(w, h);
+            for top in [0., 62.] {
+                let work = rect(18., top, w - 24., h - 62.);
+                for pos in [None, Some((-2500., 300.)), Some((3840., 2140.))] {
+                    let r = settings(ctx, (932., 646.), work, pos);
+                    assert!(r.x >= work.x && r.y >= work.y);
+                    assert!(r.right() <= work.right() + 0.01 && r.bottom() <= work.bottom() + 0.01);
+                    assert!(r.w >= 740. && r.h >= 260.);
+                    let button = rect(r.x + 12., r.bottom() - 42., 148., 34.);
+                    let prompt = settings_prompt(work, button, (375., 129.));
+                    assert!(prompt.bottom() < button.y && prompt.y >= work.y && prompt.right() <= work.right() + 0.01);
+                }
+            }
+        }
+    }
+
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
     }

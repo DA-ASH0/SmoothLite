@@ -183,6 +183,8 @@ pub struct App {
     pub turned: i32,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
+    pub settings_return: Option<Act>,
+    pub activate_settings: bool,
     pub audio_focus: Option<AudioPane>,
     pub menu_focus: Option<crate::views::menu::FileFocus>,
     pub focus: Option<(isize, Slot, Place)>,
@@ -302,6 +304,8 @@ impl App {
             turned: 0,
             grab: crate::input::Grab::None,
             focus_tray: false,
+            settings_return: None,
+            activate_settings: false,
             audio_focus: None,
             menu_focus: None,
             focus: None,
@@ -487,6 +491,14 @@ impl App {
                 self.to.loader.load(k, window);
             }
         }
+        if std::mem::take(&mut self.activate_settings) && matches!(self.panel(), Some(What::Settings(_))) {
+            if let Some(h) = self.screen(self.st.monitor).and_then(Overlay::settings_handle) {
+                if !self.run.hands_off && wins::foreground() != h { win::focus(h); }
+            } else {
+                self.close(false);
+                self.say("Settings unavailable", "Try opening Settings again.");
+            }
+        }
         self.check_focus();
         self.demand();
         crate::uia::publish(self);
@@ -606,7 +618,7 @@ impl App {
             }
             Tick::Passing => {
                 if let Some(p) = self.passing.take() {
-                    let ours = self.screens.iter().any(|s| s.input == p.holder);
+                    let ours = self.screens.iter().any(|s| s.owns(p.holder));
                     if ours && wins::foreground() == p.holder && self.shown.panel.is_none() && wins::exists(p.before) {
                         wins::activate(p.before);
                     }
@@ -735,7 +747,7 @@ impl App {
             }
             Tick::TrayClick => {
                 self.tray_click = None;
-                let ours = self.screens.iter().any(|s| s.input == wins::foreground());
+                let ours = self.screens.iter().any(|s| s.owns(wins::foreground()));
                 if !ours && !self.soft && self.tray_menu.is_none() && self.panel().is_some_and(|p| matches!(p, What::Quick(_))) {
                     self.close(false);
                 }
@@ -748,8 +760,12 @@ impl App {
 
     fn event(&mut self, e: Ev) {
         match e {
-            Ev::Active(h, on) => {
-                if !self.screens.iter().any(|s| s.input == h) {
+            Ev::Active(h, on, other) => {
+                if !self.screens.iter().any(|s| s.owns(h)) {
+                    return;
+                }
+                // A Settings-to-overlay handoff can queue deactivation after its successor opens.
+                if !on && self.screens.iter().any(|s| s.owns(h) && s.owns(other)) {
                     return;
                 }
                 self.active = on;
@@ -762,7 +778,7 @@ impl App {
                     return;
                 }
                 // Clicking anywhere else closes what is open. If it is on another screen, the keyboard has only gone there.
-                let here = |p: &Option<Panel>| p.as_ref().is_some_and(|p| self.screen(p.monitor).is_none_or(|s| s.input == h));
+                let here = |p: &Option<Panel>| p.as_ref().is_some_and(|p| self.screen(p.monitor).is_none_or(|s| s.owns(h)));
                 // What is in the middle of the screen is a window of its own, and stays next to the others.
                 if !on && !self.soft && here(&self.shown.panel) && !self.panel().is_some_and(in_the_middle) {
                     self.close(false);
@@ -878,7 +894,7 @@ impl App {
         let holder = wins::foreground();
         self.passing = Some(Passing { holder, before: self.before, known });
         // Started from the bar, the keyboard is with another program, where somebody may go on typing.
-        let ours = self.screens.iter().any(|s| s.input == holder);
+        let ours = self.screens.iter().any(|s| s.owns(holder));
         self.later(Tick::Passing, if ours { 15_000 } else { 5000 });
         wins::let_forward();
     }
@@ -929,7 +945,7 @@ impl App {
     /// Another window came to the front.
     fn activated(&mut self) {
         let h = wins::root_owner(wins::foreground());
-        if self.screens.iter().any(|s| s.input == h) || h == 0 {
+        if self.screens.iter().any(|s| s.owns(h)) || h == 0 {
             return;
         }
         if self.st.active != h {
@@ -1274,10 +1290,9 @@ impl App {
         }
     }
     fn build(&mut self) -> Result<()> {
-        self.screens.clear();
-        for m in self.monitors() {
-            self.screens.push(Overlay::new(&self.gfx, &self.st, &m)?);
-        }
+        let next = self.monitors().iter().map(|m| Overlay::new(&self.gfx, &self.st, m)).collect::<Result<Vec<_>>>()?;
+        if next.is_empty() { return Err(windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL)); }
+        self.screens = next;
         for s in &self.screens {
             crate::drop::accept(s.input);
         }
@@ -1297,7 +1312,7 @@ impl App {
             let now = self.monitors();
             now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
         };
-        if same {
+        if same && self.failed == 0 {
             if self.gfx.recover() {
                 for s in &mut self.screens {
                     s.recover_thumbs();
@@ -1311,13 +1326,19 @@ impl App {
             for s in &mut self.screens {
                 s.check_strip(&self.st);
             }
+            if matches!(self.panel(), Some(What::Settings(_))) { self.dirty |= topic::VIEW; }
             return;
         }
         self.start_over();
     }
     pub fn start_over(&mut self) {
+        let settings = self.shown.panel.clone().filter(|p| matches!(p.what, What::Settings(_)));
+        let active = self.screens.iter().any(|s| s.owns(wins::foreground()));
+        let positions = std::mem::take(&mut self.shown.settings_positions);
         self.close_menu();
+        if matches!(self.grab, crate::input::Grab::Settings(..)) { win::capture(None); }
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
+        self.shown.settings_positions = positions;
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
         if self.build().is_ok() {
@@ -1336,6 +1357,16 @@ impl App {
                 tray::stop();
                 taskbar::give_back(Duration::ZERO);
             }
+        }
+        if let Some(mut p) = settings {
+            if self.screen(p.monitor).is_none() {
+                p.monitor = self.here();
+                self.shown.settings_positions.remove(&p.monitor);
+            }
+            self.st.monitor = p.monitor;
+            self.shown.panel = Some(p);
+            self.activate_settings = active;
+            self.dirty |= topic::VIEW;
         }
         self.wallpaper();
         self.look_around();
@@ -1498,7 +1529,7 @@ impl App {
     pub fn look_around(&mut self) {
         let foreground = wins::foreground();
         // Start takes focus from the game. Keep checking the window it will return to.
-        let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
+        let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.owns(foreground)) { self.before } else { foreground };
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
         for s in &self.screens {
@@ -1719,12 +1750,21 @@ impl App {
         }
         self.dirty |= topic::VIEW;
         // A game can keep recentering the pointer until it loses foreground focus.
+        if matches!(what, What::Settings(_)) && matches!(self.settings_return, Some(Act::Open(What::Menu(Menu::SettingsPages(_))))) {
+            self.settings_return = Some(Act::Open(what.clone()));
+        }
+        self.activate_settings = matches!(what, What::Settings(_));
+        if self.activate_settings {
+            let front = wins::foreground();
+            if !self.screens.iter().any(|s| s.owns(front)) { self.before = front; }
+            return;
+        }
         let switcher = what == What::Switcher;
         if !self.run.hands_off && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 let front = wins::foreground();
                 if front != h {
-                    if !self.screens.iter().any(|s| s.input == front) {
+                    if !self.screens.iter().any(|s| s.owns(front)) {
                         self.before = front;
                     }
                     win::focus(h);
@@ -1831,7 +1871,7 @@ impl App {
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
         let mine = wins::foreground();
-        if back && self.before != 0 && self.screens.iter().any(|s| s.input == mine) {
+        if back && self.before != 0 && self.screens.iter().any(|s| s.owns(mine)) {
             // The window that was in front may be the one that was just closed.
             let next = Some(self.before).filter(|w| wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd)).map(|w| w.hwnd));
             if let Some(w) = next {
@@ -1851,7 +1891,13 @@ impl App {
     }
     pub fn close_menu(&mut self) {
         self.menu_focus = None;
-        if self.shown.menu.take().is_some() {
+        if let Some(menu) = self.shown.menu.take() {
+            self.settings_return = match menu.what {
+                What::Menu(Menu::SettingsPrompt(SettingsCommand::Quit, _)) => Some(Act::Quit),
+                What::Menu(Menu::SettingsPrompt(SettingsCommand::Reload, _)) => Some(Act::Reload),
+                What::Menu(Menu::SettingsPages(p)) => Some(Act::Open(What::Menu(Menu::SettingsPages(p)))),
+                _ => None,
+            };
             self.shown.tip = None;
             self.cancel(Tick::Tip);
             self.st.document_request = self.st.document_request.wrapping_add(1);
@@ -1887,9 +1933,13 @@ impl App {
                 });
             }
         }
+        let settings = matches!(self.panel(), Some(What::Settings(_)));
+        if matches!(what, What::Menu(Menu::SettingsPrompt(..) | Menu::SettingsPages(_))) {
+            self.menu_focus = Some(crate::views::menu::FileFocus::Settings);
+        }
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
-        if !self.run.hands_off {
+        if !self.run.hands_off && !settings {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 if wins::foreground() != h {
                     self.before = wins::foreground();
@@ -2234,7 +2284,7 @@ impl App {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.
-            if let Some(p) = open {
+            if let Some(p) = open.filter(|p| !matches!(p.what, What::Settings(_))) {
                 self.open(p.what, Some(p.monitor), None);
             }
         }
@@ -2294,6 +2344,15 @@ impl App {
     }
 
     pub fn save(&mut self) {
+        self.flush_changes();
+    }
+
+    pub fn save_before_quit(&mut self) -> bool {
+        self.screen_time();
+        self.flush_changes()
+    }
+
+    fn flush_changes(&mut self) -> bool {
         let u = std::mem::take(&mut self.unsaved);
         let st = &self.st;
         let mut ok = true;
@@ -2317,6 +2376,19 @@ impl App {
             self.unsaved = u;
             self.later(Tick::Save, 30_000);
         }
+        ok
+    }
+
+    pub fn reload_interface(&mut self) -> Result<()> {
+        let mut batch = Vec::new();
+        for screen in &mut self.screens {
+            screen.prepare_reload(&self.st, self.motion, &mut batch)?;
+        }
+        for page in &batch { page.reveal()?; }
+        for page in batch { page.commit(); }
+        self.hover = None;
+        self.dirty |= topic::ALL;
+        Ok(())
     }
 
     pub fn quit(&mut self) {

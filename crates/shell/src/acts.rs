@@ -63,6 +63,29 @@ impl App {
     }
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
+        if let Act::ConfirmSettings(action) = a {
+            // Reject stale input, including a queued invoke after dismissal or a page switch.
+            if at.slot != Slot::Menu || !matches!(self.panel(), Some(What::Settings(_)))
+                || !matches!(self.shown.menu.as_ref(), Some(p) if p.monitor == at.monitor && matches!(p.what, What::Menu(Menu::SettingsPrompt(x, _)) if x == action)) {
+                return;
+            }
+            let anchor = self.shown.menu.as_ref().unwrap().from;
+            self.close_menu();
+            self.set_field(None);
+            let ok = match action {
+                SettingsCommand::Quit => {
+                    if self.save_before_quit() { self.quit(); return; }
+                    false
+                }
+                SettingsCommand::Reload => self.reload_interface().is_ok(),
+            };
+            if !ok {
+                self.open_menu(What::Menu(Menu::SettingsPrompt(action, true)), at.monitor, anchor.x, anchor.y);
+            } else {
+                self.say("Interface reloaded", "Your settings are unchanged.");
+            }
+            return;
+        }
         let editing = self.shown.menu.as_ref().is_some_and(|p| matches!(&p.what, What::Menu(Menu::Branch(..) | Menu::Widgets(_))));
         if at.slot == Slot::Menu && !matches!(&a, Act::Adjust(_) | Act::Tree(_) | Act::UndoBar | Act::BarLock(false, _)) {
             self.close_menu();
@@ -103,6 +126,9 @@ impl App {
                 self.open(What::QuickUpdate, Some(at.monitor), from)
             }
             Act::Open(w) => {
+                if at.slot == Slot::Sheet && matches!(w, What::Settings(_)) && self.focus.is_some() {
+                    self.settings_return = Some(Act::Open(w.clone()));
+                }
                 let from = if matches!(at.slot, Slot::Bar(_)) || matches!(w, What::Windows(_)) { Some(at.from) } else { self.shown.panel.as_ref().filter(|p| p.monitor == at.monitor).map(|p| p.from) };
                 self.open(w, Some(at.monitor), from)
             }
@@ -545,7 +571,17 @@ impl App {
                 self.close(false);
                 crate::pick::colour(&self.link);
             }
-            Act::Quit => self.quit(),
+            Act::Quit | Act::Reload => {
+                if at.slot != Slot::Sheet || !matches!(self.panel(), Some(What::Settings(_))) { return; }
+                let action = if matches!(a, Act::Quit) { SettingsCommand::Quit } else { SettingsCommand::Reload };
+                self.set_field(None);
+                self.open_menu(What::Menu(Menu::SettingsPrompt(action, false)), at.monitor, at.from.x, at.from.y);
+            }
+            Act::MoveSettings => {
+                self.shown.settings_positions.remove(&at.monitor);
+                self.dirty |= topic::VIEW;
+            }
+            Act::ConfirmSettings(_) => unreachable!(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
                 pids.sort_unstable();

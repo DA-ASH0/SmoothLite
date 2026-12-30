@@ -2,6 +2,14 @@
 
 ## 0.6.8 development
 
+### Movable Settings and interface recovery
+
+Settings uses an independent, normal-Z-order window with a rounded input region. Its content uses the same logical coordinates as the taskbar. The topmost overlay excludes the Settings sheet from its input mask. The title drag keeps capture on the original display until release, then uses the destination display's scale and available work area. Screen-relative positions last for the session. A missing display falls back to an active SmoothLite screen. A compact page selector keeps the four groups visible on short screens. Unlock remains exclusive to Start.
+
+Settings opens confirmations above the invoking button with Cancel focused. Escape and cancellation return to the initiating control. Quit commits pending edits and checks saves before entering normal shutdown. Reload stages fresh taskbar and Settings pages on the existing glass surfaces, preserves scroll and retires the old pages only after all replacements are ready. Failed preparation drops the batch and offers retry. The process, services, desktop reservation and preference files stay in place.
+
+Sample review on f793c14 plus this change covered settings-look, settings-edit, settings-background, settings-pages, settings-quit, settings-reload, settings-retry and settings-save-error. Compare short and compact light at 150% with menu-quick and start-dock. The verify-settings render option exercises detached composition, footer hit targets, focus, scroll and replacement rollback. Live checks remain for window stacking and focus, Narrator, drag capture across mixed DPI, disappearing displays, fullscreen and auto-hide, actual disk and device failures and Windows taskbar restoration.
+
 ### Quick controls and background apps
 
 Quick is the only tray surface. The eight-column grid preserves registration indices and shows every available third-party icon regardless of old Pin, Alert, Flyout or visibility preferences. Leave serialized legacy choices readable. Ignore the old dock island during layout and editing. The former Quiet layout uses Balanced geometry. Keep Refresh under Features → Background apps and keep the owner’s click, double-click, right-click and confirmed process actions. Win+B targets the first available icon. The heading identifies keyboard focus.

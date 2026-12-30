@@ -44,7 +44,7 @@ pub enum Ev {
     Key(u16),
     Char(char),
     Ime(Ime),
-    Active(isize, bool),
+    Active(isize, bool, isize),
     /// The shell hook: code and window.
     Shell(u32, isize),
     Clipboard,
@@ -237,7 +237,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 }
             }
             WM_ACTIVATE => {
-                push(Ev::Active(me, w.0 & 0xffff != WA_INACTIVE as usize));
+                push(Ev::Active(me, w.0 & 0xffff != WA_INACTIVE as usize, l.0));
                 // This is what gives the window the keyboard.
                 return DefWindowProcW(h, m, w, l);
             }
@@ -315,6 +315,18 @@ pub fn host() -> Result<isize> {
         // Another instance may run without our rights, or with more.
         let _ = ChangeWindowMessageFilterEx(h, call_message(), MSGFLT_ALLOW, None);
         smooth_platform::clipboard::watch(id(h));
+        Ok(id(h))
+    }
+}
+
+pub fn settings_window() -> Result<isize> {
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let h = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW, CLASS, w!("SmoothLite Settings"),
+            WS_POPUP, 0, 0, 1, 1, None, None, Some(hi.into()), None)?;
+        use windows::Win32::Graphics::Dwm::*;
+        let on = BOOL(1);
+        let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
         Ok(id(h))
     }
 }

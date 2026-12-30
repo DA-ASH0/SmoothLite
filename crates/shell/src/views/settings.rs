@@ -26,7 +26,7 @@ pub fn symbol(s: Section) -> char {
     }
 }
 
-fn page(p: Page) -> (char, &'static str) {
+pub fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::Desktop => (g::SPEAKER, "Quick controls"),
         Page::General => (g::SETTINGS, tr("General")),
@@ -48,26 +48,40 @@ fn page(p: Page) -> (char, &'static str) {
     }
 }
 
+pub fn quit_color(dark: bool) -> smooth_core::color::Color {
+    smooth_core::color::rgb(if dark { 0xffaaaa } else { 0x861527 })
+}
+
 pub fn draw(ui: &mut Ui, p: Page) {
     let c = ui.c;
     let mut a = ui.p.area();
-    let mut nav = a.cut_left(NAV).inset(12.0, 14.0);
-    let mut top = nav.cut_top(46.0);
+    let short = a.h < 420.;
+    let mut top = a.cut_top(if short { 38. } else { 50. }).inset(12., 0.);
+    let close = top.cut_right(36.).center(34., 32.);
+    let handle = ui.spot(top, "Move Settings", 10., Act::MoveSettings);
+    handle.glow = None;
+    handle.detail = "Drag or use arrow keys to move. Home centers the window.".into();
+    ui.icon_button(close, g::CLOSE, tr("Close"), Act::Close);
+    let grip = top.cx() + 18.;
+    for i in -2..=2 {
+        ui.p.circle(grip + i as f32 * 6., top.cy(), 1.3, c.dim);
+    }
     top.cut_left(8.0);
     mark(ui, top.cut_left(22.0).center(20.0, 20.0));
     top.cut_left(10.0);
-    ui.text(smooth_core::APP, top, 15.0, 600, c.text);
-    nav.cut_top(8.);
-    let locked = ui.st.cfg.bar.locked;
-    let mut footer = nav.cut_bottom(48.).inset(1., 5.);
-    if locked {
-        ui.p.icon(g::LOCK, footer.cut_left(28.), 14., c.dim);
-        ui.text("Right-click Start to unlock", footer, 12., 400, c.text);
-    } else {
-        ui.button(footer, Some(g::LOCK), "Lock taskbar", Kind::Normal, Act::BarLock(true, Island::Apps));
+    ui.text(smooth_core::APP, top.cut_left(90.), 15.0, 600, c.text);
+    if a.w > 480. {
+        ui.text(tr("Settings"), top, 13., 400, c.dim);
     }
+    ui.p.fill(a.cut_top(1.), 0., c.line);
+    let mut footer = a.cut_bottom(if short { 46. } else { 56. });
+    ui.p.fill(footer.cut_top(1.), 0., c.line);
+    footer = footer.inset(12., 0.);
+    let mut nav = a.cut_left(if a.w < 760. { 200. } else { NAV }).inset(10., if short { 4. } else { 12. });
     let active = p.section();
-    let step = (nav.h / (Section::ALL.len() + active.pages().len()) as f32).min(42.);
+    let count = Section::ALL.len() + active.pages().len();
+    let compact = nav.h < count as f32 * 35.;
+    let step = (nav.h / if compact { 5. } else { count as f32 }).min(42.);
     let update = ui.st.update.newer().is_some();
     for group in Section::ALL {
         let expanded = group == active;
@@ -83,6 +97,16 @@ pub fn draw(ui: &mut Ui, p: Page) {
         }
         ui.spot(r, group.label(), 10., Act::Open(What::Settings(group.pages()[0]))).role = Role::Radio(expanded);
         if !expanded {
+            continue;
+        }
+        if compact {
+            let mut r = nav.cut_top(step).inset(0., 2.);
+            r.cut_left(12.);
+            ui.p.fill(r, 10., c.accent.mix(c.card, 0.86));
+            ui.spot(r, page(p).1, 10., Act::Open(What::Menu(Menu::SettingsPages(p)))).detail = "Choose a page".into();
+            let mut q = r.inset(9., 0.);
+            ui.p.icon(g::DOWN, q.cut_right(14.), 11., c.accent);
+            ui.text(page(p).1, q, 13., 600, c.text);
             continue;
         }
         let rail = nav.x + 21.;
@@ -105,13 +129,26 @@ pub fn draw(ui: &mut Ui, p: Page) {
         }
     }
     ui.p.fill(rect(a.x, a.y + 16.0, 1.0, a.h - 32.0), 0.0, c.line);
-    let mut a = a.inset(26.0, 16.0);
-    let mut head = a.cut_top(50.0);
-    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
-    ui.text(active.label(), head.cut_top(19.), 12., 600, c.accent);
-    ui.text(page(p).1, head, 20.0, 600, c.text);
-    a.cut_top(8.0);
-    if matches!(p, Page::General | Page::Look | Page::Bar | Page::Motion | Page::Widgets) {
+    let quit = footer.cut_left(148.).center(148., 34.);
+    let red = quit_color(c.dark);
+    ui.p.fill(quit, 11., red.alpha(0.12));
+    let mut q = quit.inset(12., 0.);
+    ui.p.icon(g::POWER, q.cut_left(16.), 15., red);
+    q.cut_left(7.);
+    ui.text("Quit SmoothLite", q, 13., 600, red);
+    ui.spot(quit, "Quit SmoothLite", 11., Act::Quit).detail = "Ask before quitting".into();
+    footer.cut_left(8.);
+    ui.button(footer.cut_left(96.).center(96., 34.), Some(g::REFRESH), "Reload", Kind::Normal, Act::Reload).detail = "Reload the interface without restarting".into();
+    if ui.st.cfg.bar.locked {
+        let mut hint = footer.cut_right(184.);
+        ui.p.icon(g::LOCK, hint.cut_left(24.), 14., c.dim);
+        ui.text("Right-click Start to unlock", hint, 12., 400, c.text);
+    } else {
+        ui.button(footer.cut_right(148.).center(148., 34.), Some(g::LOCK), "Lock taskbar", Kind::Normal, Act::BarLock(true, Island::Apps));
+    }
+    let mut a = a.inset(if a.w < 520. { 12. } else { 24. }, if short { 4. } else { 12. });
+    ui.text(page(p).1, a.cut_top(if short { 30. } else { 40. }), 20.0, 600, c.text);
+    if a.h >= 260. && matches!(p, Page::General | Page::Look | Page::Bar | Page::Motion | Page::Widgets) {
         preview(ui, a.cut_top(86.).inset(0., 3.));
     }
     // Measure the page by laying it out without painting.
@@ -816,7 +853,6 @@ fn rows(l: &mut List, p: Page) {
             l.button(concat!("Smooth Lite ", env!("CARGO_PKG_VERSION")), "DA-ASH0/SmoothLite on GitHub", "Check for updates", Act::Open(What::Update));
             l.note("Checks are manual. Only published stable releases appear here. Changes on GitHub’s main branch arrive with the next release.");
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
-            l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
     }
 }

@@ -281,7 +281,9 @@ impl Page {
         } else {
             glass.content.Children()?.InsertAtTop(&root)?;
         }
-        glass.above.Children()?.InsertAtTop(&above)?;
+        glass.above.Children()?.InsertAtTop(&above).inspect_err(|_| {
+            let _ = root.Parent().and_then(|p| p.Children()).and_then(|c| c.Remove(&root));
+        })?;
         Ok(Page {
             tab: None,
             closing_tab: None,
@@ -732,7 +734,11 @@ impl Page {
     pub fn order(&self) -> Vec<Place> {
         let chrome = (0..self.out.spots.len()).map(Place::Chrome);
         let Some(b) = &self.body else { return chrome.collect() };
-        let (top, bottom): (Vec<_>, Vec<_>) = chrome.partition(|p| matches!(p, Place::Chrome(i) if self.out.spots[*i].r.y < b.area.y));
+        // The sidebar sits beside the list. Traverse all its pages before entering the list.
+        let (top, bottom): (Vec<_>, Vec<_>) = chrome.partition(|p| matches!(p, Place::Chrome(i) if {
+            let r = self.out.spots[*i].r;
+            r.y < b.area.y || r.right() <= b.area.x && r.y < b.area.bottom()
+        }));
         top.into_iter().chain((0..b.out.spots.len()).map(Place::Body)).chain(bottom).collect()
     }
     /// The place of a field's text on the page and the size of its letters.
@@ -896,7 +902,47 @@ pub struct Surface {
     pub rect: Rect,
 }
 
+/// Keep the old page alive until every display has a painted replacement.
+/// Dropping an uncommitted batch detaches all tentative visuals.
+pub struct Replacement<'a> {
+    surface: &'a mut Surface,
+    next: Option<Page>,
+}
+
+impl Drop for Replacement<'_> {
+    fn drop(&mut self) {
+        if let Some(page) = self.next.take() { page.remove(&self.surface.glass); }
+    }
+}
+
+impl Replacement<'_> {
+    pub fn reveal(&self) -> Result<()> {
+        let page = self.next.as_ref().unwrap();
+        page.root.SetIsVisible(true)?;
+        page.above.SetIsVisible(true)
+    }
+    pub fn commit(mut self) {
+        let surface = &mut self.surface;
+        for (page, _) in surface.old.drain(..) { page.remove(&surface.glass); }
+        std::mem::replace(&mut surface.page, self.next.take().unwrap()).remove(&surface.glass);
+        surface.swapped = true;
+    }
+}
+
 impl Surface {
+    pub fn prepare_reload(&mut self, cx: &Cx) -> Result<Replacement<'_>> {
+        let next = Page::new(cx, &self.glass, &self.what)?;
+        let mut pending = Replacement { surface: self, next: Some(next) };
+        let s = &pending.surface;
+        let page = pending.next.as_mut().unwrap();
+        page.root.SetIsVisible(false)?;
+        page.above.SetIsVisible(false)?;
+        page.paint(cx, &s.glass, &s.what, s.rect, false)?;
+        if let (Some(b), Some(old)) = (&mut page.body, &s.page.body) {
+            b.resume(cx, &s.what, old.scroll)?;
+        }
+        Ok(pending)
+    }
     /// `anchor`: the point that stays while the glass grows.
     pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32)) -> Result<Surface> {
         let glass = Glass::new(cx.gfx, overlay)?;

@@ -126,6 +126,9 @@ pub fn run(args: &[String]) -> Result<()> {
             }
             os::image::save_png(std::path::Path::new(&out), &Pixels { w, h, bgra: px })?;
         }
+        if has("verify-settings") {
+            verify_settings(&gfx, &st, scale)?;
+        }
         if name == "start-dock" && has("verify-dock") {
             verify_dock(&gfx, &st, scale, has("compact"))?;
         }
@@ -134,6 +137,54 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         Ok(())
     }
+}
+
+/// Exercise focus, containment, successful reload and rollback on detached visuals.
+fn verify_settings(gfx: &Rc<Gfx>, st: &State, scale: f32) -> Result<()> {
+    use crate::surface::{Cx, Surface};
+    use smooth_compose::{parts::Lens, Backdrop, GlassStyle};
+    let style = GlassStyle::new(gfx, Backdrop::Solid, scale, 0.4)?;
+    let lens = Lens::new(gfx)?;
+    for (w, h) in [(1366., 768.), (800., 350.)] {
+        let ctx = Ctx { apps: 0, monitor: 1, w, h };
+        let motion = smooth_motion::Motion { reduced: true, ..Default::default() };
+        let cx = Cx { gfx, st, motion, ctx, scale, lens: &lens };
+        for page in [Page::Look, Page::Tray, Page::About, Page::Search] {
+            let what = What::Settings(page);
+            let r = layout::middle(ctx, views::size(st, &gfx.shared, ctx, &what));
+            let mut s = Surface::new(&cx, &style, (w * scale, h * scale), &what, r, (0.5, 0.5))?;
+            let order = s.page.order();
+            let find = |test: fn(&Act) -> bool| order.iter().copied().find(|p| test(&s.page.spot(*p).unwrap().act)).unwrap();
+            let title = find(|a| matches!(a, Act::MoveSettings));
+            let quit = find(|a| matches!(a, Act::Quit));
+            let reload = find(|a| matches!(a, Act::Reload));
+            assert_eq!(order.first(), Some(&title));
+            let footer = order.iter().position(|p| *p == quit).unwrap();
+            assert!(order[footer..].iter().all(|p| matches!(p, crate::surface::Place::Chrome(_))));
+            assert_eq!(order[footer + 1], reload);
+            assert!(s.page.place(quit).unwrap().right() < s.page.place(reload).unwrap().x);
+            for p in [title, quit, reload] {
+                let b = s.page.place(p).unwrap();
+                assert!(b.x >= 0. && b.y >= 0. && b.right() <= r.w && b.bottom() <= r.h);
+                assert_eq!(s.page.hit(b.cx(), b.cy()), Some(p));
+                s.page.focus(&cx, &what, Some(p))?;
+            }
+            s.page.scroll(&cx, &what, 120.)?;
+            let body = order.iter().find(|p| matches!(p, crate::surface::Place::Body(_))).copied();
+            let before = body.and_then(|p| s.page.place(p));
+            let layers = (s.glass.content.Children()?.Count()?, s.glass.above.Children()?.Count()?);
+            for commit in [false, true] {
+                let pending = s.prepare_reload(&cx)?;
+                pending.reveal()?;
+                if commit { pending.commit(); } else { drop(pending); }
+                assert_eq!((s.glass.content.Children()?.Count()?, s.glass.above.Children()?.Count()?), layers);
+                assert_eq!(body.and_then(|p| s.page.place(p)), before);
+                assert_eq!(s.page.order(), order);
+                s.page.focus(&cx, &what, Some(reload))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Exercise the real composition tree with no window, input hooks or desktop target.
@@ -275,6 +326,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
+        "settings-edit" => {
+            st.cfg.bar.locked = false;
+            What::Settings(Page::General)
+        }
+        "settings-quit" => What::Menu(Menu::SettingsPrompt(SettingsCommand::Quit, false)),
+        "settings-reload" => What::Menu(Menu::SettingsPrompt(SettingsCommand::Reload, false)),
+        "settings-retry" => What::Menu(Menu::SettingsPrompt(SettingsCommand::Reload, true)),
+        "settings-save-error" => What::Menu(Menu::SettingsPrompt(SettingsCommand::Quit, true)),
+        "settings-pages" => What::Menu(Menu::SettingsPages(Page::Tray)),
         "settings-background" => What::Settings(Page::Tray),
         "quick-unknown" | "quick-offline" | "quick-wired" | "quick-both" => {
             st.net.ethernet = matches!(name, "quick-wired" | "quick-both");

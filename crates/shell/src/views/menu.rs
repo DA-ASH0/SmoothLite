@@ -23,6 +23,7 @@ struct Item {
 /// Resolve focus by action after layout. Loading and paging can change every index.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FileFocus {
+    Settings,
     First,
     Files,
     Pins,
@@ -53,7 +54,8 @@ impl FileFocus {
 
     pub fn matches(self, act: &Act) -> bool {
         matches!((self, act),
-            (Self::Tools, Act::Tree(Menu::WindowsTools))
+            (Self::Settings, Act::None | Act::Open(What::Settings(_)))
+            | (Self::Tools, Act::Tree(Menu::WindowsTools))
             | (Self::Management, Act::Tree(Menu::Management))
             | (Self::Process, Act::Tree(Menu::Process(..)))
             | (Self::Edits, Act::Tree(Menu::AppEdits(_)))
@@ -740,6 +742,21 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
+        Menu::SettingsPages(p) => p.section().pages().iter().map(|&x| {
+            i(if x == *p { g::CHECK } else { NONE }, super::settings::page(x).1, Act::Open(What::Settings(x)))
+        }).collect(),
+        Menu::SettingsPrompt(action, failed) => {
+            use SettingsCommand::*;
+            let title = action.prompt(*failed);
+            let mut cancel = i(g::BACK, tr("Cancel"), Act::None);
+            cancel.as_mut().unwrap().detail = Some(title.into());
+            let confirm = Act::ConfirmSettings(*action);
+            let go = match action {
+                Quit => bad(g::POWER, if *failed { "Retry save and quit" } else { "Quit SmoothLite" }, confirm),
+                Reload => i(g::REFRESH, if *failed { "Retry reload" } else { "Reload" }, confirm),
+            };
+            vec![i(QUESTION, title, Act::None), None, cancel, go]
+        }
         Menu::Bar => items(st, monitor, &Menu::EditBar(Island::Apps)),
         Menu::Language => {
             let now = st.cfg.general.language.as_str();
@@ -933,7 +950,7 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         spot.detail = i.detail.unwrap_or_default();
         spot.tip = tip;
         let mut q = r.inset(11.0, 0.0);
-        let col = if i.bad { c.bad } else { c.text };
+        let col = if i.bad && matches!(m, Menu::SettingsPrompt(..)) { super::settings::quit_color(c.dark) } else if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
         if let Some((key, origin)) = doc {
             if let Some(bitmap) = ui.st.icon(&key) {
@@ -974,6 +991,38 @@ mod editor_tests {
     fn state() -> State {
         State::new(Config::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
     }
+    #[test]
+    fn settings_prompts_default_to_cancel_and_retry_only_the_requested_action() {
+        let st = state();
+        for action in [SettingsCommand::Quit, SettingsCommand::Reload] {
+            for failed in [false, true] {
+                let rows = items(&st, 1, &Menu::SettingsPrompt(action, failed));
+                let mut buttons = rows.iter().flatten().filter(|row| row.glyph != QUESTION);
+                let cancel = buttons.next().unwrap();
+                assert!(matches!(cancel.act, Act::None) && FileFocus::Settings.matches(&cancel.act));
+                assert_eq!(cancel.detail.as_deref(), Some(action.prompt(failed)));
+                let go = buttons.next().unwrap();
+                assert!(matches!(go.act, Act::ConfirmSettings(x) if x == action));
+                assert_eq!(go.bad, action == SettingsCommand::Quit);
+                assert!(buttons.next().is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn compact_settings_reaches_every_page_in_its_group() {
+        let st = state();
+        for page in Page::ALL {
+            let rows = items(&st, 1, &Menu::SettingsPages(page));
+            let pages = rows.iter().flatten().map(|row| {
+                let Act::Open(What::Settings(p)) = row.act else { panic!("unexpected command") };
+                assert_eq!(row.glyph == g::CHECK, p == page);
+                p
+            }).collect::<Vec<_>>();
+            assert_eq!(pages, page.section().pages());
+        }
+    }
+
     #[test]
     fn only_the_registered_steam_client_gets_tasks_and_actions_remain_reachable() {
         let mut st = state();

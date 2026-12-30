@@ -116,6 +116,8 @@ impl Side {
 #[derive(Default, Clone)]
 pub struct Shown {
     pub panel: Option<Panel>,
+    /// Logical offsets relative to each display. Never persisted as desktop pixels.
+    pub settings_positions: std::collections::HashMap<isize, (f32, f32)>,
     pub menu: Option<Panel>,
     pub tip: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
@@ -134,7 +136,49 @@ pub enum Slot {
     Bar(Island),
 }
 
+/// Settings has its own non-topmost target. No desktop-sized input window or curtain.
+struct SettingsWindow {
+    h: isize,
+    _target: DesktopWindowTarget,
+    root: ContainerVisual,
+    bounds: Option<Rect>,
+}
+
+impl SettingsWindow {
+    fn new(gfx: &Gfx) -> Result<Self> {
+        let h = win::settings_window()?;
+        let create = || -> Result<Self> {
+            let target = unsafe { gfx.compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(h), false)? };
+            let root = gfx.compositor.CreateContainerVisual()?;
+            target.SetRoot(&root)?;
+            Ok(Self { h, _target: target, root, bounds: None })
+        };
+        create().inspect_err(|_| win::destroy(h))
+    }
+
+    fn place(&mut self, r: Rect, m: &Monitor, radius: i32) -> Result<()> {
+        if self.bounds == Some(r) { return Ok(()); }
+        // The shared renderer works in monitor coordinates, the HWND starts at the title bar.
+        self.root.SetOffset(windows_numerics::Vector3 { X: -r.x, Y: -r.y, Z: 0. })?;
+        win::place(self.h, m.x + r.x as i32, m.y + r.y as i32, r.w as i32, r.h as i32);
+        if self.bounds.is_none_or(|old| old.w != r.w || old.h != r.h) {
+            win::region(self.h, (0, 0), &[(0, 0, r.w as i32, r.h as i32, radius)]);
+        }
+        if self.bounds.is_none() { win::visible(self.h, true); }
+        self.bounds = Some(r);
+        Ok(())
+    }
+}
+
+impl Drop for SettingsWindow {
+    fn drop(&mut self) {
+        crate::uia::forget(self.h);
+        win::destroy(self.h);
+    }
+}
+
 pub struct Overlay {
+    settings: Option<SettingsWindow>,
     pub m: Monitor,
     pub scale: f32,
     pub ctx: Ctx,
@@ -215,6 +259,7 @@ impl Overlay {
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
+            settings: None,
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
             scale,
@@ -332,11 +377,57 @@ impl Overlay {
         self.strip_at = None;
     }
 
+    pub fn prepare_reload<'a>(&'a mut self, st: &State, motion: Motion, batch: &mut Vec<crate::surface::Replacement<'a>>) -> Result<()> {
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain(self.sheet.iter_mut()) {
+            batch.push(s.prepare_reload(&cx)?);
+        }
+        Ok(())
+    }
+
+    pub fn settings_handle(&self) -> Option<isize> {
+        self.settings.as_ref().filter(|w| w.bounds.is_some()).map(|w| w.h)
+    }
+    pub fn owns(&self, h: isize) -> bool {
+        self.input == h || self.settings_handle() == Some(h)
+    }
+    pub fn handle(&self, slot: Slot) -> isize {
+        if slot == Slot::Sheet { self.settings_handle().unwrap_or(self.input) } else { self.input }
+    }
+    pub fn input_origin(&self, slot: Slot) -> (i32, i32) {
+        if slot == Slot::Sheet {
+            if let Some(r) = self.settings.as_ref().and_then(|w| w.bounds) { return (r.x as i32, r.y as i32); }
+        }
+        (self.input_bounds.0, self.input_bounds.1)
+    }
+    fn settings_area(&self, st: &State) -> Rect {
+        let m = &self.m;
+        let (l, t, r, b) = smooth_platform::taskbar::work_area(m.id).unwrap_or((m.x, m.y, m.x+m.w, m.y+m.h));
+        let strip = layout::strip(st);
+        let (mut x, mut y) = self.desktop_point(l, t);
+        let (right, mut bottom) = self.desktop_point(r, b);
+        x = x.max(0.);
+        y = y.max(0.);
+        if st.cfg.bar.edge == Edge::Top { y = y.max(strip); } else { bottom = bottom.min(self.ctx.h - strip); }
+        rect(x, y, (right.min(self.ctx.w) - x).max(1.), (bottom.min(self.ctx.h) - y).max(1.))
+    }
+
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
+        let settings = panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)));
+        let work = settings.then(|| self.settings_area(st));
+        let pos = shown.settings_positions.get(&self.m.id).copied();
+        if settings && self.settings.is_none() {
+            let window = SettingsWindow::new(&self.gfx)?;
+            if let Some(old) = self.sheet.take() { self.panels.Children()?.Remove(&old.glass.root)?; }
+            self.settings = Some(window);
+        } else if !settings && self.settings.is_some() {
+            self.sheet = None;
+            self.settings = None;
+        }
         let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
         if self.alone {
@@ -421,7 +512,10 @@ impl Overlay {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 What::Start => layout::start(st, cx.ctx, p.from, s),
+                What::Settings(_) => layout::settings(cx.ctx, s, work.unwrap(), pos),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
+                What::Menu(Menu::SettingsPrompt(..)) if work.is_some() => layout::settings_prompt(work.unwrap(), p.from, s),
+                What::Menu(Menu::SettingsPages(_)) if work.is_some() => layout::settings(cx.ctx, s, work.unwrap(), Some((p.from.x, p.from.y))),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
@@ -446,7 +540,7 @@ impl Overlay {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
-                    let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
+                    let jump = matches!(p.what, What::Settings(_)) || matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
                     if (s.what == What::Start) != (p.what == What::Start) {
@@ -461,6 +555,12 @@ impl Overlay {
                     let r = rect_of(&p);
                     let anchor = if p.what == What::Start { edge } else { anchor };
                     let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
+                    if matches!(p.what, What::Settings(_)) {
+                        self.settings.as_ref().unwrap().root.Children()?.InsertAtTop(&s.glass.root)?;
+                        s.glass.show()?;
+                        *slot = Some(s);
+                        continue;
+                    }
                     self.panels.Children()?.InsertAtTop(&s.glass.root)?;
                     let at = match &p.what {
                         What::Start => start_at.unwrap_or_else(|| p.from.center_point()),
@@ -506,6 +606,9 @@ impl Overlay {
                 }
                 (None, None) => {}
             }
+        }
+        if let (Some(window), Some(sheet)) = (&mut self.settings, &self.sheet) {
+            window.place(px(sheet.rect, self.scale), &self.m, (crate::surface::corners(st, &sheet.what, sheet.rect.h) * self.scale) as i32)?;
         }
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
         if self.cargo.is_none() {
@@ -656,6 +759,7 @@ impl Overlay {
             v.push((0, y, self.m.w, y + strip, 0));
         }
         for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
+            if matches!(s.what, What::Settings(_)) { continue; }
             if let Some(join) = s.page.join() {
                 join.input_rows(k, &mut v);
             }

@@ -42,6 +42,7 @@ pub mod topic {
     pub const PILL: u32 = 1 << 21;
     pub const VIEW: u32 = 1 << 22;
     pub const UPDATE: u32 = 1 << 23;
+    pub const POSITION: u32 = 1 << 25;
     pub const PLAYERS: u32 = 1 << 24;
     pub const ALL: u32 = u32::MAX;
 }
@@ -71,6 +72,8 @@ pub fn title(st: &State, w: &What) -> String {
         }
         What::Menu(Menu::AppEdits(_)) => "Taskbar edits".into(),
         What::Menu(Menu::AppActions(_)) => "App actions".into(),
+        What::Menu(Menu::SettingsPages(p)) => p.section().label().into(),
+        What::Menu(Menu::SettingsPrompt(cmd, failed)) => cmd.prompt(*failed).into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(Menu::ConfirmEnd(id, ..)) => format!("End {}? All windows close. Unsaved work may be lost.", st.app_name(id)),
         What::Menu(Menu::ConfirmRestart(id, ..)) => format!("Restart {}? Close all windows and reopen on exit.", st.app_name(id)),
