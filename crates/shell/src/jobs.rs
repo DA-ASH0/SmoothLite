@@ -30,7 +30,6 @@ pub enum Msg {
     Sound(os::audio::Sound),
     Net(os::net::Net),
     Screens(Vec<os::power::Screen>),
-    Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
     InUse(os::privacy::InUse),
     Notes(os::notify::Event),
     Tray(os::tray::Event),

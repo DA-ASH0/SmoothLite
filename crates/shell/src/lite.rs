@@ -30,10 +30,6 @@ pub fn config(dir: &Path) -> Config {
         c.general.clips_key = false;
         c.general.win_key = false;
         c.bar.order.retain(|i| *i != Island::Disk);
-        if !c.bar.order.contains(&Island::Tray) {
-            let pos = c.bar.order.iter().position(|i| *i == Island::Status).unwrap_or(c.bar.order.len());
-            c.bar.order.insert(pos, Island::Tray);
-        }
         c
     };
     c.general.updates = false;
@@ -41,13 +37,7 @@ pub fn config(dir: &Path) -> Config {
     let migrate = !c.look.preview03;
     if migrate {
         c.look.preview03 = true;
-        c.look.auto_tray = true;
-        c.look.tray_limit = 255;
         c.bar.floating_panels = true;
-        if !c.bar.order.contains(&Island::Tray) {
-            let j = c.bar.order.iter().position(|i| *i == Island::Status).unwrap_or(c.bar.order.len());
-            c.bar.order.insert(j, Island::Tray);
-        }
     }
     if first || !c.look.preview02 {
         c.look.preview02 = true;
@@ -56,10 +46,6 @@ pub fn config(dir: &Path) -> Config {
     let upgrade = !c.look.preview04;
     if upgrade {
         c.look.preview04 = true;
-        // Move automatically collected icons to overflow. Keep deliberate pins.
-        if c.look.auto_tray && c.look.tray_limit == 255 {
-            c.look.auto_tray = false;
-        }
     }
     if first || migrate || upgrade {
         let _ = c.save(&path);

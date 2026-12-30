@@ -897,6 +897,11 @@ impl App {
                         self.forget_password();
                         self.dirty |= topic::VIEW;
                     }
+                    _ if self.panel() == Some(&What::Quick(Quick::Main)) && self.st.audio_pane.is_some() => {
+                        let pane = self.st.audio_pane.unwrap();
+                        self.act(Act::AudioPane(pane), self.keyboard());
+                        self.audio_focus = Some(pane);
+                    }
                     _ => self.close(true),
                 }
                 return;
@@ -1051,7 +1056,15 @@ impl App {
         if self.st.field.is_some() && self.st.field != self.home_field() {
             self.set_field(None);
         }
+        if self.st.focused_tray.is_some() { self.hide_tip(); }
         self.show_focus(Some((self.screens[n].input, slot, p)));
+        // In the compact layout the grid heading can scroll offscreen.
+        if self.st.focused_tray.is_some() && matches!(p, Place::Body(_)) {
+            if let Some((spot, from)) = self.screens[n].spot(slot, p) {
+                self.shown.tip = Some(Panel { what: What::Tip(spot.label.clone()), monitor: self.screens[n].m.id, from });
+                self.dirty |= topic::VIEW;
+            }
+        }
     }
     pub fn show_focus(&mut self, f: Option<(isize, Slot, Place)>) {
         if f.is_none() && self.focus.is_none() {
@@ -1061,6 +1074,14 @@ impl App {
             if let Some(n) = self.index(w) {
                 let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.focus(cx, &s.what.clone(), None));
             }
+        }
+        let icon = f.and_then(|(w, slot, p)| match &self.screens[self.index(w)?].spot(slot, p)?.0.act {
+            Act::Tray(i) => Some(*i),
+            _ => None,
+        });
+        if icon != self.st.focused_tray {
+            self.st.focused_tray = icon;
+            self.dirty |= topic::TRAY;
         }
         self.focus = f;
         if let Some((w, slot, p)) = f {
@@ -1114,6 +1135,19 @@ impl App {
                 if let Some(p) = target {
                     self.focus_on(n, Slot::Menu, p);
                 }
+            }
+        } else if let Some(pane) = self.audio_focus.take() {
+            if let Some((n, slot)) = self.front() {
+                let target = self.screens[n].surface(slot).and_then(|s| {
+                    let order = s.page.order();
+                    let expanded = self.st.audio_pane.is_some();
+                    order.iter().copied().find(|&p| s.page.spot(p).is_some_and(|spot| match &spot.act {
+                        Act::Output(_) | Act::Slide(Slide::App(_)) => expanded,
+                        Act::AudioPane(which) => *which == pane && !expanded,
+                        _ => false,
+                    })).or_else(|| order.first().copied())
+                });
+                if let Some(p) = target { self.focus_on(n, slot, p); }
             }
         } else if std::mem::take(&mut self.focus_tray) && self.panel() == Some(&What::Quick(Quick::Main)) && self.shown.menu.is_none() {
             if let Some((n, slot)) = self.front() {
@@ -1173,7 +1207,18 @@ impl App {
             Key::Win => toggle(self, What::Start, true),
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
-            Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
+            Key::Sound => {
+                let here = self.here();
+                if self.is_open(&What::Quick(Quick::Main), here) && self.st.audio_pane == Some(AudioPane::Outputs) {
+                    self.close(true);
+                } else {
+                    self.open(What::Quick(Quick::Main), Some(here), None);
+                    if self.st.audio_pane != Some(AudioPane::Outputs) {
+                        self.act(Act::AudioPane(AudioPane::Outputs), self.keyboard());
+                    }
+                    self.audio_focus = Some(AudioPane::Outputs);
+                }
+            }
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {
                 if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {
@@ -1444,7 +1489,7 @@ fn context_key_respects_start_selection_and_text_entry() {
 }
 
 fn quick_menu_key(panel: &What, has_alt: bool) -> bool {
-    !has_alt && matches!(panel, What::Quick(Quick::Main | Quick::Shortcuts))
+    !has_alt && matches!(panel, What::Quick(Quick::Main))
 }
 
 fn menu_key(key: VIRTUAL_KEY, shift: bool, focused: bool) -> MenuKey {
@@ -1498,11 +1543,9 @@ mod tests {
 
     #[test]
     fn quick_context_menu_does_not_require_a_focused_bar_button() {
-        for q in [Quick::Main, Quick::Shortcuts] {
-            assert!(quick_menu_key(&What::Quick(q), false));
-            assert!(!quick_menu_key(&What::Quick(q), true));
-        }
-        for q in [Quick::Wifi, Quick::Calendar, Quick::Overflow, Quick::Sound] {
+        assert!(quick_menu_key(&What::Quick(Quick::Main), false));
+        assert!(!quick_menu_key(&What::Quick(Quick::Main), true));
+        for q in [Quick::Wifi, Quick::Calendar, Quick::Bluetooth] {
             assert!(!quick_menu_key(&What::Quick(q), false));
         }
     }

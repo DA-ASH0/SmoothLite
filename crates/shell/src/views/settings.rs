@@ -35,7 +35,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Motion => (g::BRUSH, "Animations"),
         Page::Behaviour => (g::SETTINGS, "Taskbar behaviour"),
         Page::Widgets => (g::APPS, "Visible widgets"),
-        Page::Tray => (g::PIN, "System tray"),
+        Page::Tray => (g::APPS, "Background apps"),
         Page::Bar => (g::APPS, "Widget layout"),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
@@ -309,9 +309,9 @@ fn rows(l: &mut List, p: Page) {
             let desc = match look.dock {
                 Dock::Split => "Keep pinned apps in their own group",
                 Dock::Balanced => "Keep all apps together in one row",
-                Dock::Quiet => "Tuck tray icons behind the arrow",
+                Dock::Quiet => "Keep all apps together in one row",
             };
-            l.pick("App layout", desc, picks!(look.dock, look.dock; "Split dock"=>Dock::Split, "Balanced"=>Dock::Balanced, "Quiet"=>Dock::Quiet));
+            l.pick("App layout", desc, picks!(if look.dock == Dock::Quiet { Dock::Balanced } else { look.dock }, look.dock; "Split dock"=>Dock::Split, "Balanced"=>Dock::Balanced));
             let compact = look.compact_bar;
             let size = cfg.bar.icon_size;
             let size_hint = if (compact && size == 24.) || (!compact && size == 30.) { "Choose how much space icons have".to_string() } else { format!("Custom · {} px icons", size as u32) };
@@ -470,67 +470,40 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Tray => {
-            l.section("Tray icons");
-            if cfg.look.dock == Dock::Quiet {
-                l.note("Quiet keeps all icons behind the arrow, even pins and alerts. Your choices apply again when you switch to Split dock or Balanced in Appearance → Dock and Start.");
-            }
-            l.toggle("Pin new tray icons", "Show as many as fit on this display", cfg.look.auto_tray, |c| {
-                c.look.auto_tray ^= true;
-                if c.look.auto_tray {
-                    c.look.tray_limit = 255;
-                }
-            });
-            l.button("Tray preferences", "Choose Pin, Flyout or Alert for each app", "Manage", Act::Open(What::Quick(Quick::Tray)));
-            l.toggle("Background app row", "Also show tray icons in Quick controls", !cfg.look.hide_background, |c| c.look.hide_background ^= true);
-            l.pick("Visible tray pins", "Remaining icons go in the flyout", picks!(cfg.look.tray_limit,look.tray_limit;"0"=>0,"1"=>1,"2"=>2,"4"=>4,"Max"=>255));
+            l.section("Background apps");
+            l.note("Open Quick controls to see all available app icons. Right-click an icon for its app menu.");
+            l.button("Refresh icons", "Ask apps to register their icons again", "Refresh", Act::RefreshTray);
         }
         Page::Desktop => {
             l.section("Display");
             l.toggle("Brightness slider", "For supported displays", !cfg.look.hide_brightness, |c| c.look.hide_brightness ^= true);
-            macro_rules! reorder {
-                ($name:expr,$field:ident,$devices:expr,$labels:expr) => {
-                    l.section($name);
-                    let list = &cfg.look.$field;
-                    for (i, label) in $labels.into_iter().enumerate() {
-                        let pos = list.iter().position(|k| *k == i);
-                        let mut actions = vec![];
-                        if let Some(j) = pos {
-                            for (name, dest) in [("Earlier", j.saturating_sub(1)), ("Later", (j + 1).min(list.len() - 1))] {
-                                if j != dest {
-                                    actions.push((
-                                        name.to_string(),
-                                        false,
-                                        Act::Set(Rc::new(move |c| {
-                                            if $devices { c.look.custom_device_order = true; }
-                                            let v = &mut c.look.$field;
-                                            if v.len() > j.max(dest) {
-                                                v.swap(j, dest);
-                                            }
-                                        })),
-                                    ));
+            l.section("Devices");
+            let order: Vec<_> = cfg.look.wide.iter().copied().filter(|&id| id < 3).collect();
+            for (id, label) in ["Network", "Bluetooth", "Sound"].into_iter().enumerate() {
+                let pos = order.iter().position(|&i| i == id);
+                let mut actions = vec![];
+                if let Some(j) = pos {
+                    for (name, dest) in [("Earlier", j.saturating_sub(1)), ("Later", (j + 1).min(order.len() - 1))] {
+                        if j != dest {
+                            actions.push((name.to_owned(), false, Act::Set(Rc::new(move |c| {
+                                let v = &mut c.look.wide;
+                                v.retain(|&i| i < 3);
+                                if v.len() > j.max(dest) {
+                                    v.swap(j, dest);
+                                    c.look.custom_device_order = true;
                                 }
-                            }
+                            }))));
                         }
-                        actions.push((
-                            if pos.is_some() { "Hide" } else { "Show" }.to_string(),
-                            false,
-                            Act::Set(Rc::new(move |c| {
-                                if $devices { c.look.custom_device_order = true; }
-                                let v = &mut c.look.$field;
-                                if v.contains(&i) {
-                                    v.retain(|n| *n != i)
-                                } else {
-                                    v.push(i)
-                                }
-                            })),
-                        ));
-                        let status = pos.map_or("Hidden".to_string(), |j| format!("Position {}", j + 1));
-                        l.choose(label, &status, &actions);
                     }
-                };
+                }
+                actions.push((if pos.is_some() { "Hide" } else { "Show" }.to_owned(), false, Act::Set(Rc::new(move |c| {
+                    c.look.custom_device_order = true;
+                    let v = &mut c.look.wide;
+                    if v.contains(&id) { v.retain(|&i| i != id) } else { v.push(id) }
+                }))));
+                let status = pos.map_or("Hidden".to_owned(), |j| format!("Position {}", j + 1));
+                l.choose(label, &status, &actions);
             }
-            reorder!("Device tiles", wide, true, ["Network", "Bluetooth", "Sound", "Power"]);
-            reorder!("Shortcuts", tiles, false, ["Quiet", "Focus", "Theme", "Screenshot", "Colour picker", "Night light", "Cast", "Accessibility"]);
         }
         Page::Bar => {
             l.section("Layout editor");
@@ -542,7 +515,7 @@ fn rows(l: &mut List, p: Page) {
             });
             l.toggle("Three zones", "Drag widgets across the bar", cfg.look.zones, |c| c.look.zones ^= true);
             l.pick("Spacing", "Between widgets", picks!(cfg.look.gap,look.gap;"4"=>4,"6"=>6,"8"=>8,"10"=>10,"14"=>14));
-            let visible: Vec<_> = cfg.bar.order.iter().copied().filter(|i| *i != Island::ShowDesktop && !(*i == Island::Pill && cfg.look.hide_pill)).collect();
+            let visible: Vec<_> = cfg.bar.order.iter().copied().filter(|i| !matches!(*i, Island::ShowDesktop | Island::Tray) && !(*i == Island::Pill && cfg.look.hide_pill)).collect();
             let len = visible.len();
             if len > 0 {
                 let pos = cfg.look.edit % len;
@@ -957,7 +930,7 @@ fn preview(ui: &mut Ui, a: Rect) {
             Island::Network => "Net",
             Island::Apps => "Apps",
             Island::Status => "12:45",
-            Island::Tray => "Tray",
+            Island::Tray => continue,
             Island::Ai => "AI",
             Island::Pill if look.hide_pill => continue,
             Island::Pill if look.hide_home => "Media",
@@ -1039,14 +1012,6 @@ fn preview(ui: &mut Ui, a: Rect) {
         } else {
             let text = if *t == "12:45" && cfg.general.clock == Clock::H12 {
                 "12:45 PM".into()
-            } else if *t == "Tray" {
-                if look.dock == Dock::Quiet {
-                    "^ 8".to_string()
-                } else if look.tray_limit >= 8 {
-                    "Pins".to_string()
-                } else {
-                    format!("^ {}", 8 - look.tray_limit)
-                }
             } else {
                 t.to_string()
             };

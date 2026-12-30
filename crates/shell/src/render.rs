@@ -275,7 +275,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
-        "quick-shortcuts" => What::Quick(Quick::Shortcuts),
+        "settings-background" => What::Settings(Page::Tray),
+        "quick-unknown" | "quick-offline" | "quick-wired" | "quick-both" => {
+            st.net.ethernet = matches!(name, "quick-wired" | "quick-both");
+            st.net.wireless = name == "quick-both";
+            st.net.online = name != "quick-offline";
+            st.net.name.clear();
+            What::Quick(Quick::Main)
+        }
         "quick-hidden" => {
             st.cfg.look.wide.clear();
             What::Quick(Quick::Main)
@@ -301,10 +308,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Settings(Page::Desktop)
         }
         "lite-mixer" => {
-            st.mixer = true;
+            st.audio_pane = Some(AudioPane::Mixer);
             What::Quick(Quick::Main)
         }
-        "lite-tray" | "lite-bar" | "tray-quick" | "tray-pins" | "tray-bar" => {
+        "lite-tray" | "tray-many" | "tray-dual" | "tray-focus" | "tray-mixer" | "tray-output" | "lite-bar" | "tray-quick" | "tray-pins" | "tray-bar" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -326,11 +333,23 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     st.cfg.bar.toggle_tray_pin(id);
                 }
             }
-            if name == "lite-tray" && !st.tray.is_empty() {
+            if matches!(name, "lite-tray" | "tray-many" | "tray-dual" | "tray-focus" | "tray-mixer" | "tray-output") && !st.tray.is_empty() {
                 st.cfg.bar.tray_pins.clear();
                 st.cfg.look.auto_tray = false;
                 let count = st.tray.len();
-                for n in count..13 {
+                st.net.ethernet = true;
+                st.net.wireless = false;
+                st.cfg.look.hide_background = true;
+                st.battery = None;
+                if name == "tray-mixer" { st.audio_pane = Some(AudioPane::Mixer); }
+                if name == "tray-output" { st.audio_pane = Some(AudioPane::Outputs); }
+                if name == "tray-focus" { st.focused_tray = Some(2); }
+                if name == "tray-dual" {
+                    st.audio_pane = Some(AudioPane::Mixer);
+                    st.sound.sessions = st.sound.sessions.iter().cycle().take(16).cloned().collect();
+                }
+                let total = if matches!(name, "tray-many" | "tray-dual") { 47 } else { 24 };
+                for n in count..total {
                     let mut t = st.tray[n % count].clone();
                     t.hwnd = -(n as isize) - 1;
                     t.pin_key = format!("example{n}");
@@ -340,7 +359,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
             }
             match name {
-                "lite-tray" => What::Quick(Quick::Overflow),
                 "lite-bar" => {
                     st.cfg.bar.order = vec![Island::Memory, Island::Cpu, Island::Network, Island::Apps, Island::Ai, Island::Tray, Island::Status];
                     st.cfg.look.codex_activity = false;
@@ -358,11 +376,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     st.code = None;
                     return Some(vec![]);
                 }
-                "tray-quick" => {
-                    st.cfg.look.hide_background = false;
-                    What::Quick(Quick::Main)
-                }
-                _ => What::Quick(Quick::Tray),
+                _ => What::Quick(Quick::Main),
             }
         }
         "wifi" | "wifi-refreshing" => {
@@ -371,19 +385,21 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "bluetooth" => What::Quick(Quick::Bluetooth),
         "mixer-long" => {
-            st.mixer = true;
+            st.audio_pane = Some(AudioPane::Mixer);
             st.sound.sessions = st.sound.sessions.iter().cycle().take(16).cloned().collect();
             What::Quick(Quick::Main)
         }
         "mixer" | "mixer-empty" => {
-            st.mixer = true;
+            st.audio_pane = Some(AudioPane::Mixer);
             if name == "mixer-empty" {
                 st.sound.sessions.clear();
             }
             What::Quick(Quick::Main)
         }
-        "sound" => What::Quick(Quick::Sound),
-        "power" => What::Quick(Quick::Power),
+        "sound" => {
+            st.audio_pane = Some(AudioPane::Outputs);
+            What::Quick(Quick::Main)
+        }
         "weather" => What::Weather,
         "menu-steam" | "menu-steam-start" | "menu-steam-edit" | "menu-actions-edit" | "menu-taskbar-edit" => {
             st.apps[6].name = "Steam".into();
@@ -889,6 +905,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         online: true,
         name: "Lighthouse".into(),
         wireless: true,
+        ethernet: false,
+        links_known: true,
+        wifi_name: "Lighthouse".into(),
         bars: 3,
         wifi: Some(true),
         scanning: false,
@@ -901,8 +920,6 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
-    st.mode = Some(os::power::Mode::Balanced);
-    st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;
     let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy };
     st.stats = os::stats::Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };

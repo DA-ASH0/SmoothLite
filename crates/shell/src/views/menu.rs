@@ -70,7 +70,7 @@ const UNDO: char = '\u{E7A7}';
 pub fn parent(m: &Menu) -> Option<Menu> {
     match m {
         Menu::Branch(k, _) => Some(Menu::EditBar(*k)),
-        Menu::Widgets(k) | Menu::TraySettings(k) => Some(Menu::Branch(*k, Section::Features)),
+        Menu::Widgets(k) => Some(Menu::Branch(*k, Section::Features)),
         Menu::WindowsTools => Some(Menu::SystemTools),
         Menu::Management => Some(Menu::WindowsTools),
         Menu::AppActions(root) | Menu::AppFiles(root, _) => Some(*root.clone()),
@@ -258,7 +258,7 @@ fn with_files(st: &State, root: &Menu, id: &str, mut rows: Vec<Option<Item>>) ->
 
 // Do nothing before taking focus or dismissing an adjacent panel for a menu with no actions.
 pub fn suppressed(st: &State, m: &Menu) -> bool {
-    st.cfg.bar.locked && matches!(m, Menu::Bar | Menu::EditBar(_) | Menu::Branch(..) | Menu::Widgets(_) | Menu::TraySettings(_) | Menu::Tray(None, _))
+    matches!(m, Menu::Tray(None, _)) || st.cfg.bar.locked && matches!(m, Menu::Bar | Menu::EditBar(_) | Menu::Branch(..) | Menu::Widgets(_))
 }
 
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
@@ -484,11 +484,10 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
                 }
                 Section::Features => {
                     rows.push(i(g::APPS, "Widgets", Act::Tree(Menu::Widgets(k))));
-                    rows.push(i(g::PIN, "System tray", Act::Tree(Menu::TraySettings(k))));
                     rows.push(i(g::SPEAKER, "Quick controls", Act::Open(What::Settings(Page::Desktop))));
 
                     rows.push(i(g::BELL, "Notifications", Act::Open(What::Settings(Page::Alerts))));
-                    if !matches!(k, Island::Apps | Island::Status) {
+                    if !matches!(k, Island::Apps | Island::Status | Island::Tray) {
                         let on = st.cfg.bar.order.contains(&k) && !(k == Island::Pill && l.hide_pill);
                         rows.push(None);
                         rows.push(toggle(island_name(k), on, visibility(k, on)));
@@ -508,44 +507,10 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
             }
             rows
         }
-        Menu::TraySettings(which) => {
-            let l = &st.cfg.look;
-            let mut rows = vec![i(g::BACK, "System tray", Act::Tree(Menu::Branch(*which, Section::Features))), None];
-            rows.push(i(g::PIN, "Manage tray icons", Act::Open(What::Quick(Quick::Tray))));
-            rows.push(toggle(
-                "Pin new icons automatically",
-                l.auto_tray,
-                Rc::new(|c| {
-                    c.look.auto_tray ^= true;
-                    if c.look.auto_tray {
-                        c.look.tray_limit = 255;
-                    }
-                }),
-            ));
-            rows.push(i(g::REFRESH, "Refresh tray icons", Act::RefreshTray));
-
-            rows.push(adjust(
-                &format!("Visible pins    {}", if l.tray_limit == 255 { "Max".into() } else { l.tray_limit.to_string() }),
-                Rc::new(|c| {
-                    c.look.tray_limit = match c.look.tray_limit {
-                        0 => 1,
-                        1 => 2,
-                        2 => 4,
-                        4 => 255,
-                        _ => 0,
-                    }
-                }),
-            ));
-            rows.push(toggle("Quick controls row", !l.hide_background, Rc::new(|c| c.look.hide_background ^= true)));
-            if !st.bar_undo.is_empty() {
-                rows.extend([None, i(UNDO, "Undo last edit", Act::UndoBar)]);
-            }
-            rows
-        }
         Menu::Widgets(which) => {
             let mut rows = vec![i(g::BACK, "Widgets", Act::Tree(Menu::Branch(*which, Section::Features))), None];
             for &k in Island::ALL {
-                if matches!(k, Island::Apps | Island::Status) {
+                if matches!(k, Island::Apps | Island::Status | Island::Tray) {
                     continue;
                 }
                 let on = st.cfg.bar.order.contains(&k) && !(k == Island::Pill && st.cfg.look.hide_pill);
@@ -797,12 +762,7 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
             i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
         ],
         Menu::Tray(pid, key) => {
-            let (glyph, label) = if super::quick::pinned(&st.cfg, key) { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
-            let mut rows = if st.cfg.bar.locked {
-                vec![]
-            } else {
-                vec![i(glyph, label, super::quick::toggle_pin(key.clone())), i(g::EDIT, "Edit tray", Act::Tree(Menu::TraySettings(Island::Tray)))]
-            };
+            let mut rows = vec![];
             if let Some(pid) = pid {
                 rows.push(bad(g::STOP, "End process…", Act::Tree(Menu::ConfirmTray(*pid, key.clone()))));
             }
@@ -915,7 +875,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let minimum = match m {
         Menu::AppFiles(..) => 210.,
         Menu::App(_) | Menu::StartApp(_) | Menu::AppActions(_) | Menu::AppEdits(_) => 182.,
-        Menu::QuickSettings | Menu::EditBar(_) | Menu::Branch(..) | Menu::TraySettings(_) | Menu::Widgets(_) | Menu::SystemTools | Menu::WindowsTools | Menu::Management => 208.,
+        Menu::QuickSettings | Menu::EditBar(_) | Menu::Branch(..) | Menu::Widgets(_) | Menu::SystemTools | Menu::WindowsTools | Menu::Management => 208.,
         _ => 120.,
     };
     let w = w.fold(minimum, f32::max).min(320.0);
@@ -1345,13 +1305,17 @@ mod editor_tests {
             assert_eq!(rows.len(), 2);
             assert!(matches!(rows[0].as_ref().unwrap().act, Act::Open(What::QuickUpdate)));
             assert!(matches!(rows[1].as_ref().unwrap().act, Act::Open(What::Settings(Page::General))));
-            for menu in [Menu::Bar, Menu::EditBar(Island::Status), Menu::Tray(None, "Demo".into()), Menu::Branch(Island::Apps, Section::System)] {
+            for menu in [Menu::Bar, Menu::EditBar(Island::Status), Menu::Branch(Island::Apps, Section::System)] {
                 let rows = items(&st, 1, &menu);
                 assert_eq!(suppressed(&st, &menu), locked);
                 assert_eq!(rows.is_empty(), locked);
                 assert!(!rows.iter().flatten().any(|i| matches!(i.act, Act::Quit | Act::WindowsTool(WindowsTool::Tasks) | Act::Open(What::Settings(Page::General) | What::Update))));
             }
-            assert!(!suppressed(&st, &Menu::Tray(Some(42), "Demo".into())));
+            let empty = Menu::Tray(None, "Demo".into());
+            assert!(suppressed(&st, &empty) && items(&st, 1, &empty).is_empty());
+            let owner = Menu::Tray(Some(42), "Demo".into());
+            assert!(!suppressed(&st, &owner));
+            assert_eq!(items(&st, 1, &owner).len(), 1);
         }
     }
     #[test]
@@ -1398,14 +1362,14 @@ mod editor_tests {
         let st = state();
         let k = Island::Apps;
         assert_eq!(items(&st, 0, &Menu::SystemTools).iter().flatten().filter(|i| matches!(i.act, Act::BarLock(false, Island::Apps))).count(), 1);
-        for m in [Menu::Bar, Menu::QuickSettings, Menu::WindowsTools, Menu::StartApp("Notes".into()), Menu::EditBar(k), Menu::Widgets(k), Menu::TraySettings(k), Menu::App("Notes".into()), Menu::Tray(None, "Notes".into())]
+        for m in [Menu::Bar, Menu::QuickSettings, Menu::WindowsTools, Menu::StartApp("Notes".into()), Menu::EditBar(k), Menu::Widgets(k), Menu::App("Notes".into()), Menu::Tray(None, "Notes".into())]
             .into_iter()
             .chain(Island::ALL.iter().copied().map(Menu::EditBar))
             .chain(Section::ALL.map(|s| Menu::Branch(k, s)))
         {
             let list = items(&st, 0, &m);
             assert!(!list.iter().flatten().any(|i| matches!(i.act, Act::BarLock(false, _))));
-            assert!(!list.iter().flatten().any(|i| matches!(i.act, Act::Adjust(_) | Act::Tree(Menu::EditBar(_) | Menu::Branch(..) | Menu::Widgets(_) | Menu::TraySettings(_)) | Act::Pin(_) | Act::Unpin(_))));
+            assert!(!list.iter().flatten().any(|i| matches!(i.act, Act::Adjust(_) | Act::Tree(Menu::EditBar(_) | Menu::Branch(..) | Menu::Widgets(_)) | Act::Pin(_) | Act::Unpin(_))));
         }
     }
     #[test]

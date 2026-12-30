@@ -128,7 +128,6 @@ pub struct Services {
     /// While something needs them.
     pub notes: Option<Sender<notify::Cmd>>,
     pub light: Sender<power::Cmd>,
-    pub power: Sender<power::Pick>,
     pub stats: Sender<StatsAsk>,
     pub clips: Sender<()>,
     pub loader: Loader,
@@ -184,6 +183,7 @@ pub struct App {
     pub turned: i32,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
+    pub audio_focus: Option<AudioPane>,
     pub menu_focus: Option<crate::views::menu::FileFocus>,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
@@ -272,7 +272,6 @@ impl App {
             net: net::start(link.post(Msg::Net)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             light: power::brightness(link.post(Msg::Screens)),
-            power: power::schemes(link.post(Msg::Schemes)),
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
@@ -303,6 +302,7 @@ impl App {
             turned: 0,
             grab: crate::input::Grab::None,
             focus_tray: false,
+            audio_focus: None,
             menu_focus: None,
             focus: None,
             focus_name: String::new(),
@@ -622,11 +622,6 @@ impl App {
                 }
             }
             Tick::Look => {
-                let count = self.st.tray_attention.len();
-                self.st.tray_attention.retain(|_, t| t.elapsed().as_secs() < 12);
-                if count != self.st.tray_attention.len() {
-                    self.dirty |= topic::TRAY;
-                }
                 if !self.run.trial && self.st.cfg.general.replace_taskbar {
                     taskbar::cover();
                 }
@@ -1001,12 +996,6 @@ impl App {
                     self.dirty |= topic::SOUND;
                 }
             }
-            Msg::Schemes((mode, plans)) => {
-                if (st.mode, &st.plans) != (mode, &plans) {
-                    (st.mode, st.plans) = (mode, plans);
-                    self.dirty |= topic::POWER;
-                }
-            }
             Msg::InUse(v) => {
                 st.in_use = v;
                 self.dirty |= topic::PRIVACY;
@@ -1299,9 +1288,7 @@ impl App {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
         }
         self.restyle();
-        // Both take a while to answer, and the panel that shows them should open complete.
         let _ = self.to.light.send(power::Cmd::Refresh);
-        let _ = self.to.power.send(power::Pick::Refresh);
         Ok(())
     }
     /// Screens came, went or changed size.
@@ -1644,7 +1631,6 @@ impl App {
         power_source_changed(before, b)
     }
     fn refresh_power(&mut self) {
-        let _ = self.to.power.send(power::Pick::Refresh);
         let _ = self.to.light.send(power::Cmd::Refresh);
     }
     /// Give the time since the last look to the app that was in front, unless nobody was there.
@@ -1695,7 +1681,6 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Quick(Quick::Overflow) => Island::Tray,
             What::Weather | What::Quick(_) | What::QuickUpdate => Island::Status,
             What::Start => Island::Apps,
             What::Windows(_) => Island::Apps,
@@ -1724,6 +1709,7 @@ impl App {
         self.shown.tip = None;
         self.st.monitor = monitor;
         self.focus = None;
+        self.st.focused_tray = None;
         self.set_field(None);
         if fresh {
             self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
@@ -1759,9 +1745,9 @@ impl App {
     }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
-        self.st.mixer = false;
-        let watch = matches!(w, What::Quick(Quick::Sound));
-        let _ = self.to.audio.send(audio::Cmd::Watch(watch));
+        self.st.audio_pane = None;
+        self.audio_focus = None;
+        let _ = self.to.audio.send(audio::Cmd::Watch(false));
         match w {
             What::Start => {
                 self.st.folder_target = None;
@@ -1784,10 +1770,8 @@ impl App {
                 self.st.day = self.st.today();
             }
             What::Quick(q) => {
-                let _ = self.to.power.send(power::Pick::Refresh);
                 let _ = self.to.light.send(power::Cmd::Refresh);
                 match q {
-                    Quick::Tray => self.st.icloud_pids = tray::icloud_pids(),
                     Quick::Wifi | Quick::Bluetooth => {
                         self.forget_password();
                         self.after(Tick::Rescan, 0);
@@ -1840,6 +1824,8 @@ impl App {
         }
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
         self.focus = None;
+        self.st.focused_tray = None;
+        self.audio_focus = None;
         self.soft = false;
         self.switch_cursor = None;
         self.dirty |= topic::VIEW;
@@ -1916,7 +1902,7 @@ impl App {
     pub fn is_open(&self, w: &What, monitor: isize) -> bool {
         self.shown.panel.as_ref().is_some_and(|p| {
             p.monitor == monitor
-                && (p.what == *w || matches!((&p.what, w), (What::Quick(a), What::Quick(b)) if !matches!(a,Quick::Calendar|Quick::Overflow) && !matches!(b,Quick::Calendar|Quick::Overflow)))
+                && (p.what == *w || matches!((&p.what, w), (What::Quick(a), What::Quick(b)) if !matches!(a,Quick::Calendar) && !matches!(b,Quick::Calendar)))
         })
     }
 
@@ -1982,9 +1968,9 @@ impl App {
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
     }
-    /// Whether the tray icons are shown in a panel, which has the keyboard. On the bar they leave it where it is.
+    /// Quick owns keyboard focus until an icon opens its app menu.
     fn tray_in_panel(&self) -> bool {
-        matches!(self.panel(), Some(What::Quick(Quick::Main | Quick::Overflow)))
+        matches!(self.panel(), Some(What::Quick(Quick::Main)))
     }
     /// A tray app can only take focus for its menu if the foreground app grants it. Until the menu is gone the bar stays
     /// below it.
@@ -2059,10 +2045,6 @@ impl App {
                 self.dirty |= topic::TRAY;
             }
             tray::Event::Balloon { hwnd, title, body } => {
-                if let Some(t) = self.st.tray.iter().find(|t| t.hwnd == hwnd && self.st.cfg.look.notify_pins.contains(&t.pin_key)) {
-                    self.st.tray_attention.insert(t.pin_key.clone(), std::time::Instant::now());
-                    self.dirty |= topic::TRAY;
-                }
                 let exe = self.st.tray.iter().find(|i| i.hwnd == hwnd).and_then(|i| util::process_path(tray::owner_pid(i))).unwrap_or_default();
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
@@ -2385,7 +2367,7 @@ pub fn start(run: Run) -> Result<()> {
 
 fn anchor_button(what: &What) -> &What {
     match what {
-        What::Quick(Quick::Calendar | Quick::Overflow) => what,
+        What::Quick(Quick::Calendar) => what,
         What::Quick(_) | What::QuickUpdate => &What::Quick(Quick::Main),
         _ => what,
     }
@@ -2401,10 +2383,10 @@ mod tests {
 
     #[test]
     fn only_quick_updates_share_the_network_button() {
-        for what in [What::QuickUpdate, What::Quick(Quick::Shortcuts), What::Quick(Quick::Sound)] {
+        for what in [What::QuickUpdate, What::Quick(Quick::Wifi), What::Quick(Quick::Bluetooth)] {
             assert_eq!(anchor_button(&what), &What::Quick(Quick::Main));
         }
-        for what in [What::Update, What::Quick(Quick::Calendar), What::Quick(Quick::Overflow), What::Weather, What::Start] {
+        for what in [What::Update, What::Quick(Quick::Calendar), What::Weather, What::Start] {
             assert_eq!(anchor_button(&what), &what);
         }
     }

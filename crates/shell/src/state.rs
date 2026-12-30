@@ -53,13 +53,14 @@ pub enum What {
 pub enum Quick {
     Calendar,
     Main,
-    Shortcuts,
-    Overflow,
-    Tray,
     Wifi,
     Bluetooth,
-    Sound,
-    Power,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioPane {
+    Outputs,
+    Mixer,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -81,7 +82,6 @@ pub enum Menu {
     EditBar(Island),
     Branch(Island, Section),
     Widgets(Island),
-    TraySettings(Island),
     WindowsTools,
     Management,
     Layout,
@@ -300,11 +300,10 @@ pub enum Act {
     Connect(String, bool),
     Disconnect,
     Output(String),
-    Mixer,
+    AudioPane(AudioPane),
+    AudioStep(bool),
     Mute,
     MuteApp(String, bool),
-    Mode(os::power::Mode),
-    Plan(u128),
     Tray(usize),
     TrayMenu(usize),
     Wallpaper(String),
@@ -456,7 +455,6 @@ pub struct State {
     pub drag_origin: Option<BarLayout>,
     pub sample: Option<Config>,
     pub sample_time: std::time::Instant,
-    pub tray_attention: std::collections::HashMap<String, std::time::Instant>,
     pub activity: u8,
     pub pin_result: String,
     pub look: os::util::SystemLook,
@@ -487,14 +485,13 @@ pub struct State {
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
-    pub icloud_pids: Option<Vec<u32>>,
     pub folder_target: Option<String>,
-    pub mixer: bool,
+    pub audio_pane: Option<AudioPane>,
+    pub audio_index: usize,
+    pub focused_tray: Option<usize>,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
     pub screens: Vec<os::power::Screen>,
-    pub mode: Option<os::power::Mode>,
-    pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
 
     pub stats: os::stats::Stats,
@@ -556,6 +553,14 @@ pub struct State {
 }
 
 impl State {
+    pub fn audio_count(&self) -> usize {
+        match self.audio_pane {
+            Some(AudioPane::Mixer) => self.sound.sessions.len(),
+            Some(AudioPane::Outputs) => self.sound.devices.len(),
+            None => 0,
+        }
+    }
+
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
@@ -566,7 +571,6 @@ impl State {
             drag_origin: None,
             sample: None,
             sample_time: std::time::Instant::now(),
-            tray_attention: Default::default(),
             activity: 0,
             pin_result: "Merge Windows pins with your existing Start pins".into(),
             look,
@@ -591,14 +595,13 @@ impl State {
             cover: None,
             levels: Default::default(),
             sound: Default::default(),
-            icloud_pids: None,
             folder_target: None,
-            mixer: false,
+            audio_pane: None,
+            audio_index: 0,
+            focused_tray: None,
             net: Default::default(),
             battery: None,
             screens: vec![],
-            mode: None,
-            plans: vec![],
             in_use: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),
@@ -905,9 +908,6 @@ pub struct BarLayout {
     hide: smooth_core::config::Hide,
     reserve: bool,
     edge: smooth_core::config::Edge,
-    auto_tray: bool,
-    tray_limit: u8,
-    background: bool,
     transition: u8,
 }
 impl BarLayout {
@@ -927,9 +927,6 @@ impl BarLayout {
             hide: b.hide,
             reserve: b.reserve_space,
             edge: b.edge,
-            auto_tray: l.auto_tray,
-            tray_limit: l.tray_limit,
-            background: l.hide_background,
             transition: l.transition,
         }
     }
@@ -948,9 +945,6 @@ impl BarLayout {
         b.hide = self.hide;
         b.reserve_space = self.reserve;
         b.edge = self.edge;
-        l.auto_tray = self.auto_tray;
-        l.tray_limit = self.tray_limit;
-        l.hide_background = self.background;
         l.transition = self.transition;
     }
 }

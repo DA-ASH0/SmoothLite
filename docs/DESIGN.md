@@ -2,6 +2,16 @@
 
 ## 0.6.8 development
 
+### Quick controls and background apps
+
+Quick is the only tray surface. The eight-column grid preserves registration indices and shows every available third-party icon regardless of old Pin, Alert, Flyout or visibility preferences. Leave serialized legacy choices readable. Ignore the old dock island during layout and editing. The former Quiet layout uses Balanced geometry. Keep Refresh under Features → Background apps and keep the owner’s click, double-click, right-click and confirmed process actions. Win+B targets the first available icon. The heading identifies keyboard focus.
+
+Output and mixer share one expansion. The base keeps its bottom offset on a bottom taskbar. Up to eight sessions fit above Sound. On short displays Sound stays first, one audio row pages at a time and the other controls scroll together. When both the grid and the audio list overflow, the grid owns scrolling and audio uses the same pager. Escape restores the initiating control when present. Use existing compositor motion and reduced-motion behavior. No notification placement changes.
+
+Use operational, connected hardware interfaces to identify Ethernet and Wi-Fi. An internet profile can identify WLAN or provide a network name. A non-WLAN profile alone does not establish Ethernet. Report unknown connection types conservatively. Keep Bluetooth and supported monitor brightness. Retire the panel shortcuts, session commands and power plan worker.
+
+Synthetic checks on 0c04103 plus this phase cover the dock, 24 and 47 icons, simultaneous overflow, audio output, mixer, compact and short screens, network combinations and Quick menus. Verify real app callbacks, changing adapters, keyboard and screen reader behavior, animation, auto-hide, multiple monitors and mixed DPI separately.
+
 ### Start and context menus
 
 Right-click Start for the three Win+X shortcut groups, followed by taskbar locking and editing. Power options goes to the Windows power settings page. Session commands stay in their existing panels. Task Manager is a built-in shortcut only here. Ordinary app search and Windows keyboard shortcuts remain available.
@@ -327,7 +337,7 @@ The live picture is moved, not registered again, or it would blink with every st
 
 ## Notification-area icons
 
-The overflow count uses distinct owners of usable overflow icons. A running process alone does not establish that it registered an icon. In **Manage tray icons**, check registered versus usable, hidden state and missing images before refreshing. Refresh asks owners to register again. A missing match can also mean a missed registration. The iCloud hint matches a tooltip, key or transient owner PID on open or refresh. It can miss aliases or pick the first of several matches. Avoid persistent process inventories or logging icon text.
+Quick lists usable third-party registrations. Multiple icons may have the same owner. Ignore icons hidden by the app and registrations without an image. Refresh asks owners to register again. A missing match can also mean a missed registration. Avoid persistent process inventories or logging icon text.
 
 Programs send their icons to the window of class `Shell_TrayWnd`. Smooth has one of the same name in front of Explorer's, reads each request, and
 passes it on unchanged, so Explorer stays up to date and takes over without a gap when Smooth ends. The layout of those requests is

@@ -57,8 +57,6 @@ pub fn title(st: &State, w: &What) -> String {
         What::Shot => tr("Screenshot").into(),
         What::Update | What::QuickUpdate => update::status(st),
         What::Quick(Quick::Calendar) => "Calendar".into(),
-        What::Quick(Quick::Overflow) => "Tray icons".into(),
-        What::Quick(Quick::Shortcuts) => tr("Shortcuts").into(),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
         What::Windows(id) => st.app_name(id),
@@ -162,8 +160,8 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Quick(Quick::Main) => (
             "quick".into(),
-            format!("{:?}", (st.mixer, st.sound.device.is_empty(), st.net.wifi.is_some(), st.net.wireless || st.net.name.is_empty(),
-                st.net.bluetooth.is_some(), st.battery.is_none() && !st.in_use.microphone.is_empty(), st.tray.len(), st.screens.len())),
+            format!("{:?}", (st.audio_pane, st.audio_count(), st.sound.device.is_empty(), st.net.wifi.is_some(), st.net.ethernet,
+                st.net.bluetooth.is_some(), st.battery.is_none() && !st.in_use.microphone.is_empty(), st.tray.iter().filter(|t| t.available()).count(), st.screens.len())),
         ),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
@@ -210,7 +208,6 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
         What::Island(_) => (h / 2.0).min(24.0),
-        What::Quick(Quick::Overflow) => 9.,
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
@@ -247,7 +244,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
 
 pub fn persistent_scrollbar(w: &What) -> bool {
     use smooth_core::config::Island;
-    matches!(w, What::Settings(_) | What::Widget(Island::Cpu | Island::Memory | Island::Disk | Island::Ai))
+    matches!(w, What::Settings(_) | What::Quick(Quick::Main) | What::Widget(Island::Cpu | Island::Memory | Island::Disk | Island::Ai))
 }
 
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.

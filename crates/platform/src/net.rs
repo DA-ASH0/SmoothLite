@@ -33,7 +33,11 @@ pub struct Net {
     pub online: bool,
     /// Name of the connection; the network's name on Wi-Fi.
     pub name: String,
+    /// Live physical links, independent of the preferred internet profile.
+    pub ethernet: bool,
     pub wireless: bool,
+    pub links_known: bool,
+    pub wifi_name: String,
     /// 0–4.
     pub bars: u8,
     /// `None`: this computer has no such radio.
@@ -73,13 +77,63 @@ fn power(kind: RadioKind, on: bool) {
     }
 }
 
+fn links(rows: &[windows::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2]) -> (bool, bool) {
+    use windows::Win32::NetworkManagement::{IpHelper::*, Ndis::*};
+    let mut wired = false;
+    let mut wireless = false;
+    for row in rows {
+        // MIB_IF_ROW2 packs HardwareInterface into bit 0 and FilterInterface into bit 1.
+        if row.InterfaceAndOperStatusFlags._bitfield & 3 != 1 || row.OperStatus != IfOperStatusUp || row.MediaConnectState != MediaConnectStateConnected {
+            continue;
+        }
+        wired |= row.Type == IF_TYPE_ETHERNET_CSMACD && row.PhysicalMediumType != NdisPhysicalMediumBluetooth;
+        wireless |= row.Type == IF_TYPE_IEEE80211;
+    }
+    (wired, wireless)
+}
+
+fn physical_links() -> Option<(bool, bool)> {
+    use windows::Win32::NetworkManagement::IpHelper::*;
+    unsafe {
+        let mut table = std::ptr::null_mut();
+        if GetIfTable2(&mut table).is_err() || table.is_null() {
+            return None;
+        }
+        // Windows allocates NumEntries contiguous rows and owns the allocation until FreeMibTable.
+        let result = links(std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize));
+        FreeMibTable(table.cast());
+        Some(result)
+    }
+}
+
+#[test]
+fn physical_links_ignore_tunnels_and_disconnected_radios() {
+    use windows::Win32::NetworkManagement::{IpHelper::*, Ndis::*};
+    let mut nic = MIB_IF_ROW2 { Type: IF_TYPE_ETHERNET_CSMACD, OperStatus: IfOperStatusUp, MediaConnectState: MediaConnectStateConnected, ..Default::default() };
+    assert_eq!(links(&[nic]), (false, false));
+    nic.InterfaceAndOperStatusFlags._bitfield = 1;
+    let mut wlan = MIB_IF_ROW2 { Type: IF_TYPE_IEEE80211, ..nic };
+    assert_eq!(links(&[nic, wlan]), (true, true));
+    wlan.MediaConnectState = MediaConnectStateDisconnected;
+    assert_eq!(links(&[nic, wlan]), (true, false));
+    nic.PhysicalMediumType = NdisPhysicalMediumBluetooth;
+    assert_eq!(links(&[nic, wlan]), (false, false));
+}
+
 fn status(n: &mut Net) {
-    (n.online, n.name, n.wireless, n.bars) = (false, String::new(), false, 0);
+    let physical = physical_links();
+    n.links_known = physical.is_some();
+    (n.ethernet, n.wireless) = physical.unwrap_or_default();
+    (n.online, n.name, n.bars) = (false, String::new(), 0);
+    n.wifi_name.clear();
     let Ok(p) = NetworkInformation::GetInternetConnectionProfile() else { return };
     n.online = p.GetNetworkConnectivityLevel().is_ok_and(|l| l == NetworkConnectivityLevel::InternetAccess);
-    n.wireless = p.IsWlanConnectionProfile().unwrap_or(false);
     n.name = p.ProfileName().map(|s| s.to_string()).unwrap_or_default();
-    n.bars = p.GetSignalBars().and_then(|b| b.Value()).unwrap_or(4).min(4);
+    if p.IsWlanConnectionProfile().unwrap_or(false) {
+        n.wireless = true;
+        n.wifi_name.clone_from(&n.name);
+        n.bars = p.GetSignalBars().and_then(|b| b.Value()).unwrap_or(4).min(4);
+    }
 }
 
 struct Entry {

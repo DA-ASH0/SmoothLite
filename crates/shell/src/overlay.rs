@@ -33,7 +33,7 @@ pub struct Panel {
 
 impl Panel {
     pub fn quick_origin(&self, monitor: isize) -> Option<Rect> {
-        (self.monitor == monitor && matches!(self.what, What::Quick(Quick::Main | Quick::Shortcuts))).then_some(self.from)
+        (self.monitor == monitor && matches!(self.what, What::Quick(Quick::Main))).then_some(self.from)
     }
 }
 
@@ -52,7 +52,7 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    if matches!(w, What::Start | What::Quick(Quick::Overflow)) || st.cfg.bar.floating_panels || st.cfg.look.hide_pill && panel_owner(w) == Some(Island::Pill) {
+    if matches!(w, What::Start) || st.cfg.bar.floating_panels || st.cfg.look.hide_pill && panel_owner(w) == Some(Island::Pill) {
         None
     } else {
         panel_owner(w)
@@ -63,7 +63,6 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
         What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
-        What::Quick(Quick::Overflow) => Some(Island::Tray),
         What::Quick(_) | What::QuickUpdate => Some(Island::Status),
         _ => None,
     }
@@ -340,17 +339,6 @@ impl Overlay {
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
-        // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
-        if matches!(panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Tray))) {
-            let old = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == What::Quick(Quick::Tray));
-            if let (Some(old), Some((_, new))) = (old, places.iter().find(|p| p.0 == Island::Status)) {
-                let dx = old.rect.x - new.x;
-                places.retain_mut(|(i, r)| {
-                    r.x += dx;
-                    *i == Island::Status || (r.x >= layout::MARGIN && r.right() <= self.ctx.w - layout::MARGIN)
-                });
-            }
-        }
         if self.alone {
             if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
                 p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
@@ -1089,7 +1077,7 @@ mod tests {
     }
     #[test]
     fn quick_updates_never_inherit_another_monitors_anchor() {
-        let mut panel = Panel { what: What::Quick(Quick::Shortcuts), monitor: 2, from: smooth_core::rect(810., 4., 70., 28.) };
+        let mut panel = Panel { what: What::Quick(Quick::Main), monitor: 2, from: smooth_core::rect(810., 4., 70., 28.) };
         assert_eq!(panel.quick_origin(2), Some(panel.from));
         assert_eq!(panel.quick_origin(1), None);
         panel.what = What::Quick(Quick::Calendar);

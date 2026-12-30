@@ -21,7 +21,7 @@ pub fn strip(st: &State) -> f32 {
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
     let gap = st.cfg.look.gap.clamp(2, 18) as f32;
     let order = &st.cfg.bar.order;
-    let mut visible: Vec<_> = order.iter().copied().filter(|i| *i != Island::Pill || !st.cfg.look.hide_pill).collect();
+    let mut visible: Vec<_> = order.iter().copied().filter(|i| *i != Island::Tray && (*i != Island::Pill || !st.cfg.look.hide_pill)).collect();
     if let Some(host) = visible.iter().copied().find(|i| bar::strip(st, *i)) {
         visible.retain(|i| *i == host || !bar::strip(st, *i));
     }
@@ -31,8 +31,6 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let order = &visible;
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
-    // Keep the user's position in the order even when all favourite apps are closed.
-    items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // The apps take what the others leave.
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len();
@@ -252,35 +250,22 @@ mod tests {
     }
 
     #[test]
-    fn lite_hidden_pill_and_tray_limit() {
+    fn legacy_tray_preferences_do_not_reserve_dock_space() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920., 1080.);
         st.cfg.look.hide_pill = true;
-        st.cfg.bar.toggle_tray_pin("app:test:1");
-        let mut icon = smooth_platform::tray::Icon::default();
-        icon.pin_key = "app:test:1".into();
-        icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
-        st.tray.push(icon);
-        assert_eq!(bar::split_tray(&st, ctx), (vec![], vec![0]));
-        st.cfg.look.tray_limit = 2;
-        assert_eq!(bar::split_tray(&st, ctx), (vec![0], vec![]));
-        let v = islands(&st, &sh, &mut ctx, None);
-        assert!(!v.iter().any(|(i, _)| *i == Island::Pill));
-        assert!(v.iter().any(|(i, _)| *i == Island::Apps));
-    }
-    #[test]
-    fn alert_only_icons_expire() {
-        let (ctx, mut st) = screen(1920., 1080.);
+        let original = islands(&st, &sh, &mut ctx, None);
+        st.cfg.bar.toggle_tray_pin("mail");
+        st.cfg.look.auto_tray = true;
+        st.cfg.look.tray_limit = 255;
+        st.cfg.look.notify_pins.push("mail".into());
         let mut icon = smooth_platform::tray::Icon::default();
         icon.pin_key = "mail".into();
         icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
-        st.tray.push(icon);
-        st.cfg.look.notify_pins.push("mail".into());
-        assert_eq!(bar::split_tray(&st, ctx), (vec![], vec![0]));
-        st.tray_attention.insert("mail".into(), std::time::Instant::now());
-        assert_eq!(bar::split_tray(&st, ctx), (vec![0], vec![]));
-        st.tray_attention.clear();
-        assert_eq!(bar::split_tray(&st, ctx), (vec![], vec![0]));
+        st.tray = vec![icon; 30];
+        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
+        assert!(original.iter().all(|(i, _)| !matches!(i, Island::Tray | Island::Pill)));
+        assert!(original.iter().any(|(i, _)| *i == Island::Apps));
     }
     #[test]
     fn full_height_panels_leave_the_bar_clear() {
@@ -315,33 +300,6 @@ mod tests {
             assert!(v.windows(2).all(|p| p[0].1.right() <= p[1].1.x));
         }
     }
-    #[test]
-    fn tray_only_takes_space_for_visible_pins() {
-        let sh = shared();
-        let (mut ctx, mut st) = screen(1920.0, 1080.0);
-        let original = islands(&st, &sh, &mut ctx, None);
-        st.cfg.bar.toggle_tray_pin("app:chat:1");
-        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
-        let mut icon = smooth_platform::tray::Icon::default();
-        icon.pin_key = "app:chat:1".into();
-        icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
-        st.tray.push(icon);
-        let shown = islands(&st, &sh, &mut ctx, None);
-        assert!(shown.iter().any(|(i, r)| *i == Island::Tray && r.w > 0.0));
-        st.tray[0].hidden = true;
-        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
-        st.tray[0].hidden = false;
-        assert_eq!(islands(&st, &sh, &mut ctx, None), shown);
-        for i in 2..=30 {
-            let mut other = st.tray[0].clone();
-            other.pin_key = format!("app:chat:{i}");
-            st.cfg.bar.toggle_tray_pin(&other.pin_key);
-            st.tray.push(other);
-        }
-        let width = bar::size(&st, &sh, ctx, Island::Tray).0;
-        assert!(width > 42.0 && width <= ctx.w * 0.2);
-    }
-
     #[test]
     fn neighbours_make_room_for_an_open_panel() {
         let sh = shared();

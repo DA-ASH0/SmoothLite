@@ -12,11 +12,13 @@ Download the ZIP from [Releases](https://github.com/DA-ASH0/SmoothLite/releases)
 
 The installer targets `%USERPROFILE%/Tools/Apps/SmoothLite` and backs up configuration files in `%LOCALAPPDATA%/SmoothLite`. The app hides the Explorer taskbar while replacement is active. To switch back, turn off **General → Replace the taskbar** or quit Smooth Lite. If needed, run `Restore-Windows-Taskbar.cmd` after quitting.
 
-## Quick controls in 0.6.7
+## Quick controls in 0.6.8 development
 
-Click network or volume, or press **Win+A** when enabled. The default panel starts with output, volume and the mixer. Click a radio icon to switch Wi-Fi or Bluetooth on or off. Click its name to browse devices or networks. **Shortcuts** opens the configurable tools. The mixer shows up to eight sessions at once and scrolls for more. The old default network-first order becomes sound-first, even if you previously chose that exact order. Other custom orders carry over. You can select network first again after updating.
+Click network or volume, or press **Win+A** when enabled. Choose the output name to switch speakers, or **Volume mixer** to adjust apps. Both expand above the controls on a bottom taskbar. Escape collapses the audio list. On short screens use the previous and next buttons to change audio rows. Scroll below Sound for more controls.
 
-Right-click network or volume and choose **Check for updates**. With Quick controls open, press **Shift+F10** or the **Menu** key, then **Down** and **Enter**. Focused tray icons keep their own menus. You can also use Tab and Enter to open **Shortcuts** and activate **Check for updates**. Download and restart require a separate choice.
+The network button reports physical Ethernet and Wi-Fi independently of the connection name. When both are active it shows **Ethernet** with **Wi-Fi connected**. Select the text to browse Wi-Fi networks when a radio is available. The Bluetooth button keeps its separate switch and device list.
+
+Right-click network or volume for **Check for updates** and **SmoothLite settings**. With Quick controls open, press **Shift+F10** or the **Menu** key, then **Down** and **Enter** to check for updates. Focused tray icons keep their own menus. Download and restart require a separate choice.
 
 ## App menus in 0.6.7
 
@@ -38,7 +40,7 @@ New profiles start locked. Existing profiles keep their saved lock choice. Right
 
 - **Appearance** changes colours, glass, spacing, widget layout and animation.
 - **Functionality** controls placement, auto-hide, app behaviour, Start and shortcuts.
-- **Features** groups visible widgets, the tray, Quick controls, Home, notifications and integrations.
+- **Features** groups visible widgets, background apps, Quick controls, Home, notifications and integrations.
 - **System** contains general preferences, privacy and updates.
 
 Drag widgets while unlocked. A right-click edit takes effect immediately. **Undo last edit** steps back through up to 16 recent widget layout and style changes in this session. It does not undo pinning or changes made in full Settings. Choose **Lock taskbar** when finished to clear this history and prevent accidental drags. Your lock choice is saved.
@@ -50,8 +52,8 @@ Full Settings remains available while locked. Select a group in the sidebar to r
 - Click the clock for a month with appointments, independent of the media pill.
 - Click network or sound to open Quick controls. Select the volume mixer to adjust individual apps.
 - Right-click Start for Task Manager, Windows Settings, Power options and other Windows tools. Short displays group some commands under **Windows tools → Management**. Right-click network or volume for updates and SmoothLite settings. While unlocked, right-click an app for pinning and icon controls.
-- The tray arrow counts distinct owner processes among overflow icons, not every background process. Click it for a five-column grid. While unlocked, Shift + right-click an icon to pin or unpin it. The upgrade moves automatic pins to the flyout when the previous limit was Max. Explicit pins stay. Use **Features > System tray** to restore automatic pinning.
-- **Manage tray icons** lists registered third-party icons including hidden or missing images. **Refresh icons** asks running apps to register again. On opening or refreshing this view, a local check for process names starting with iCloud helps distinguish a running helper from an icon. No process list is saved. Some apps never publish a tray icon.
+- Open **Quick controls → Background apps** for all available third-party tray icons, including icons hidden by earlier SmoothLite preferences. When enabled, **Win+B** focuses the first icon. Right-click for the app menu. Shift + right-click offers a confirmed end-process action for eligible owners.
+- **Features → Background apps → Refresh** asks apps to register again. Apps may withhold an icon or supply no image.
 - Open Start and click **Layout** to adjust width, height, columns, icon size, recent files or all apps. Search uses its own results layout. Import Windows pins if the OS supports export. Right-click an app → **Move to folder** to create or pick a collapsible category. Move the last app out to remove a folder.
 - **System → About and updates → Check for updates** reads stable releases from this repository. Choosing **Update and restart** checks the release asset size, GitHub SHA-256 digest and version and starts the replacement. These checks do not provide a separate publisher signature. Automatic checks are disabled.
 

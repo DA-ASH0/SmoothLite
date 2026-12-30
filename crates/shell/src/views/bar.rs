@@ -248,12 +248,14 @@ pub fn degrees(st: &State, t: f32) -> String {
 }
 pub fn net_glyph(st: &State) -> char {
     let n = &st.net;
-    if n.name.is_empty() {
-        g::OFFLINE
-    } else if n.wireless {
-        g::WIFI[n.bars.min(4) as usize]
-    } else {
+    if n.ethernet {
         g::ETHERNET
+    } else if n.wireless {
+        g::WIFI[n.bars.clamp(1, 4) as usize]
+    } else if n.online || !n.name.is_empty() || !n.links_known {
+        g::GLOBE
+    } else {
+        g::OFFLINE
     }
 }
 pub fn volume_glyph(st: &State) -> char {
@@ -273,70 +275,6 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
     } else {
         g::BATTERY[i.min(10)]
     }
-}
-
-fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
-    st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key))
-}
-
-pub(crate) fn split_tray(st: &State, ctx: Ctx) -> (Vec<usize>, Vec<usize>) {
-    if st.cfg.look.dock == smooth_core::config::Dock::Quiet {
-        return (vec![], st.tray.iter().enumerate().filter(|(_, t)| t.available()).map(|(i, _)| i).collect());
-    }
-    let limit = (st.cfg.look.tray_limit as usize).min((ctx.w * 0.18 / 32.) as usize);
-    let mut shown: Vec<_> = pinned_tray(st).take(limit).collect();
-    for (i, t) in st.tray.iter().enumerate() {
-        if t.available() && st.cfg.look.notify_pins.contains(&t.pin_key) && st.tray_attention.contains_key(&t.pin_key) && !shown.contains(&i) && shown.len() < (ctx.w * 0.18 / 32.) as usize {
-            shown.push(i)
-        }
-    }
-    if st.cfg.look.auto_tray {
-        for (i, t) in st.tray.iter().enumerate() {
-            if shown.len() >= limit {
-                break;
-            }
-            if t.available() && !st.cfg.look.hidden_tray.contains(&t.pin_key) && !st.cfg.look.notify_pins.contains(&t.pin_key) && !shown.contains(&i) {
-                shown.push(i);
-            }
-        }
-    }
-    let hidden = st.tray.iter().enumerate().filter(|(i, t)| t.available() && !shown.contains(i)).map(|(i, _)| i).collect();
-    (shown, hidden)
-}
-fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
-    let (shown, hidden) = split_tray(st, ctx);
-    if shown.is_empty() && hidden.is_empty() {
-        return;
-    }
-    f.gap(4.);
-    if !hidden.is_empty() {
-        let n = hidden
-            .iter()
-            .map(|&i| {
-                let t = &st.tray[i];
-                let p = smooth_platform::tray::owner_pid(t);
-                if p == 0 {
-                    (p, t.hwnd)
-                } else {
-                    (p, 0)
-                }
-            })
-            .collect::<std::collections::HashSet<_>>()
-            .len();
-        f.add(50., |ui, r| {
-            let q = r.center(50., 32.);
-            ui.p.icon(if st.cfg.bar.edge == smooth_core::config::Edge::Top { g::DOWN } else { g::UP }, rect(q.x + 4., q.y, 16., q.h), 12., ui.c.text);
-            ui.center(&n.to_string(), rect(q.x + 21., q.y, 26., q.h), 12., 600, ui.c.accent);
-            let label = format!("{} background apps, {} icons", n, hidden.len());
-            let s = ui.spot(q, &label, 11., Act::Toggle(What::Quick(Quick::Overflow)));
-            s.alt = Act::Open(What::Menu(Menu::EditBar(Island::Tray)));
-            s.tip = Some(label);
-        });
-    }
-    for i in shown {
-        f.add(32., |ui, r| super::quick::tray_icon(ui, i, r.center(32., 32.)));
-    }
-    f.gap(4.);
 }
 
 pub fn strip(st: &State, i: Island) -> bool {
@@ -395,7 +333,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     match i {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
-        Island::Tray => return tray(f, st, ctx),
+        Island::Tray => return,
         Island::ShowDesktop => return f.add(f.h, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
@@ -423,7 +361,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
-            let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
+            let (link, status) = super::quick::network(&st.net);
+            let now = format!("{link}: {status}, {}", percent(st.sound.volume));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                 if !st.in_use.microphone.is_empty() {
                     f.icon(g::MIC, 13.0, c.warn);

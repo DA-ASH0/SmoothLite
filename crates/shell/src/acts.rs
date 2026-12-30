@@ -12,7 +12,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, media, net, notify, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -63,7 +63,7 @@ impl App {
     }
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
-        let editing = self.shown.menu.as_ref().is_some_and(|p| matches!(&p.what, What::Menu(Menu::Branch(..) | Menu::Widgets(_) | Menu::TraySettings(_))));
+        let editing = self.shown.menu.as_ref().is_some_and(|p| matches!(&p.what, What::Menu(Menu::Branch(..) | Menu::Widgets(_))));
         if at.slot == Slot::Menu && !matches!(&a, Act::Adjust(_) | Act::Tree(_) | Act::UndoBar | Act::BarLock(false, _)) {
             self.close_menu();
         }
@@ -408,9 +408,17 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::Device(id));
                 self.dirty |= topic::SOUND;
             }
-            Act::Mixer => {
-                self.st.mixer ^= true;
-                let _ = self.to.audio.send(audio::Cmd::Watch(self.st.mixer));
+            Act::AudioPane(pane) => {
+                self.st.audio_index = 0;
+                self.st.audio_pane = (self.st.audio_pane != Some(pane)).then_some(pane);
+                self.audio_focus = self.focus.is_some().then_some(pane);
+                let _ = self.to.audio.send(audio::Cmd::Watch(self.st.audio_pane == Some(AudioPane::Mixer)));
+                self.dirty |= topic::SOUND;
+            }
+            Act::AudioStep(forward) => {
+                let count = self.st.audio_count().max(1);
+                let current = self.st.audio_index.min(count - 1);
+                self.st.audio_index = (current + if forward { 1 } else { count - 1 }) % count;
                 self.dirty |= topic::SOUND;
             }
             Act::Mute => {
@@ -425,17 +433,6 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::SessionMute(exe, on));
                 self.dirty |= topic::SOUND;
             }
-            Act::Mode(m) => {
-                self.st.mode = Some(m);
-                let _ = self.to.power.send(power::Pick::Mode(m));
-                self.dirty |= topic::POWER;
-            }
-            Act::Plan(id) => {
-                self.st.plans.iter_mut().for_each(|p| p.active = p.id == id);
-                let _ = self.to.power.send(power::Pick::Plan(id));
-                self.dirty |= topic::POWER;
-            }
-
             Act::Tray(i) => {
                 let again = self.tray_click.take().is_some_and(|(k, t)| k == i && t.elapsed() < tray::double_click_time());
                 if !again {
@@ -511,7 +508,6 @@ impl App {
                 self.dirty |= topic::VIEW | topic::SEARCH | topic::EDIT;
             }
             Act::RefreshTray => {
-                self.st.icloud_pids = tray::icloud_pids();
                 self.dirty |= topic::TRAY;
                 tray::refresh();
                 self.say("Tray icons", "Asked apps to register their icons again");
