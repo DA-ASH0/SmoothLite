@@ -1,5 +1,15 @@
 # How SmoothLite works
 
+## Maintenance after 0.6.10
+
+More apps uses the dock's monitor order and a scrolling grid of up to five columns. Tab and arrow navigation bring the focused tile into view even with only one row of space. Hide and Show again compare the complete app ID without ASCII case distinctions. Different profile suffixes remain separate.
+
+Month arrows remember the selected day across shorter months. Selecting a date or Today starts a new preference. Imported events retain their explicit all-day status. A timed event lasting a full day or longer still shows its start time. Local entries without a time keep the midnight convention. Visible agenda rows expose read-only text to Windows UI Automation, including the full event title, timing and location. The bank and Islamic legend labels explain outlined markers on hover and through automation. Only local entries have a separate Delete button.
+
+An outside press cancels the 30 ms reveal delay even when reduced motion skips the edge animation. Replayed pointer coordinates stay suppressed. Moving back even one pixel can reach the edge again. The switcher keeps its own movement threshold.
+
+For offline checks render `more-apps` with `verify-overflow` and `calendar-long` with `verify-agenda` at normal scale and with `short scale=1.5`. The detached checks traverse 33 overflow tiles in both directions and inspect the second event in a single-row agenda. Compare `calendar-region` and `calendar-scroll` at the same scale. Live input, screen reader output, monitor changes and dismissal timing still need separate desktop checks.
+
 ## Outside clicks in 0.6.10
 
 Activation alone misses clicks in an already active window. While a transient surface or a revealed bar can be dismissed, observe mouse button presses with a temporary low-level mouse hook. Queue only the press position in memory and always forward the input. The UI thread checks the native input windows across displays, including the joined Start dock. Keep drag capture, the colour picker and tray owner menus independent. If observation fails, the existing activation and pointer rules still apply.

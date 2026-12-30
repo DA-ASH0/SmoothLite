@@ -426,7 +426,7 @@ fn calendar(ui: &mut Ui, mut a: Rect, plan: CalendarLayout) {
     let (st, c) = (ui.st, ui.c);
     let today = st.today();
     let mut head = a.cut_top(plan.header);
-    let step = |n: i64| Act::Day(if st.month { st.day.add_months(n as i32) } else { st.day.add(n * 7) });
+    let step = |n: i64| if st.month { Act::ShiftMonth(n as i32) } else { Act::Day(st.day.add(n * 7)) };
     ui.icon_button(head.cut_right(30.).center(28., 28.), g::RIGHT, tr("Later"), step(1));
     ui.icon_button(head.cut_right(30.).center(28., 28.), g::LEFT, tr("Earlier"), step(-1));
     ui.button(head.cut_right(68.).inset(2., 2.), None, tr("Today"), Kind::Normal, Act::Day(today));
@@ -486,6 +486,28 @@ fn calendar(ui: &mut Ui, mut a: Rect, plan: CalendarLayout) {
     details(ui, a, plan);
 }
 
+fn read_only(ui: &mut Ui, r: Rect, label: &str) {
+    let spot = ui.spot(r, label, 8., Act::None);
+    spot.role = Role::Text;
+    spot.glow = None;
+    spot.tip = Some(label.into());
+}
+
+fn event_label(event: &AgendaEntry, h24: bool) -> (String, String) {
+    let when = if event.all_day { tr("All day").to_string() } else { clock(minutes(event.start), h24) };
+    let mut label = when.clone();
+    if !event.all_day && event.end > event.start {
+        if Date::of(event.end) != Date::of(event.start) {
+            label = format!("{}, {when} to {}, {}", long_date(Date::of(event.start)), long_date(Date::of(event.end)), clock(minutes(event.end), h24));
+        } else {
+            label.push_str(&format!(" to {}", clock(minutes(event.end), h24)));
+        }
+    }
+    label.push_str(&format!(", {}", event.title));
+    if !event.place.is_empty() { label.push_str(&format!(", {}", event.place)); }
+    (when, label)
+}
+
 fn details(ui: &mut Ui, mut a: Rect, plan: CalendarLayout) {
     let (st, c) = (ui.st, ui.c);
     let holidays = holidays::entries(st.day);
@@ -515,6 +537,11 @@ fn details(ui: &mut Ui, mut a: Rect, plan: CalendarLayout) {
     }
     for (kind, name) in [(Some(Holiday::Public), "Public"), (Some(Holiday::Bank), "Bank"), (Some(Holiday::Confirmed), "Islamic"), (None, tr("Events"))] {
         let mut cell = legend.cut_left(if kind.is_none() { legend.w } else { 64. });
+        match kind {
+            Some(Holiday::Bank) => read_only(ui, cell, "Outlined bank square: regional weekend, no fixed substitute."),
+            Some(Holiday::Confirmed) => read_only(ui, cell, "An outlined diamond marks an estimated Islamic date."),
+            _ => {}
+        }
         marker(ui, kind, cell.x + 7., cell.cy(), false);
         cell.cut_left(16.);
         ui.text(name, cell, if ui.p.measure(name, 12., 400) > cell.w { 11. } else { 12. }, 400, c.dim);
@@ -527,6 +554,7 @@ fn details(ui: &mut Ui, mut a: Rect, plan: CalendarLayout) {
         let mut r = a.cut_top(plan.detail).inset(0., 2.);
         ui.p.fill(r, 10., c.card);
         if let Some(&(kind, name)) = holidays.get(index) {
+            read_only(ui, r, &format!("{name}, {}", kind.label()));
             marker(ui, Some(kind), r.x + 12., r.cy(), false);
             r.cut_left(24.);
             let status = kind.label();
@@ -535,15 +563,18 @@ fn details(ui: &mut Ui, mut a: Rect, plan: CalendarLayout) {
             ui.text(name, r, 13., 600, c.text);
             continue;
         }
-        let (start, end, title, place, own) = &list[index - holidays.len()];
-        let all_day = end - start >= 86400 || minutes(*start) == 0 && (own.is_some() || end > start && minutes(*end) == 0);
-        let past = if all_day { st.day < st.today() } else { *end.max(start) < st.now };
+        let event = &list[index - holidays.len()];
+        let (title, place) = (event.title, event.place);
+        let (when, label) = event_label(event, st.h24());
+        let past = if event.all_day { st.day < st.today() } else { event.end.max(event.start) < st.now };
+        let mut text = r;
+        if event.own.is_some() { text.cut_right(32.); }
+        read_only(ui, text, &label);
         ui.p.fill(rect(r.x + 7., r.y + 6., 3., r.h - 12.), 1.5, if past { c.faint } else { c.accent });
         r.cut_left(18.);
-        let when = if all_day { tr("All day").to_string() } else { clock(minutes(*start), st.h24()) };
         ui.text(&when, r.cut_left(72.), 12.5, 600, c.dim);
-        if let Some(k) = own {
-            ui.icon_button(r.cut_right(32.).center(26., 26.), g::CLOSE, tr("Delete"), Act::EventDelete(*k)).detail = title.clone();
+        if let Some(k) = event.own {
+            ui.icon_button(r.cut_right(32.).center(26., 26.), g::CLOSE, tr("Delete"), Act::EventDelete(k)).detail = title.into();
         }
         let w = ui.p.measure(title, 13., 400).min(r.w);
         ui.text(title, r, 13., 400, if past { c.dim } else { c.text });
@@ -559,6 +590,19 @@ fn details(ui: &mut Ui, mut a: Rect, plan: CalendarLayout) {
 mod calendar_tests {
     use super::*;
     use smooth_core::store::OwnEvent;
+
+    #[test]
+    fn timed_imports_keep_their_time_and_full_location_even_across_days() {
+        let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let d = Date::new(2027, 1, 14);
+        for (start, duration) in [(0, 1440), (600, 1500)] {
+            st.events = vec![smooth_core::ics::Event { start: d.at(start), end: d.at(start + duration), title: "Long workshop".into(), place: "Annex, room 123".into(), all_day: false }];
+            let (when, label) = event_label(&st.agenda(d)[0], true);
+            assert_eq!(when, clock(start, true));
+            assert!(label.contains("Long workshop, Annex, room 123"));
+            assert!(label.contains(&clock(minutes(d.at(start + duration)), true)));
+        }
+    }
 
     #[test]
     fn month_grid_remains_six_rows_for_both_week_starts_and_all_agendas() {

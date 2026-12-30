@@ -96,7 +96,7 @@ impl App {
     fn at_the_edge(&mut self, n: usize) {
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
-        if !pointer_moved(&mut self.dismissed_at, self.last) { return; }
+        if !edge_moved(&mut self.dismissed_at, self.last) { return; }
         if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
             return;
         }
@@ -1517,7 +1517,8 @@ impl App {
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
-                    (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
+                    self.st.tab = Tab::Stash;
+                    self.st.select_day(self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
                         self.open_soft(What::Home, m, r);
                     }
@@ -1669,6 +1670,13 @@ fn answer(open: Option<(&What, isize)>, key: &What, here: isize, any: bool) -> A
     }
 }
 
+// Region changes can replay the press. Even one pixel can be the trip back to the edge.
+fn edge_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
+    if *origin == Some(at) { return false; }
+    *origin = None;
+    true
+}
+
 fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
     match *origin {
         Some(start) if (at.0 - start.0).abs().max((at.1 - start.1).abs()) <= 4 => false,
@@ -1770,10 +1778,14 @@ mod tests {
 
     #[test]
     fn edge_ignores_synthetic_motion_after_outside_press_then_rearms() {
-        let mut at = Some((-1500, 3));
-        assert!(!super::pointer_moved(&mut at, (-1500, 3)));
-        assert!(super::pointer_moved(&mut at, (-1500, 10)));
-        assert!(super::pointer_moved(&mut at, (-1500, 3)));
+        for delta in [-4, -1, 1, 4] {
+            let press = (-1500, 300);
+            let mut at = Some(press);
+            assert!(!super::edge_moved(&mut at, press));
+            assert!(!super::edge_moved(&mut at, press));
+            assert!(super::edge_moved(&mut at, (press.0, press.1 + delta)));
+            assert!(super::edge_moved(&mut at, press));
+        }
     }
 
     #[test]

@@ -47,7 +47,7 @@ pub struct Target {
 impl Target {
     fn new(id: usize, generation: u64, spot: Option<&crate::ui::Spot>) -> Self {
         let menu = id >> 20 == surface_no(Slot::Menu);
-        let action = spot.filter(|_| menu || id >> 20 == surface_no(Slot::Settings)).map(|s| {
+        let action = spot.filter(|s| menu || s.role == Role::Text || id >> 20 == surface_no(Slot::Settings)).map(|s| {
             let command = match s.act { Act::ConfirmSettings(cmd) => Some(cmd), _ => None };
             (std::mem::discriminant(&s.act), command, s.label.clone())
         });
@@ -375,6 +375,7 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
             UIA_ControlTypePropertyId => VARIANT::from(
                 match n.role {
                     None => UIA_GroupControlTypeId,
+                    Some(Role::Text) => UIA_TextControlTypeId,
                     Some(Role::Button) => UIA_ButtonControlTypeId,
                     Some(Role::Toggle(_)) => UIA_CheckBoxControlTypeId,
                     Some(Role::Radio(_)) => UIA_RadioButtonControlTypeId,

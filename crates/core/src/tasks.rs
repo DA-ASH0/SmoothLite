@@ -29,7 +29,15 @@ pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, Stri
             order.push(id.clone());
         }
     }
-    order.iter().filter(|id| !hidden.contains(id)).map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) }).collect()
+    order.iter().filter(|id| !hidden.iter().any(|h| h.eq_ignore_ascii_case(id))).map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) }).collect()
+}
+
+#[test]
+fn hiding_matches_the_full_id_ignoring_ascii_case() {
+    let v = arrange(&mut vec![], &["Browser".into()], &[(1, "Browser.Work".into()), (2, "BROWSER".into())], &["browser".into()]);
+    assert_eq!(v.len(), 1);
+    assert_eq!(v[0].id, "Browser.Work");
+    assert_eq!(v[0].windows, [1]);
 }
 
 /// Apps that had no window and have one now.

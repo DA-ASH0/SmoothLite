@@ -337,6 +337,7 @@ pub enum Act {
     NotesClear,
     CopyCode,
     Day(Date),
+    ShiftMonth(i32),
     Month,
     AgendaOffset(usize),
     EventDelete(usize),
@@ -501,6 +502,15 @@ pub enum Pill {
     Idle,
 }
 
+pub struct AgendaEntry<'a> {
+    pub start: i64,
+    pub end: i64,
+    pub title: &'a str,
+    pub place: &'a str,
+    pub own: Option<usize>,
+    pub all_day: bool,
+}
+
 pub struct State {
     pub cfg: Config,
     pub bar_undo: VecDeque<BarLayout>,
@@ -586,6 +596,7 @@ pub struct State {
     // The interface itself.
     pub tab: Tab,
     pub day: Date,
+    preferred_day: Option<u8>,
     pub month: bool,
     pub agenda_offset: usize,
     pub drafts: BTreeMap<Field, TextBox>,
@@ -691,6 +702,7 @@ impl State {
             timer: None,
             tab: Tab::Stash,
             day: Date::of(now),
+            preferred_day: None,
             month: false,
             agenda_offset: 0,
             drafts: Default::default(),
@@ -895,17 +907,33 @@ impl State {
         let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str()));
         events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
     }
-    /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
-    pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
+    pub fn select_day(&mut self, day: Date) {
+        self.day = day;
+        self.preferred_day = None;
+        self.agenda_offset = 0;
+    }
+    pub fn shift_month(&mut self, delta: i32) {
+        let preferred = *self.preferred_day.get_or_insert(self.day.d);
+        self.day = self.day.add_months(delta);
+        self.day.d = preferred.min(self.day.month_len());
+        self.agenda_offset = 0;
+    }
+    pub fn agenda(&self, day: Date) -> Vec<AgendaEntry<'_>> {
         let (a, b) = (day.at(0), day.add(1).at(0));
         let mut v: Vec<_> = self
             .events
             .iter()
             .filter(|e| e.start < b && e.end.max(e.start + 1) > a)
-            .map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None))
+            .map(|e| AgendaEntry {
+                start: if e.all_day { a } else { e.start },
+                end: if e.all_day { b } else { e.end },
+                title: &e.title, place: &e.place, own: None, all_day: e.all_day,
+            })
             .collect();
-        v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
-        v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
+        v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| AgendaEntry {
+            start: e.start, end: e.start, title: &e.title, place: "", own: Some(i), all_day: minutes(e.start) == 0,
+        }));
+        v.sort_by_key(|e| (e.start, e.title));
         v
     }
     pub fn unread(&self) -> usize {
@@ -952,13 +980,30 @@ mod tests {
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
     }
     #[test]
+    fn month_arrows_remember_the_selected_day_until_an_explicit_selection() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        for (year, last) in [(2027, 28), (2028, 29)] {
+            let jan = Date::new(year, 1, 31);
+            st.select_day(jan);
+            st.shift_month(1);
+            assert_eq!(st.day, Date::new(year, 2, last));
+            st.shift_month(-1);
+            assert_eq!(st.day, jan);
+            st.shift_month(1);
+            st.select_day(st.day);
+            st.shift_month(1);
+            assert_eq!(st.day, Date::new(year, 3, last));
+        }
+    }
+    #[test]
     fn a_holiday_lasts_all_day() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
         st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
         for day in [d, d.add(1)] {
             let v = st.agenda(day);
-            assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
+            assert!(v[0].all_day);
+            assert_eq!((v.len(), v[0].start, v[0].end), (1, day.at(0), day.add(1).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
     }

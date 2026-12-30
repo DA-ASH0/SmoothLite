@@ -1697,7 +1697,7 @@ impl App {
     }
 
     fn can_dismiss(&self) -> bool {
-        self.shown.watches_clicks(self.revealed) || self.screens.iter().any(Overlay::dismissing)
+        self.shown.watches_clicks(self.revealed, self.waiting(Tick::Reveal)) || self.screens.iter().any(Overlay::dismissing)
     }
 
     fn outside_press(&mut self, x: i32, y: i32) {
@@ -1931,16 +1931,14 @@ impl App {
             What::Clips => self.open_clips(),
             What::Home => {
                 self.agenda_wheel = 0;
-                self.st.agenda_offset = 0;
-                self.st.day = self.st.today();
+                self.st.select_day(self.st.today());
                 self.st.now = util::local_now();
             }
             What::Quick(Quick::Calendar) => {
                 self.st.month = true;
                 self.st.now = util::local_now();
                 self.agenda_wheel = 0;
-                self.st.agenda_offset = 0;
-                self.st.day = self.st.today();
+                self.st.select_day(self.st.today());
             }
             What::Quick(q) => {
                 let _ = self.to.light.send(power::Cmd::Refresh);

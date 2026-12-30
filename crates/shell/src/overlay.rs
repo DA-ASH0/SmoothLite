@@ -142,8 +142,8 @@ impl Shown {
         self.panel.as_ref().filter(|p| !matches!(p.what, What::Settings(_) | What::Welcome(_)))
     }
 
-    pub fn watches_clicks(&self, revealed: Option<isize>) -> bool {
-        revealed.is_some() || self.transient().is_some() || self.menu.is_some()
+    pub fn watches_clicks(&self, revealed: Option<isize>, pending: bool) -> bool {
+        pending || revealed.is_some() || self.transient().is_some() || self.menu.is_some()
     }
 
     pub fn dismisses(&self, h: isize, windows: impl IntoIterator<Item = (isize, Option<isize>)>) -> bool {
@@ -1349,9 +1349,10 @@ mod tests {
             if settings {
                 shown.present(Panel { what: What::Settings(Page::General), monitor: 4, from: rect(0., 0., 0., 0.) });
             }
-            assert!(shown.watches_clicks(Some(4)));
+            assert!(shown.watches_clicks(Some(4), false));
             assert!(shown.dismisses(99, [(10, Some(11))]));
-            assert!(!shown.watches_clicks(None));
+            assert!(!shown.watches_clicks(None, false));
+            assert!(shown.watches_clicks(None, true));
             let closed = Scene { away: true, used: shown.holds_bar(4), ..Default::default() };
             assert_eq!(Side::of(closed), Side::Gone);
             assert_eq!(Side::of(Scene { away: false, ..closed }), Side::Here);

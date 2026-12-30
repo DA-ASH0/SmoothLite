@@ -172,13 +172,16 @@ impl Body {
     fn show(&mut self, cx: &Cx, w: &What, r: Rect) -> Result<()> {
         let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
         // Clear of the edges, where everything fades. At the top the heading above it comes along.
-        const EDGE: f32 = 24.0;
+        let edge = if matches!(w, What::Widget(smooth_core::config::Island::Apps)) {
+            // A one-row viewport has only the tile inset to spare.
+            ((self.area.h - r.h) * 0.5).clamp(0., 24.)
+        } else { 24. };
         if r.y < 60.0 {
             self.go(cx, w, 0.0, spring)
-        } else if r.y - EDGE < self.scroll {
-            self.go(cx, w, r.y - EDGE, spring)
-        } else if r.bottom() + EDGE > self.scroll + self.area.h {
-            self.go(cx, w, r.bottom() + EDGE - self.area.h, spring)
+        } else if r.y - edge < self.scroll {
+            self.go(cx, w, r.y - edge, spring)
+        } else if r.bottom() + edge > self.scroll + self.area.h {
+            self.go(cx, w, r.bottom() + edge - self.area.h, spring)
         } else {
             Ok(())
         }

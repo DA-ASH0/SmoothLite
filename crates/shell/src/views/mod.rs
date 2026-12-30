@@ -247,7 +247,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
 
 pub fn persistent_scrollbar(w: &What) -> bool {
     use smooth_core::config::Island;
-    matches!(w, What::Settings(_) | What::Quick(Quick::Main) | What::Widget(Island::Cpu | Island::Memory | Island::Disk | Island::Ai))
+    matches!(w, What::Settings(_) | What::Quick(Quick::Main) | What::Widget(Island::Cpu | Island::Memory | Island::Disk | Island::Ai | Island::Apps))
 }
 
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.

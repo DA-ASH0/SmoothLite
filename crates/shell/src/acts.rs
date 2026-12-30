@@ -402,8 +402,12 @@ impl App {
             }
             Act::Day(d) => {
                 self.agenda_wheel = 0;
-                self.st.agenda_offset = 0;
-                self.st.day = d;
+                self.st.select_day(d);
+                self.dirty |= topic::VIEW;
+            }
+            Act::ShiftMonth(delta) => {
+                self.agenda_wheel = 0;
+                self.st.shift_month(delta);
                 self.dirty |= topic::VIEW;
             }
             Act::Month => {
@@ -803,8 +807,7 @@ impl App {
                         self.events_changed();
                         if f == Field::Todo {
                             self.agenda_wheel = 0;
-                            self.st.agenda_offset = 0;
-                            self.st.day = day;
+                            self.st.select_day(day);
                         }
                     }
                 }

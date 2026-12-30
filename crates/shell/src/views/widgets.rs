@@ -11,6 +11,10 @@ use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::wins::Win;
 
+fn app_columns(ctx: Ctx) -> usize {
+    ((ctx.w - 48.) / 84.).floor().clamp(1., 5.) as usize
+}
+
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const APP_ROW: f32 = 37.;
@@ -46,7 +50,8 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
-                (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
+                let cols = app_columns(ctx);
+                (n.min(cols) as f32 * 84. + 24., rows_height(max, 24., 86., n.div_ceil(cols)))
             }
             _ => (300.0, 200.0),
         },
@@ -130,20 +135,9 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
         }
         Island::Apps => {
-            let tasks = st.tasks_on(ui.ctx.monitor);
-            let rest = &tasks[ui.ctx.apps.min(tasks.len())..];
-            for (n, t) in rest.iter().enumerate() {
-                let r = rect(12.0 + (n % 5) as f32 * 84.0, 12.0 + (n / 5) as f32 * 86.0, 84.0, 86.0).inset(2.0, 2.0);
-                let name = st.app_name(&t.id);
-                let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
-                s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-                ui.picture(&IconRef::App(t.id.clone()), rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
-                ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
-                if !t.windows.is_empty() {
-                    let col = if st.alert(t) { c.warn } else { c.accent };
-                    ui.p.fill(rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, col);
-                }
-            }
+            let n = st.tasks_on(ui.ctx.monitor).len().saturating_sub(ui.ctx.apps);
+            let area = ui.p.area().inset(12., 12.);
+            ui.out.body = Some((area, n.max(1).div_ceil(app_columns(ui.ctx)) as f32 * 86.));
         }
         _ => {}
     }
@@ -629,6 +623,25 @@ pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
     match w {
+        What::Widget(Island::Apps) => {
+            let tasks = st.tasks_on(ui.ctx.monitor);
+            let rest = &tasks[ui.ctx.apps.min(tasks.len())..];
+            let cols = app_columns(ui.ctx);
+            let c = ui.c;
+            for (n, t) in rest.iter().enumerate() {
+                let r = rect((n % cols) as f32 * 84., (n / cols) as f32 * 86., 84.0, 86.0).inset(2.0, 2.0);
+                let name = st.app_name(&t.id);
+                let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
+                s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
+                ui.picture(&IconRef::App(t.id.clone()), rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
+                ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
+                if !t.windows.is_empty() {
+                    let col = if st.alert(t) { c.warn } else { c.accent };
+                    ui.p.fill(rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, col);
+                }
+            }
+            return;
+        }
         What::Widget(Island::Cpu) => return top(ui, a, false),
         What::Widget(Island::Memory) => return top(ui, a, true),
         What::Widget(Island::Disk) => return drives(ui, a),
@@ -670,6 +683,17 @@ mod tests {
             st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false });
         }
         st
+    }
+
+    #[test]
+    fn overflow_shows_complete_rows_on_short_and_narrow_screens() {
+        let mut st = example();
+        st.tasks = (0..43).map(|i| smooth_core::tasks::Task { id: i.to_string(), pinned: true, windows: vec![] }).collect();
+        for (w, h, cols, rows) in [(800., 350., 5, 2), (340., 210., 3, 1), (800., 1080., 5, 8)] {
+            let ctx = Ctx { w, h, monitor: 1, apps: 5 };
+            assert_eq!(app_columns(ctx), cols);
+            assert_eq!(size(&st, ctx, &What::Widget(Island::Apps)), (cols as f32 * 84. + 24., rows as f32 * 86. + 24.));
+        }
     }
 
     #[test]

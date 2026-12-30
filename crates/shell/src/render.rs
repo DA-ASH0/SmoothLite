@@ -140,6 +140,28 @@ pub fn run(args: &[String]) -> Result<()> {
             }
             os::image::save_png(std::path::Path::new(&out), &Pixels { w, h, bgra: px })?;
         }
+        if name == "calendar-long" && has("verify-agenda") {
+            use crate::surface::{Cx, Surface};
+            use smooth_compose::{parts::Lens, Backdrop, GlassStyle};
+            let style = GlassStyle::new(&gfx, Backdrop::Solid, scale, 0.4)?;
+            let lens = Lens::new(&gfx)?;
+            let ctx = Ctx { apps: 10, monitor: 1, w: 800., h: 350. };
+            st.agenda_offset = 1;
+            let cx = Cx { gfx: &gfx, st: &st, motion: Default::default(), ctx, scale, lens: &lens };
+            let what = &list[0];
+            let r = layout::middle(ctx, views::size(&st, &gfx.shared, ctx, what));
+            let surface = Surface::new(&cx, &style, (ctx.w * scale, ctx.h * scale), what, r, (0.5, 0.5))?;
+            let spots = &surface.page.out.spots;
+            for expected in ["Outlined bank square", "outlined diamond", "Workshop, Annex, room 123"] {
+                let s = spots.iter().find(|s| s.label.contains(expected)).unwrap();
+                assert_eq!(s.role, crate::ui::Role::Text);
+                assert!(matches!(s.act, Act::None));
+            }
+            assert!(!spots.iter().any(|s| matches!(s.act, Act::EventDelete(_))));
+        }
+        if name == "more-apps" && has("verify-overflow") {
+            verify_overflow(&gfx, &st, scale)?;
+        }
         if has("verify-audio") {
             verify_audio(&gfx, &mut st, scale)?;
         }
@@ -272,6 +294,35 @@ fn verify_settings(gfx: &Rc<Gfx>, st: &State, scale: f32) -> Result<()> {
                 s.page.focus(&cx, &what, Some(reload))?;
             }
         }
+    }
+    Ok(())
+}
+
+// Exercise the real scroll surface without a desktop window or input hooks.
+fn verify_overflow(gfx: &Rc<Gfx>, st: &State, scale: f32) -> Result<()> {
+    use crate::surface::{Cx, Surface};
+    use smooth_compose::{parts::Lens, Backdrop, GlassStyle};
+    let style = GlassStyle::new(gfx, Backdrop::Solid, scale, 0.4)?;
+    let lens = Lens::new(gfx)?;
+    let what = What::Widget(Island::Apps);
+    for (w, h) in [(800., 350.), (340., 210.)] {
+        let ctx = Ctx { apps: 10, monitor: 1, w, h };
+        let motion = smooth_motion::Motion { reduced: true, ..Default::default() };
+        let cx = Cx { gfx, st, motion, ctx, scale, lens: &lens };
+        let r = layout::middle(ctx, views::size(st, &gfx.shared, ctx, &what));
+        let mut surface = Surface::new(&cx, &style, (w * scale, h * scale), &what, r, (0.5, 0.5))?;
+        let page = &mut surface.page;
+        let order = page.order();
+        assert_eq!(order.len(), st.tasks_on(ctx.monitor).len() - ctx.apps);
+        assert!(page.scroll(&cx, &what, 92.)? && page.scroll_offset() > 0.);
+        for &p in order.iter().chain(order.iter().rev()) {
+            page.focus(&cx, &what, Some(p))?;
+            let tile = page.place(p).unwrap();
+            assert!(tile.y >= 12. && tile.bottom() <= r.h - 12.);
+            assert_eq!(page.hit(tile.cx(), tile.cy()), Some(p));
+            assert!(page.focus_frame(p).is_some());
+        }
+        assert_eq!(page.scroll_offset(), 0.);
     }
     Ok(())
 }
@@ -504,6 +555,21 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.in_use.microphone.push("Studio.exe".into());
             st.net.name = "Studio network with a very long name".into();
             What::Quick(Quick::Main)
+        }
+        "more-apps" => {
+            st.tasks = (1..=43).map(|i| Task { id: format!("App {i}"), pinned: true, windows: vec![] }).collect();
+            What::Widget(Island::Apps)
+        }
+        "calendar-long" => {
+            st.month = true;
+            st.day = Date::new(2027, 1, 14);
+            st.now = st.day.at(480);
+            st.own.clear();
+            st.events = vec![
+                Event { title: "Exhibition".into(), place: "Gallery".into(), start: st.day.at(0), end: st.day.add(1).at(0), all_day: true },
+                Event { title: "Workshop".into(), place: "Annex, room 123".into(), start: st.day.at(600), end: st.day.add(1).at(660), all_day: false },
+            ];
+            What::Quick(Quick::Calendar)
         }
         "calendar-jan" | "calendar-feb" | "calendar-may" | "calendar-region" | "calendar-confirmed" | "calendar-scroll" | "calendar-week" | "calendar-gap" => {
             st.month = name != "calendar-week";
