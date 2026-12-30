@@ -70,6 +70,7 @@ pub fn title(st: &State, w: &What) -> String {
             let status = if st.loading_files { ", loading files" } else if st.defer_destinations { ", files ready" } else { "" };
             format!("{name}, page {}{status}", page + 1)
         }
+        What::Menu(Menu::AppActions(_)) => "App actions".into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(Menu::ConfirmEnd(id, _)) => format!("End {}? All windows close. Unsaved work may be lost.", st.app_name(id)),
         What::Menu(Menu::ConfirmRestart(id, _)) => format!("Restart {}? Close all windows and reopen on exit.", st.app_name(id)),
@@ -110,7 +111,7 @@ pub fn topics(w: &What) -> u32 {
         What::Weather => WEATHER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
-        What::Menu(_) => VIEW,
+        What::Menu(_) => VIEW | ICONS,
         What::Tip(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }

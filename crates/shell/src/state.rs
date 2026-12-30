@@ -63,6 +63,7 @@ pub enum Quick {
 pub enum Menu {
     App(String),
     StartApp(String),
+    AppActions(Box<Menu>),
     AppFiles(Box<Menu>, usize),
     ManageFiles(Box<Menu>, usize, usize),
     Process(String),
@@ -81,6 +82,7 @@ pub enum Menu {
     Folder(String, usize),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
+    RecentDocument(String),
     File(String),
     Bar,
     Power,
@@ -249,6 +251,7 @@ pub enum Act {
     EndTask(String, Vec<(isize, u32)>),
     RestartTask(String, Vec<(isize, u32)>),
     PickDocument(String),
+    Steam(os::apps::SteamTask, String),
     OpenDocument(os::apps::Destination),
     EndProcess(u32, String),
     Window(isize),

@@ -1,6 +1,6 @@
 //! Right-click menus.
 use super::settings::island_name;
-use smooth_platform::apps::Destination;
+use smooth_platform::apps::{Destination, Origin, SteamTask};
 use crate::search;
 use crate::state::*;
 use crate::ui::*;
@@ -25,11 +25,15 @@ pub enum FileFocus {
     First,
     Files,
     Pins,
+    Actions,
+    FirstAction,
 }
 
 impl FileFocus {
     pub fn transition(old: &Menu, new: &Menu) -> Option<Self> {
         match (old, new) {
+            (Menu::AppActions(_), _) => Some(Self::Actions),
+            (_, Menu::AppActions(_)) => Some(Self::FirstAction),
             (Menu::ManageFiles(..), Menu::AppFiles(..)) => Some(Self::Pins),
             (Menu::AppFiles(..), Menu::App(_) | Menu::StartApp(_)) => Some(Self::Files),
             (_, Menu::AppFiles(..) | Menu::ManageFiles(..)) => Some(Self::First),
@@ -39,7 +43,9 @@ impl FileFocus {
 
     pub fn matches(self, act: &Act) -> bool {
         matches!((self, act),
-            (Self::First, Act::OpenDocument(_) | Act::Set(_))
+            (Self::Actions, Act::Tree(Menu::AppActions(_)))
+            | (Self::FirstAction, Act::Launch(_) | Act::NewWindow(_) | Act::Admin(_) | Act::BarLock(..) | Act::Pin(_) | Act::Unpin(_))
+            | (Self::First, Act::OpenDocument(_) | Act::Set(_))
             | (Self::Files, Act::Tree(Menu::AppFiles(..)))
             | (Self::Pins, Act::Tree(Menu::ManageFiles(..))))
     }
@@ -52,7 +58,7 @@ pub fn parent(m: &Menu) -> Option<Menu> {
         Menu::Branch(k, _) => Some(Menu::EditBar(*k)),
         Menu::Widgets(k) | Menu::TraySettings(k) => Some(Menu::Branch(*k, Section::Features)),
         Menu::WindowsTools => Some(Menu::SystemTools),
-        Menu::AppFiles(root, _) => Some(*root.clone()),
+        Menu::AppActions(root) | Menu::AppFiles(root, _) => Some(*root.clone()),
         Menu::ManageFiles(root, from, _) => Some(Menu::AppFiles(root.clone(), *from)),
         Menu::Process(id) => Some(Menu::App(id.clone())),
         Menu::ConfirmEnd(id, _) | Menu::ConfirmRestart(id, _) => Some(Menu::Process(id.clone())),
@@ -91,8 +97,12 @@ fn documents(st: &State, id: &str) -> Vec<(Destination, bool)> {
     let mut list: Vec<_> = st.cfg.search.app_files.get(st.document_key(id)).into_iter().flatten()
         .filter_map(|p| Destination::local(p).map(|d| (d, true))).collect();
     if st.cfg.search.recent && !st.defer_destinations {
+        // The worker has already merged the two lists. Only compare with the four local pins.
+        let pins = list.len();
         for d in &st.destinations {
-            if !list.iter().any(|(doc, _)| doc.same(d)) {
+            if let Some((pin, _)) = list[..pins].iter_mut().find(|(doc, _)| doc.same(d)) {
+                *pin = pin.clone().from_list(d.origin());
+            } else {
                 list.push((d.clone(), false));
             }
         }
@@ -106,16 +116,20 @@ fn file_rows(st: &State, id: &str, manage: bool) -> Vec<Item> {
     let mut rows = vec![];
     let docs = documents(st, id);
     let names: Vec<_> = docs.iter().map(|(d, _)| d.label()).collect();
+    let mut counts = std::collections::HashMap::new();
+    for name in &names {
+        counts.entry(name.to_ascii_lowercase()).or_insert((0usize, 0usize)).0 += 1;
+    }
     for (n, (doc, pinned)) in docs.into_iter().enumerate() {
+        let (count, ordinal) = counts.get_mut(&names[n].to_ascii_lowercase()).unwrap();
+        *ordinal += 1;
         let local = doc.local_path();
         if manage && (local.is_none() || (!pinned && pins.len() >= SearchCfg::MAX_APP_PINS)) {
             continue;
         }
         let name = &names[n];
-        let count = names.iter().filter(|s| s.eq_ignore_ascii_case(name)).count();
         let folder = local.and_then(|p| std::path::Path::new(p).parent());
-        let label = if count > 1 {
-            let ordinal = names[..=n].iter().filter(|s| s.eq_ignore_ascii_case(name)).count();
+        let label = if *count > 1 {
             let parent = folder.and_then(|p| p.file_name()).and_then(|s| s.to_str());
             match parent {
                 Some(dir) => format!("{ordinal}/{count} · {dir} · {name}"),
@@ -160,10 +174,25 @@ fn with_files(st: &State, root: &Menu, id: &str, mut rows: Vec<Option<Item>>) ->
     if id.starts_with("steam:") {
         return rows;
     }
-    let inline = if st.cfg.look.actions_first { 0 } else { 3 };
-    let mut files: Vec<_> = file_rows(st, id, false).into_iter().take(inline).map(Some).collect();
+    let client = st.apps.iter().find(|app| app.steam_client && (app.id == id || app.target.eq_ignore_ascii_case(id))).map(|app| &app.target);
+    let mut files: Vec<_> = if let Some(exe) = client {
+        [('\u{E8F1}', "Library", SteamTask::Library), ('\u{E7BF}', "Store", SteamTask::Store), (g::SETTINGS, "Settings", SteamTask::Settings)]
+            .into_iter().map(|(glyph, label, task)| Some(Item {
+                glyph, label: label.into(), act: Act::Steam(task, exe.clone()), bad: false, detail: Some("Steam".into()),
+            })).collect()
+    } else if st.cfg.look.actions_first {
+        vec![]
+    } else {
+        file_rows(st, id, false).into_iter().take(3).map(Some).collect()
+    };
     let more = Some(Item { glyph: g::FILE, label: "Files and pins".into(), act: Act::Tree(Menu::AppFiles(Box::new(root.clone()), 0)), bad: false, detail: None });
-    if files.is_empty() {
+    if client.is_some() && st.cfg.look.actions_first {
+        let at = rows.iter().position(Option::is_none).unwrap_or(rows.len());
+        files.insert(0, None);
+        files.push(more);
+        rows.splice(at..at, files);
+        rows
+    } else if files.is_empty() {
         let at = rows.iter().position(Option::is_none).unwrap_or(rows.len());
         rows.insert(at, more);
         rows
@@ -175,6 +204,10 @@ fn with_files(st: &State, root: &Menu, id: &str, mut rows: Vec<Option<Item>>) ->
 }
 
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
+    items_for_page(st, monitor, m, 6)
+}
+
+fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false, detail: None });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true, detail: None });
     let menu = |m| Act::Open(What::Menu(m));
@@ -511,6 +544,13 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             rows
         }
+        Menu::AppActions(root) => {
+            if !matches!(**root, Menu::App(_) | Menu::StartApp(_)) { return vec![]; }
+            let mut rows = vec![i(g::BACK, "App actions", Act::Tree(*root.clone())), None];
+            rows.extend(items(st, monitor, root).into_iter().filter(|row| !primary(row)));
+            tidy(&mut rows);
+            rows
+        }
         Menu::AppFiles(root, page) | Menu::ManageFiles(root, _, page) => {
             let (Menu::App(id) | Menu::StartApp(id)) = &**root else { return vec![] };
             let key = st.document_key(id);
@@ -520,14 +560,13 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let room = used < SearchCfg::MAX_APP_PINS;
             let docs = file_rows(st, id, manage);
             let can_manage = used > 0 || docs.iter().any(|row| matches!(&row.act, Act::OpenDocument(d) if d.local_path().is_some()));
-            const PAGE: usize = 6;
-            let last = docs.len().saturating_sub(1) / PAGE;
+            let last = docs.len().saturating_sub(1) / capacity;
             let page = (*page).min(last);
             let go = |n| Act::Tree(match m {
                 Menu::ManageFiles(_, from, _) => Menu::ManageFiles(root.clone(), *from, n),
                 _ => Menu::AppFiles(root.clone(), n),
             });
-            rows.extend(docs.into_iter().skip(page * PAGE).take(PAGE).map(Some));
+            rows.extend(docs.into_iter().skip(page * capacity).take(capacity).map(Some));
             if page > 0 {
                 rows.push(i(g::UP, "Previous page", go(page - 1)));
             }
@@ -653,6 +692,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false, detail: None };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
+        Menu::RecentDocument(path) => {
+            let Some(doc) = Destination::local(path) else { return vec![] };
+            vec![i(g::FILE, tr("Open"), Act::OpenDocument(doc)), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
+        }
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
@@ -719,6 +762,48 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     }
 }
 
+fn primary(row: &Option<Item>) -> bool {
+    matches!(row, Some(Item { act: Act::OpenDocument(_) | Act::Steam(..) | Act::Tree(Menu::AppFiles(..)), .. }))
+}
+
+fn tidy(rows: &mut Vec<Option<Item>>) {
+    rows.dedup_by(|a, b| a.is_none() && b.is_none());
+    if rows.first().is_some_and(Option::is_none) { rows.remove(0); }
+    if rows.last().is_some_and(Option::is_none) { rows.pop(); }
+}
+
+fn layout_rows(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
+    let available = ctx.h - crate::layout::strip(st) - 26.;
+    // Back, two page controls, pin management, picker and result status.
+    let capacity = (((available - 2. * GAP) / 26.).floor() as usize).saturating_sub(6).clamp(1, 6);
+    let mut rows = items_for_page(st, ctx.monitor, m, capacity);
+    if let Menu::App(id) | Menu::StartApp(id) = m {
+        // The complete list is always available through Files and pins.
+        while rows.len() as f32 * 29. > available {
+            let Some(pos) = rows.iter().rposition(|r| matches!(r, Some(Item { act: Act::OpenDocument(_), .. }))) else { break };
+            rows.remove(pos);
+        }
+        if rows.iter().flatten().count() as f32 * 26. + rows.iter().filter(|r| r.is_none()).count() as f32 * GAP > available {
+            rows.retain(primary);
+            let actions = Some(Item { glyph: g::MORE, label: "App actions".into(), act: Act::Tree(Menu::AppActions(Box::new(m.clone()))), bad: false, detail: None });
+            if st.cfg.look.actions_first { rows.insert(0, actions); } else { rows.push(actions); }
+        }
+        if (rows.iter().flatten().count() + 1) as f32 * 26. + rows.iter().filter(|r| r.is_none()).count() as f32 * GAP <= available {
+            rows.insert(0, Some(Item { glyph: QUESTION, label: st.app_name(id), act: Act::None, bad: false, detail: None }));
+        }
+    }
+    rows
+}
+
+fn source(doc: &Destination) -> &'static str {
+    match doc.origin() {
+        Origin::Local => "",
+        Origin::Recent => "Recent",
+        Origin::Frequent => "Frequent",
+        Origin::Both => "Recent + frequent",
+    }
+}
+
 fn row_height(st: &State, ctx: Ctx, rows: &[Option<Item>]) -> f32 {
     let count = rows.iter().flatten().count();
     let space = ctx.h - crate::layout::strip(st) - 26. - (rows.len() - count) as f32 * GAP;
@@ -726,17 +811,29 @@ fn row_height(st: &State, ctx: Ctx, rows: &[Option<Item>]) -> f32 {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
-    let v = items(st, ctx.monitor, m);
+    let v = layout_rows(st, ctx, m);
     let row = row_height(st, ctx, &v);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
-    let w = w.fold(if matches!(m, Menu::QuickSettings | Menu::EditBar(_) | Menu::Branch(..) | Menu::TraySettings(_) | Menu::Widgets(_) | Menu::SystemTools | Menu::WindowsTools) { 208. } else { 120. }, f32::max).min(320.0);
-    (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { row } else { GAP }).sum::<f32>() + 14.0)
+    let minimum = match m {
+        Menu::AppFiles(..) => 210.,
+        Menu::App(_) | Menu::StartApp(_) | Menu::AppActions(_) => 182.,
+        Menu::QuickSettings | Menu::EditBar(_) | Menu::Branch(..) | Menu::TraySettings(_) | Menu::Widgets(_) | Menu::SystemTools | Menu::WindowsTools => 208.,
+        _ => 120.,
+    };
+    let w = w.fold(minimum, f32::max).min(320.0);
+    let extra = if matches!(m, Menu::AppFiles(..)) {
+        v.iter().flatten().filter_map(|row| match &row.act {
+            Act::OpenDocument(d) => Some(sh.measure(source(d), 11.5, 400, None).0 + 14. + if row.glyph == g::PIN { 21. } else { 0. }),
+            _ => None,
+        }).fold(0., f32::max)
+    } else { 0. };
+    ((w.ceil() + 68.0 + extra.ceil()).min(ctx.w - 16.), v.iter().map(|i| if i.is_some() { row } else { GAP }).sum::<f32>() + 14.0)
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
     let c = ui.c;
     let mut a = ui.p.area().inset(7.0, 7.0);
-    let rows = items(ui.st, ui.ctx.monitor, m);
+    let rows = layout_rows(ui.st, ui.ctx, m);
     let height = row_height(ui.st, ui.ctx, &rows);
     for i in rows {
         let Some(i) = i else {
@@ -746,7 +843,12 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         };
         let r = a.cut_top(height);
         if i.glyph == QUESTION {
-            ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
+            let mut title = r.inset(11., 0.);
+            if let Menu::App(id) | Menu::StartApp(id) = m {
+                let key = ui.st.cfg.bar.icons.get(id).unwrap_or(id);
+                ui.picture(&IconRef::App(key.clone()), title.cut_left(28.).cut_left(16.).center(18., 18.));
+            }
+            ui.text(&i.label, title, 13.0, 600, c.text);
             continue;
         }
         let branch = matches!(i.act, Act::Tree(_)) && !matches!(i.glyph, g::BACK | g::UP | g::DOWN);
@@ -760,13 +862,35 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             Act::OpenDocument(doc) => Some(doc.local_path().unwrap_or(&i.label).to_owned()),
             _ => i.detail.clone(),
         };
-        let spot = ui.spot(r, &i.label, 10.0, i.act);
+        let doc = match &i.act {
+            Act::OpenDocument(doc) => Some((format!("document:{}", doc.extension().to_ascii_lowercase()), source(doc))),
+            _ => None,
+        };
+        let mut spoken = i.label.clone();
+        if let Some((_, origin)) = &doc {
+            if i.glyph == g::PIN { spoken = format!("{spoken}, pinned in SmoothLite"); }
+            if !origin.is_empty() { spoken = format!("{spoken}, {origin}"); }
+        }
+        let spot = ui.spot(r, &spoken, 10.0, i.act);
         spot.detail = i.detail.unwrap_or_default();
         spot.tip = tip;
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
-        if i.glyph != NONE {
+        if let Some((key, origin)) = doc {
+            if let Some(bitmap) = ui.st.icon(&key) {
+                ui.p.image_fit(&bitmap, place.center(17., 17.), 1.);
+            } else {
+                ui.p.icon(g::FILE, place, 14., c.dim);
+            }
+            if i.glyph == g::PIN {
+                ui.p.icon(g::PIN, q.cut_right(21.), 13., c.accent);
+            }
+            if matches!(m, Menu::AppFiles(..)) && !origin.is_empty() {
+                let width = ui.p.measure(origin, 11.5, 400) + 12.;
+                ui.right(origin, q.cut_right(width), 11.5, 400, c.dim);
+            }
+        } else if i.glyph != NONE {
             ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);
@@ -792,6 +916,74 @@ mod editor_tests {
     fn state() -> State {
         State::new(Config::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
     }
+    #[test]
+    fn only_the_registered_steam_client_gets_tasks_and_actions_remain_reachable() {
+        let mut st = state();
+        let exe = r"C:\Demo\Steam.exe";
+        st.apps.push(smooth_platform::apps::App { id: "Client".into(), name: "Steam".into(), target: exe.into(), steam_client: true, ..Default::default() });
+        st.cfg.search.recent = false;
+        st.cfg.bar.locked = false;
+        let ctx = Ctx { apps: 8, monitor: 1, w: 800., h: 350. };
+        for root in [Menu::StartApp("Client".into()), Menu::App(exe.into())] {
+            for first in [true, false] {
+                st.cfg.look.actions_first = first;
+                let rows = items(&st, 1, &root);
+                assert_eq!(rows.iter().flatten().filter(|i| matches!(i.act, Act::Steam(..))).count(), 3);
+                assert_eq!(matches!(rows[0].as_ref().unwrap().act, Act::Steam(SteamTask::Library, _)), !first);
+                let small = layout_rows(&st, ctx, &root);
+                let branch = Menu::AppActions(Box::new(root.clone()));
+                assert!(small.iter().flatten().any(|i| matches!(&i.act, Act::Tree(m) if m == &branch)));
+                assert_eq!(parent(&branch), Some(root.clone()));
+                let sub = layout_rows(&st, ctx, &branch);
+                let focus = FileFocus::transition(&root, &branch).unwrap();
+                assert!(sub.iter().flatten().any(|i| focus.matches(&i.act)));
+                assert_eq!(rows.iter().flatten().filter(|i| !matches!(i.act, Act::Steam(..) | Act::Tree(Menu::AppFiles(..)))).count() + 1, sub.iter().flatten().count());
+            }
+        }
+        for id in ["steam://rungameid/100", "Steam", r"D:\Other\Steam.exe"] {
+            assert!(!items(&st, 1, &Menu::App(id.into())).iter().flatten().any(|i| matches!(i.act, Act::Steam(..))));
+        }
+    }
+
+    #[test]
+    fn recent_document_menu_revalidates_its_path_and_search_remains_separate() {
+        let st = state();
+        for path in [r"C:\Demo\Run.exe", r"C:\Demo\a.pdf.lnk", r"C:\Demo\Run.cmd", r"\\server\file.txt"] {
+            assert!(items(&st, 1, &Menu::RecentDocument(path.into())).is_empty());
+        }
+        let safe = items(&st, 1, &Menu::RecentDocument(r"C:\Demo\File.pdf".into()));
+        assert!(matches!(safe[0].as_ref().unwrap().act, Act::OpenDocument(_)));
+        assert!(matches!(items(&st, 1, &Menu::File("search".into()))[0].as_ref().unwrap().act, Act::Url(_)));
+    }
+
+    #[test]
+    fn constrained_pages_reach_every_file_and_preserve_the_pin_source() {
+        let mut st = state();
+        let root = Menu::App("Demo".into());
+        st.cfg.search.set_pin("Demo", r"C:\Demo\File 0.pdf", true);
+        st.destinations = (0..83).map(|i| Destination::local(&format!(r"C:\Demo\File {i}.pdf")).unwrap().from_list(Origin::Both)).collect();
+        let ctx = Ctx { apps: 8, monitor: 1, w: 640., h: 360. };
+        let mut page = Menu::AppFiles(Box::new(root), 0);
+        let mut total = 0;
+        loop {
+            let rows = layout_rows(&st, ctx, &page);
+            let mut next = None;
+            for row in rows.iter().flatten() {
+                if let Act::OpenDocument(d) = &row.act {
+                    assert_eq!(row.glyph == g::PIN, total == 0);
+                    assert!(d.origin() == Origin::Both);
+                    assert_eq!(d.label(), format!("File {total}.pdf"));
+                    total += 1;
+                }
+                if let Act::Tree(m) = &row.act {
+                    if row.glyph == g::DOWN { next = Some(m.clone()); }
+                }
+            }
+            if let Some(m) = next { page = m; } else { break; }
+        }
+        assert_eq!(total, 83);
+    }
+
     #[test]
     fn files_first_is_per_app_and_recent_is_optional() {
         let mut st = state();

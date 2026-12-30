@@ -25,6 +25,7 @@ pub struct App {
     pub name: String,
     /// The program behind the shortcut, if there is one.
     pub target: String,
+    pub steam_client: bool,
     /// The folder of a package or a game.
     pub place: String,
     pub remove: Remove,
@@ -59,6 +60,7 @@ fn own_targets(v: Vec<(App, bool)>) -> Vec<App> {
 
 /// Everything in the Start menu's app list.
 pub fn installed() -> Vec<App> {
+    let client = steam_client();
     let read = || -> Result<Vec<(App, bool)>> {
         unsafe {
             let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
@@ -80,7 +82,9 @@ pub fn installed() -> Vec<App> {
                     a.place = get(&PACKAGE_PLACE);
                     a.remove = removable(get(&PACKAGE_NAME));
                 }
-                out.push((a, !get(&PKEY_Link_Arguments).is_empty()));
+                let args = !get(&PKEY_Link_Arguments).is_empty();
+                a.steam_client = !args && !a.id.starts_with("steam:") && client.as_ref().is_some_and(|exe| exe.eq_ignore_ascii_case(&a.target));
+                out.push((a, args));
             }
             Ok(out)
         }
@@ -173,6 +177,60 @@ pub fn uninstall(r: &Remove) -> std::result::Result<bool, String> {
         Ok(false)
     } else {
         Err(e.message())
+    }
+}
+
+/// Desktop tasks are reconstructed from constants. Never run the registered command line.
+#[derive(Clone, Copy)]
+pub enum SteamTask { Library, Store, Settings }
+
+fn registered_client(exe: &str, command: &str) -> bool {
+    let path = Path::new(exe);
+    path.is_absolute() && exe.get(1..3) == Some(":\\") && !exe[2..].contains([':', '"', '%'])
+        && exe.to_ascii_lowercase().ends_with(r"\steam.exe")
+        && !exe.split('\\').any(|p| p.is_empty() || p.ends_with(['.', ' ']))
+        && [format!(r#""{exe}" -- "%1""#), format!(r#""{exe}" "%1""#)]
+            .iter().any(|expected| expected.eq_ignore_ascii_case(command.trim()))
+}
+
+fn steam_client() -> Option<String> {
+    use windows::Win32::System::Registry::HKEY_CLASSES_ROOT;
+    let exe = reg_text(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamExe")?.replace('/', "\\");
+    let command = reg_text(HKEY_CLASSES_ROOT, r"steam\shell\open\command", "")?;
+    (registered_client(&exe, &command) && local_drive(&exe) && Path::new(&exe).is_file()).then_some(exe)
+}
+
+impl SteamTask {
+    pub fn open(self, expected: &str) -> bool {
+        let uri = match self {
+            Self::Library => "steam://open/games",
+            Self::Store => "steam://store",
+            Self::Settings => "steam://open/settings",
+        };
+        steam_client().is_some_and(|exe| expected.eq_ignore_ascii_case(&exe) && crate::util::run(&exe, uri, false))
+    }
+}
+
+#[test]
+fn steam_requires_an_exact_client_and_handler() {
+    let exe = r"C:\Demo\Steam.exe";
+    assert!(registered_client(exe, r#""C:\Demo\steam.exe" -- "%1""#));
+    assert!(!registered_client(exe, r#""C:\Other\steam.exe" "%1""#));
+    assert!(!registered_client(exe, r#""C:\Demo\steam.exe" "%1" /extra"#));
+    assert!(!registered_client(r"\\server\Steam.exe", r#""\\server\Steam.exe" "%1""#));
+}
+
+/// Ask the shell for the associated type, without reading a file or cloud location.
+pub fn document_icon(ext: &str) -> Option<Pixels> {
+    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
+    if !document(&format!(r"C:\Sample.{ext}")) { return None; }
+    unsafe {
+        let mut info = SHFILEINFOW::default();
+        if SHGetFileInfoW(&HSTRING::from(format!("Sample.{ext}")), FILE_ATTRIBUTE_NORMAL,
+            Some(&mut info), size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_USEFILEATTRIBUTES) == 0 { return None; }
+        let icon = image::from_hicon(info.hIcon);
+        let _ = DestroyIcon(info.hIcon);
+        icon
     }
 }
 
@@ -401,7 +459,7 @@ pub fn document(path: &str) -> bool {
 }
 
 mod history;
-pub use history::{destinations, Destination};
+pub use history::{destinations, Destination, Origin};
 
 /// What is pinned to the Windows taskbar, in its order.
 pub fn taskbar_pins() -> Vec<Shortcut> {
@@ -451,6 +509,14 @@ fn pin(list: &[u8]) -> Option<Shortcut> {
     }
 }
 
+// Called on worker threads only, after validating an absolute drive-letter path.
+fn local_drive(path: &str) -> bool {
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    let root = HSTRING::from(format!("{}:\\", &path[..1]));
+    // Removable, fixed, optical or RAM disk. Exclude mapped and unknown drives.
+    matches!(unsafe { GetDriveTypeW(&root) }, 2 | 3 | 5 | 6)
+}
+
 /// Recently used documents, newest first: name and full path.
 pub fn recent(max: usize) -> Vec<(String, String)> {
     let Some(dir) = std::env::var_os("APPDATA") else { return vec![] };
@@ -464,11 +530,11 @@ pub fn recent(max: usize) -> Vec<(String, String)> {
         .collect();
     v.sort_by_key(|x| std::cmp::Reverse(x.0));
     let mut out: Vec<(String, String)> = vec![];
-    for (_, p) in v.into_iter().take(max * 4) {
-        if let Some(t) = link_target(&p.to_string_lossy()) {
+    for (_, p) in v.into_iter().take(max.saturating_mul(4)) {
+        if let Some(t) = p.to_str().and_then(link_target) {
             let path = Path::new(&t);
             // Do not wake a sleeping network share just to list it.
-            if !t.starts_with("\\\\") && path.is_file() && !out.iter().any(|o| o.1 == t) {
+            if document(&t) && local_drive(&t) && path.is_file() && !out.iter().any(|o| o.1.eq_ignore_ascii_case(&t)) {
                 out.push((path.file_name().unwrap_or_default().to_string_lossy().into_owned(), t));
             }
         }
@@ -480,8 +546,9 @@ pub fn recent(max: usize) -> Vec<(String, String)> {
 }
 fn link_target(lnk: &str) -> Option<String> {
     unsafe {
-        let i: IShellItem2 = SHCreateItemFromParsingName(&HSTRING::from(lnk), None).ok()?;
-        Some(prop(&i, &PKEY_Link_TargetParsingPath)).filter(|t| !t.is_empty())
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        link.cast::<IPersistFile>().ok()?.Load(&HSTRING::from(lnk), STGM_READ).ok()?;
+        Some(history::link_document(&link, "")?.local_path()?.to_owned())
     }
 }
 

@@ -155,6 +155,15 @@ impl App {
                     }
                 });
             }
+            Act::Steam(task, expected) => {
+                self.close(false);
+                let link = self.link.clone();
+                util::thread("steam task", move || {
+                    if !task.open(&expected) {
+                        link.send(jobs::Msg::ActionFailed("Could not open Steam. Check the client installation."));
+                    }
+                });
+            }
             Act::OpenDocument(doc) => {
                 self.close(false);
                 let link = self.link.clone();

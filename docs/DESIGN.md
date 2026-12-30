@@ -1,5 +1,17 @@
 # How SmoothLite works
 
+## App menus (unreleased)
+
+This supersedes the app menu and general Recent notes for 0.6.6 below. With history enabled, request both complete [Windows document lists](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-iapplicationdocumentlists-getlist) on the worker. Merge Recent before Frequent and retain both labels on matches. SmoothLite pins stay first and keep their own marker. Windows pin state, custom categories and task lists remain unavailable.
+
+Direct document links require a successful read of the complete argument property with no arguments. Only the existing registered Excel adapter can interpret a single workbook argument. Start Recent accepts direct supported documents only. Both Open routes recheck the document and local drive before dispatch. Ordinary search results retain their own actions. Request type icons by extension without reading document content.
+
+A plain desktop Steam entry must match the installed client path and a recognized protocol registration. Validate again on selection and pass only a fixed Library, Store or Settings URI to the client. Never interpret a task command line or attach these actions to game IDs. These are SmoothLite shortcuts. Actual navigation depends on the client.
+
+The first sample review on 3933440 plus these changes found matching glyphs for Library and All windows. The revised Library uses books. Compare menu-steam, menu-steam-start, menu-excel and menu-files with menu-steam-edit and menu-actions-edit at compact 150% in light mode. Up to three destinations appear on the root. Short displays reduce inline documents, shorten file pages and move secondary commands into App actions when needed. The compact unlocked sample retained the window and editing commands in that branch. The file sample separated type icons, pin state and source labels. Synthetic app headers may show initials. Menu previews no longer enumerate personal wallpaper folders.
+
+Verify live icons, Steam navigation, real Windows lists, default handlers, keyboard and screen reader return, late results, monitor edges, mixed DPI and reduced motion separately. Sample renders and model tests do not establish desktop behavior.
+
 ## Quick settings shortcut (unreleased)
 
 Right-click the network and volume button or focus it and press Shift+F10 or the Menu key. **Check for updates** opens the same manual check as Settings. Download and restart still require a separate choice. The clock and weather keep their existing menus.

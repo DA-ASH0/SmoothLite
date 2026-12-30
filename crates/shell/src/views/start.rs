@@ -160,9 +160,11 @@ pub fn body(ui: &mut Ui) {
         for row in st.recent[..recent(st)].chunks(2) {
             for ((name, path), mut r) in row.iter().zip(a.cut_top(48.0).columns(2, 6.0)) {
                 r = r.inset(2.0, 2.0);
-                ui.spot(r, name, 12.0, Act::Url(path.clone())).alt = Act::Open(What::Menu(Menu::File(path.clone())));
+                let Some(doc) = smooth_platform::apps::Destination::local(path) else { continue };
+                let icon = IconRef::File(format!("document:{}", doc.extension().to_ascii_lowercase()));
+                ui.spot(r, name, 12.0, Act::OpenDocument(doc)).alt = Act::Open(What::Menu(Menu::RecentDocument(path.clone())));
                 r.cut_left(8.0);
-                ui.picture(&IconRef::File(path.clone()), r.cut_left(28.0).center(26.0, 26.0));
+                ui.picture(&icon, r.cut_left(28.0).center(26.0, 26.0));
                 r.cut_left(10.0);
                 ui.text(name, r, 12.5, 400, c.text);
             }

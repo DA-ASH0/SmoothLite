@@ -360,6 +360,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
+        "menu-steam" | "menu-steam-start" | "menu-steam-edit" | "menu-actions-edit" => {
+            st.apps[6].name = "Steam".into();
+            st.apps[6].target = r"C:\Demo\Steam.exe".into();
+            st.apps[6].steam_client = true;
+            st.cfg.bar.locked = !name.ends_with("-edit");
+            What::Menu(match name {
+                "menu-steam-start" => Menu::StartApp("Notes".into()),
+                "menu-actions-edit" => Menu::AppActions(Box::new(Menu::App("Notes".into()))),
+                _ => Menu::App("Notes".into()),
+            })
+        }
         "menu-excel" | "menu-files" | "menu-more-files" | "menu-file-pins" | "menu-duplicates" | "menu-legacy" | "menu-loading" | "menu-ready" => {
             let id = "Notes".to_string();
             st.apps[6].name = "Excel".into();
@@ -369,6 +380,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.destinations = vec![Destination::cloud("https://sample.sharepoint.com/Demo/Forecast.xlsx").unwrap()];
             for label in ["Inventory", "Orders", "Expenses", "Revenue", "Planning", "Staffing"] {
                 st.destinations.push(Destination::local(&format!(r"C:\Demo\{label}.xlsx")).unwrap());
+            }
+            for (i, doc) in st.destinations.iter_mut().enumerate() {
+                use smooth_platform::apps::Origin;
+                *doc = doc.clone().from_list(if i == 2 { Origin::Both } else if i < 3 { Origin::Recent } else { Origin::Frequent });
             }
             match name {
                 "menu-loading" => {
@@ -923,8 +938,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
             st.screen.add(day.add(-d), a, 900 * (5 - i as i64) + d * 700);
         }
     }
-    st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
-    st.wallpapers = os::wallpaper::choices(12);
+    st.recent = vec![("Plan.pdf".into(), r"C:\Demo\Plan.pdf".into()), ("Notes.txt".into(), r"C:\Demo\Notes.txt".into())];
+    // Keep sample renders independent of the desktop and personal wallpaper folders.
+    st.wallpapers = wall.into_iter().map(str::to_owned).collect();
     st.towns = vec![];
     st
 }

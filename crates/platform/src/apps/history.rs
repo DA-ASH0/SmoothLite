@@ -3,11 +3,20 @@ use super::*;
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 
 #[derive(Clone, PartialEq, Eq)]
-pub struct Destination(String);
+pub struct Destination(String, Origin);
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Origin {
+    #[default]
+    Local,
+    Recent,
+    Frequent,
+    Both,
+}
 
 impl Destination {
     pub fn local(path: &str) -> Option<Self> {
-        document(path).then(|| Self(path.into()))
+        document(path).then(|| Self(path.into(), Origin::Local))
     }
 
     pub fn local_path(&self) -> Option<&str> {
@@ -24,7 +33,18 @@ impl Destination {
     }
 
     pub fn same(&self, other: &Self) -> bool {
-        self == other || (self.local_path().is_some() && self.0.eq_ignore_ascii_case(&other.0))
+        self.0 == other.0 || (self.local_path().is_some() && self.0.eq_ignore_ascii_case(&other.0))
+    }
+
+    pub fn origin(&self) -> Origin { self.1 }
+
+    pub fn from_list(mut self, origin: Origin) -> Self {
+        self.1 = origin;
+        self
+    }
+
+    pub fn extension(&self) -> &str {
+        self.0.rsplit_once('.').map_or("", |(_, ext)| ext)
     }
 
     pub fn cloud(url: &str) -> Option<Self> {
@@ -45,7 +65,7 @@ impl Destination {
                 return None;
             }
         }
-        Some(Self(url.into()))
+        Some(Self(url.into(), Origin::Local))
     }
 
     fn view_uri(&self) -> Option<String> {
@@ -58,7 +78,7 @@ impl Destination {
 
     fn dispatch(&self, launch: impl FnOnce(&str) -> bool) -> bool {
         if let Some(path) = self.local_path() {
-            document(path) && Path::new(path).is_file() && launch(path)
+            document(path) && local_drive(path) && Path::new(path).is_file() && launch(path)
         } else {
             self.view_uri().is_some_and(|uri| launch(&uri))
         }
@@ -87,46 +107,73 @@ fn excel_link(registered: &str, target: &str, args: &str) -> Option<Destination>
     Destination::local(operand).or_else(|| Destination::cloud(operand))
 }
 
+// No Resolve, command execution or fallback to a truncated argument buffer.
+pub(super) fn link_document(link: &IShellLinkW, registered: &str) -> Option<Destination> {
+    use windows::Win32::System::Variant::{VT_EMPTY, VT_LPWSTR};
+    unsafe {
+        let props: IPropertyStore = link.cast().ok()?;
+        let value = props.GetValue(&PKEY_Link_Arguments).ok()?;
+        let field = &value.Anonymous.Anonymous;
+        let args = match field.vt {
+            VT_EMPTY => String::new(),
+            VT_LPWSTR if !field.Anonymous.pwszVal.is_null() => field.Anonymous.pwszVal.to_string().ok()?,
+            _ => return None,
+        };
+        let mut raw = vec![0u16; 32768];
+        link.GetPath(&mut raw, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32).ok()?;
+        let end = raw.iter().position(|v| *v == 0)?;
+        if end == raw.len() - 1 { return None; }
+        let target = String::from_utf16(&raw[..end]).ok()?;
+        if args.is_empty() { Destination::local(&target) } else { excel_link(registered, &target, &args) }
+    }
+}
+
 fn entry(items: &Common::IObjectArray, n: u32, registered: &str) -> Option<Destination> {
     unsafe {
         if let Ok(link) = items.GetAt::<IShellLinkW>(n) {
-            // GetArguments can silently truncate. Read the entire property instead.
-            let props: IPropertyStore = link.cast().ok()?;
-            let args = props.GetValue(&PKEY_Link_Arguments).ok()?.to_string();
-            let mut raw = vec![0u16; 32768];
-            link.GetPath(&mut raw, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32).ok()?;
-            let end = raw.iter().position(|v| *v == 0)?;
-            let target = String::from_utf16(&raw[..end]).ok()?;
-            return excel_link(registered, &target, &args);
+            return link_document(&link, registered);
         }
         let item = items.GetAt::<IShellItem>(n).ok()?;
         Destination::local(&take(item.GetDisplayName(SIGDN_FILESYSPATH).ok()?))
     }
 }
 
-fn merge(files: &mut Vec<Destination>, entries: impl Iterator<Item = Destination>) {
-    for entry in entries {
-        if !files.iter().any(|f| f.same(&entry)) {
-            files.push(entry);
+#[derive(Default)]
+struct Lists {
+    files: Vec<Destination>,
+    index: std::collections::HashMap<String, usize>,
+}
+
+impl Lists {
+    fn merge(&mut self, origin: Origin, entries: impl Iterator<Item = Destination>) {
+        for entry in entries {
+            let key = entry.local_path().map_or_else(|| entry.0.clone(), str::to_ascii_lowercase);
+            if let Some(&i) = self.index.get(&key) {
+                if self.files[i].1 != origin { self.files[i].1 = Origin::Both; }
+            } else {
+                self.index.insert(key, self.files.len());
+                self.files.push(entry.from_list(origin));
+            }
         }
     }
 }
 
 pub fn destinations(id: &str, registered: &str) -> Result<Vec<Destination>> {
-    let mut files = vec![];
+    let mut data = Lists::default();
     if id.is_empty() || id.contains([':', '\\', '/']) {
-        return Ok(files);
+        return Ok(vec![]);
     }
     unsafe {
         let lists: IApplicationDocumentLists = CoCreateInstance(&ApplicationDocumentLists, None, CLSCTX_INPROC_SERVER)?;
         lists.SetAppID(&HSTRING::from(id))?;
-        for kind in [ADLT_RECENT, ADLT_FREQUENT] {
-            let Ok(items) = lists.GetList::<Common::IObjectArray>(kind, 32) else { continue };
-            let count = items.GetCount().unwrap_or(0).min(32);
-            merge(&mut files, (0..count).filter_map(|n| entry(&items, n, registered)));
+        for (kind, origin) in [(ADLT_RECENT, Origin::Recent), (ADLT_FREQUENT, Origin::Frequent)] {
+            let Ok(items) = lists.GetList::<Common::IObjectArray>(kind, 0) else { continue };
+            let count = items.GetCount().unwrap_or(0);
+            data.merge(origin, (0..count).filter_map(|n| entry(&items, n, registered))
+                .filter(|doc| doc.local_path().is_none_or(local_drive)));
         }
     }
-    Ok(files)
+    Ok(data.files)
 }
 
 #[cfg(test)]
@@ -153,6 +200,12 @@ mod tests {
                 extra.SetArguments(&HSTRING::from(format!("\"{URL}\"{} /x", " ".repeat(1100)))).unwrap();
                 objects.AddObject(&extra).unwrap();
                 assert!(entry(&objects, 1, path).is_none());
+                let direct: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+                direct.SetPath(&HSTRING::from(exe.with_file_name("Report.pdf").as_os_str())).unwrap();
+                assert_eq!(link_document(&direct, "").unwrap().label(), "Report.pdf");
+                direct.SetArguments(w!("/open")).unwrap();
+                assert!(link_document(&direct, "").is_none());
+                assert!(link_document(&link, "").is_none());
             }
             CoUninitialize();
         }
@@ -191,10 +244,12 @@ mod tests {
 
     #[test]
     fn recent_precedes_frequent_without_collapsing_distinct_folders() {
-        let mut files = vec![];
+        let mut lists = Lists::default();
         let local = |p| Destination::local(p).unwrap();
-        merge(&mut files, [local(r"C:\Demo\A.xlsx"), Destination::cloud(URL).unwrap()].into_iter());
-        merge(&mut files, [Destination::cloud(URL).unwrap(), local(r"C:\demo\a.xlsx"), local(r"C:\Other\A.xlsx")].into_iter());
+        lists.merge(Origin::Recent, [local(r"C:\Demo\A.xlsx"), Destination::cloud(URL).unwrap()].into_iter());
+        lists.merge(Origin::Frequent, [Destination::cloud(URL).unwrap(), local(r"C:\demo\a.xlsx"), local(r"C:\Other\A.xlsx")].into_iter());
+        let files = lists.files;
+        assert!(files[0].origin() == Origin::Both && files[1].origin() == Origin::Both && files[2].origin() == Origin::Frequent);
         assert_eq!(files.len(), 3);
         assert_eq!(files[0].local_path(), Some(r"C:\Demo\A.xlsx"));
         assert!(files[1].local_path().is_none());

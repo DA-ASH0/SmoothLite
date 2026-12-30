@@ -12,6 +12,10 @@ Download the ZIP from [Releases](https://github.com/DA-ASH0/SmoothLite/releases)
 
 The installer targets `%USERPROFILE%/Tools/Apps/SmoothLite` and backs up configuration files in `%LOCALAPPDATA%/SmoothLite`. The app hides the Explorer taskbar while replacement is active. To switch back, turn off **General → Replace the taskbar** or quit Smooth Lite. If needed, run `Restore-Windows-Taskbar.cmd` after quitting.
 
+## App menus in source (unreleased)
+
+Right-click an app in Start or on the dock. **Files and pins** pages through supported documents from the full Windows Recent and Frequent lists. Only files pinned in SmoothLite get the pin icon. The general Start Recent list now filters shortcuts to supported local documents. A matching Steam client offers **Library**, **Store** and **Settings**. These shortcuts are provided by SmoothLite. Windows custom categories, native pin state and other apps’ private tasks remain unavailable.
+
 ## What changed in 0.6.6
 
 - Start now opens from the split dock. Adjust both under **Appearance → Dock and Start**. Saved size, magnification and glass settings override the new defaults.
