@@ -402,6 +402,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-explorer" => What::Menu(Menu::ConfirmExplorer),
         "menu" => What::Menu(Menu::App("Notes".into())),
         "system-tools" => What::Menu(Menu::SystemTools),
+        "menu-quick" | "menu-quick-edit" => {
+            st.cfg.bar.locked = name == "menu-quick";
+            What::Menu(Menu::QuickSettings)
+        }
         "locked-bar" => What::Menu(Menu::EditBar(Island::Apps)),
         "edit-bar" | "edit-style" | "edit-behaviour" | "edit-features" | "edit-system" => {
             st.cfg.bar.locked = false;

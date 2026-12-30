@@ -407,8 +407,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(9.0);
                 let r = rect(from, 4.0, f.x - from, f.h - 8.0);
                 if let Some(ui) = &mut f.ui {
+                    let menu = match act {
+                        Act::Toggle(What::Quick(Quick::Main)) => Menu::QuickSettings,
+                        _ => Menu::EditBar(i),
+                    };
                     let s = ui.spot(r, label, 16.0, act);
-                    s.alt = Act::Open(What::Menu(Menu::EditBar(i)));
+                    s.alt = Act::Open(What::Menu(menu));
                     s.detail = detail;
                 }
             };

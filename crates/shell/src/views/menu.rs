@@ -219,6 +219,11 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::RESTART, "Restart Explorer…", Act::Tree(Menu::ConfirmExplorer)),
             ]
         }
+        Menu::QuickSettings => {
+            let mut rows = vec![i(g::REFRESH, "Check for updates", Act::Open(What::Update)), None];
+            rows.extend(items(st, monitor, &Menu::EditBar(Island::Status)));
+            rows
+        }
         Menu::EditBar(k) | Menu::Branch(k, _) | Menu::Widgets(k) | Menu::TraySettings(k) if st.cfg.bar.locked => {
             vec![
                 i(UNLOCK, "Unlock taskbar", Act::BarLock(false, *k)),
@@ -724,7 +729,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let v = items(st, ctx.monitor, m);
     let row = row_height(st, ctx, &v);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
-    let w = w.fold(if matches!(m, Menu::EditBar(_) | Menu::Branch(..) | Menu::TraySettings(_) | Menu::Widgets(_) | Menu::SystemTools | Menu::WindowsTools) { 208. } else { 120. }, f32::max).min(320.0);
+    let w = w.fold(if matches!(m, Menu::QuickSettings | Menu::EditBar(_) | Menu::Branch(..) | Menu::TraySettings(_) | Menu::Widgets(_) | Menu::SystemTools | Menu::WindowsTools) { 208. } else { 120. }, f32::max).min(320.0);
     (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { row } else { GAP }).sum::<f32>() + 14.0)
 }
 
@@ -965,6 +970,22 @@ mod editor_tests {
     fn old_config_locks_and_explicit_unlock_survives() {
         assert!(Config::parse("[bar]\nicon_size = 24.0").bar.locked);
         assert!(!Config::parse("[bar]\nlocked = false").bar.locked);
+    }
+    #[test]
+    fn quick_settings_adds_only_a_manual_check_before_the_status_menu() {
+        let mut st = state();
+        for locked in [true, false] {
+            st.cfg.bar.locked = locked;
+            let rows = items(&st, 1, &Menu::QuickSettings);
+            let status = items(&st, 1, &Menu::EditBar(Island::Status));
+            let check = rows[0].as_ref().unwrap();
+            assert_eq!(check.label, "Check for updates");
+            assert!(matches!(check.act, Act::Open(What::Update)));
+            assert!(rows[1].is_none());
+            assert!(!status.iter().flatten().any(|i| matches!(i.act, Act::Open(What::Update))));
+            let label = |row: &Option<Item>| row.as_ref().map(|i| i.label.clone());
+            assert!(rows[2..].iter().map(label).eq(status.iter().map(label)));
+        }
     }
     #[test]
     fn locked_bar_hides_every_edit_branch() {

@@ -71,6 +71,7 @@ pub enum Menu {
     ConfirmExplorer,
     ConfirmTray(u32, String),
     SystemTools,
+    QuickSettings,
     EditBar(Island),
     Branch(Island, Section),
     Widgets(Island),

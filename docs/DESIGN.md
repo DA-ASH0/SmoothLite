@@ -1,5 +1,11 @@
 # How SmoothLite works
 
+## Quick settings shortcut (unreleased)
+
+Right-click the network and volume button or focus it and press Shift+F10 or the Menu key. **Check for updates** opens the same manual check as Settings. Download and restart still require a separate choice. The clock and weather keep their existing menus.
+
+Sample review on cd8574c plus the shortcut compared `menu-quick`, `menu-quick-edit` and `locked-bar`. The refresh icon and label fit above the divider at default scale and in the compact 150% edit sample. Both lock states preserve the existing commands. The checking and offline samples show Close and Retry check respectively. Verify keyboard focus and return, screen reader activation, live glass, motion and placement across displays on a real desktop.
+
 SmoothLite builds on Smooth 0.6.0. The fork-specific status below takes precedence over inherited architecture notes. See the [local workflow](../tools/WORKFLOW.md) for verification and releases.
 
 ## 0.6.6 release
