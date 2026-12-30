@@ -394,29 +394,14 @@ pub const DOCUMENTS: &str = "*.xlsx;*.xls;*.xlsm;*.xlsb;*.csv;*.docx;*.doc;*.ppt
 
 pub fn document(path: &str) -> bool {
     let p = Path::new(path);
-    p.is_absolute() && path.as_bytes().get(1) == Some(&b':') && !path[2..].contains([':', '\0', '"'])
+    p.is_absolute() && path.as_bytes().get(1) == Some(&b':') && !path[2..].contains([':', '"', '<', '>', '|', '?', '*'])
+        && !path.chars().any(char::is_control)
+        && path[3..].split(['\\', '/']).all(|part| !part.is_empty() && !part.ends_with(['.', ' ']))
         && p.extension().and_then(|s| s.to_str()).is_some_and(|ext| DOCUMENTS.split(';').any(|pat| pat[2..].eq_ignore_ascii_case(ext)))
 }
 
-pub fn destinations(id: &str) -> Result<Vec<String>> {
-    let mut files = vec![];
-    if id.is_empty() || id.contains([':', '\\', '/']) {
-        return Ok(files);
-    }
-    unsafe {
-        let lists: IApplicationDocumentLists = CoCreateInstance(&ApplicationDocumentLists, None, CLSCTX_INPROC_SERVER)?;
-        lists.SetAppID(&HSTRING::from(id))?;
-        let items: Common::IObjectArray = lists.GetList(ADLT_RECENT, 12)?;
-        for n in 0..items.GetCount()?.min(12) {
-            let Ok(item) = items.GetAt::<IShellItem>(n) else { continue };
-            let Ok(path) = item.GetDisplayName(SIGDN_FILESYSPATH).map(take) else { continue };
-            if document(&path) && !files.iter().any(|f: &String| f.eq_ignore_ascii_case(&path)) {
-                files.push(path);
-            }
-        }
-    }
-    Ok(files)
-}
+mod history;
+pub use history::{destinations, Destination};
 
 /// What is pinned to the Windows taskbar, in its order.
 pub fn taskbar_pins() -> Vec<Shortcut> {

@@ -63,8 +63,8 @@ pub enum Quick {
 pub enum Menu {
     App(String),
     StartApp(String),
-    AppFiles(Box<Menu>),
-    ManageFiles(Box<Menu>),
+    AppFiles(Box<Menu>, usize),
+    ManageFiles(Box<Menu>, usize, usize),
     Process(String),
     ConfirmEnd(String, Vec<(isize, u32)>),
     ConfirmRestart(String, Vec<(isize, u32)>),
@@ -248,7 +248,7 @@ pub enum Act {
     EndTask(String, Vec<(isize, u32)>),
     RestartTask(String, Vec<(isize, u32)>),
     PickDocument(String),
-    OpenDocument(String),
+    OpenDocument(os::apps::Destination),
     EndProcess(u32, String),
     Window(isize),
     ShowDesktop,
@@ -516,7 +516,8 @@ pub struct State {
     pub wallpapers: Vec<String>,
     pub document_request: u64,
     pub defer_destinations: bool,
-    pub destinations: Vec<String>,
+    pub destinations: Vec<os::apps::Destination>,
+    pub loading_files: bool,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
 
@@ -614,6 +615,7 @@ impl State {
             document_request: 0,
             defer_destinations: false,
             destinations: vec![],
+            loading_files: false,
             recent: vec![],
             timer: None,
             tab: Tab::Stash,
@@ -675,6 +677,16 @@ impl State {
         let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
     }
+    pub fn accept_files(&mut self, request: u64, files: Vec<os::apps::Destination>, active: bool) -> bool {
+        if request != self.document_request || !self.cfg.search.recent || !self.loading_files {
+            return false;
+        }
+        self.loading_files = false;
+        self.defer_destinations = active;
+        self.destinations = files;
+        true
+    }
+
     /// Pinned executables can use a path on the dock and an AppUserModelID in Start.
     pub fn document_key<'a>(&'a self, id: &'a str) -> &'a str {
         if id.contains(":\\") {

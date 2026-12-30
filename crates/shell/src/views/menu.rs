@@ -1,5 +1,6 @@
 //! Right-click menus.
 use super::settings::island_name;
+use smooth_platform::apps::Destination;
 use crate::search;
 use crate::state::*;
 use crate::ui::*;
@@ -24,8 +25,8 @@ pub fn parent(m: &Menu) -> Option<Menu> {
         Menu::Branch(k, _) => Some(Menu::EditBar(*k)),
         Menu::Widgets(k) | Menu::TraySettings(k) => Some(Menu::Branch(*k, Section::Features)),
         Menu::WindowsTools => Some(Menu::SystemTools),
-        Menu::AppFiles(root) => Some(*root.clone()),
-        Menu::ManageFiles(root) => Some(Menu::AppFiles(root.clone())),
+        Menu::AppFiles(root, _) => Some(*root.clone()),
+        Menu::ManageFiles(root, from, _) => Some(Menu::AppFiles(root.clone(), *from)),
         Menu::Process(id) => Some(Menu::App(id.clone())),
         Menu::ConfirmEnd(id, _) | Menu::ConfirmRestart(id, _) => Some(Menu::Process(id.clone())),
         Menu::ConfirmExplorer => Some(Menu::WindowsTools),
@@ -59,24 +60,21 @@ pub fn question(st: &State, id: &str) -> String {
     };
     tr("Uninstall {}?").replace("{}", &name)
 }
-fn documents<'a>(st: &'a State, id: &str) -> Vec<(&'a String, bool)> {
-    let mut list: Vec<_> = st.cfg.search.app_files.get(st.document_key(id)).into_iter().flatten().map(|p| (p, true)).collect();
-    if st.cfg.search.recent {
-        for p in &st.destinations {
-            if !list.iter().any(|(path, _)| path.eq_ignore_ascii_case(p)) {
-                list.push((p, false));
+fn documents(st: &State, id: &str) -> Vec<(Destination, bool)> {
+    let mut list: Vec<_> = st.cfg.search.app_files.get(st.document_key(id)).into_iter().flatten()
+        .filter_map(|p| Destination::local(p).map(|d| (d, true))).collect();
+    if st.cfg.search.recent && !st.defer_destinations {
+        for d in &st.destinations {
+            if !list.iter().any(|(doc, _)| doc.same(d)) {
+                list.push((d.clone(), false));
             }
         }
     }
     list
 }
 
-fn filename(path: &str) -> &str {
-    path.rsplit(['\\', '/']).next().unwrap_or(path)
-}
-
-fn file_row(path: &str, pinned: bool) -> Option<Item> {
-    Some(Item { glyph: if pinned { g::PIN } else { g::CLOCK }, label: filename(path).into(), act: Act::OpenDocument(path.into()), bad: false })
+fn file_row(doc: Destination, pinned: bool) -> Option<Item> {
+    Some(Item { glyph: if pinned { g::PIN } else { g::CLOCK }, label: doc.label(), act: Act::OpenDocument(doc), bad: false })
 }
 
 fn with_files(st: &State, root: &Menu, id: &str, mut rows: Vec<Option<Item>>) -> Vec<Option<Item>> {
@@ -85,8 +83,8 @@ fn with_files(st: &State, root: &Menu, id: &str, mut rows: Vec<Option<Item>>) ->
     }
     let list = documents(st, id);
     let inline = if st.cfg.look.actions_first { 0 } else { 3 };
-    let mut files: Vec<_> = list.into_iter().filter(|(_, pin)| *pin || !st.defer_destinations).take(inline).map(|(p, pin)| file_row(p, pin)).collect();
-    let more = Some(Item { glyph: g::FILE, label: "Files and pins".into(), act: Act::Tree(Menu::AppFiles(Box::new(root.clone()))), bad: false });
+    let mut files: Vec<_> = list.into_iter().take(inline).map(|(p, pin)| file_row(p, pin)).collect();
+    let more = Some(Item { glyph: g::FILE, label: "Files and pins".into(), act: Act::Tree(Menu::AppFiles(Box::new(root.clone()), 0)), bad: false });
     if files.is_empty() {
         let at = rows.iter().position(Option::is_none).unwrap_or(rows.len());
         rows.insert(at, more);
@@ -430,34 +428,53 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             rows
         }
-        Menu::AppFiles(root) | Menu::ManageFiles(root) => {
+        Menu::AppFiles(root, page) | Menu::ManageFiles(root, _, page) => {
             let (Menu::App(id) | Menu::StartApp(id)) = &**root else { return vec![] };
             let key = st.document_key(id);
-            let manage = matches!(m, Menu::ManageFiles(_));
-            let mut rows = vec![i(g::BACK, if manage { "Manage pins" } else { "Files and pins" }, Act::Tree(parent(m).unwrap())), None];
-            let docs = documents(st, id);
+            let manage = matches!(m, Menu::ManageFiles(..));
+            let mut rows = vec![i(g::BACK, if manage { "SmoothLite pins" } else { "Files and pins" }, Act::Tree(parent(m).unwrap())), None];
+            let mut docs = documents(st, id);
             let room = docs.iter().filter(|(_, pin)| *pin).count() < SearchCfg::MAX_APP_PINS;
-            for (p, pinned) in docs.iter().take(6).copied() {
-                if !manage {
-                    rows.push(file_row(p, pinned));
-                } else {
-                    let (key, path) = (key.to_owned(), p.clone());
+            let editable = |(d, pin): &(Destination, bool)| d.local_path().is_some() && (*pin || room);
+            let can_manage = docs.iter().any(editable);
+            if manage {
+                docs.retain(editable);
+            }
+            const PAGE: usize = 6;
+            let last = docs.len().saturating_sub(1) / PAGE;
+            let page = (*page).min(last);
+            let go = |n| Act::Tree(match m {
+                Menu::ManageFiles(_, from, _) => Menu::ManageFiles(root.clone(), *from, n),
+                _ => Menu::AppFiles(root.clone(), n),
+            });
+            for (doc, pinned) in docs.into_iter().skip(page * PAGE).take(PAGE) {
+                if manage {
+                    let Some(path) = doc.local_path() else { continue };
+                    let (key, path) = (key.to_owned(), path.to_owned());
                     let change = Act::Set(Rc::new(move |cfg| cfg.search.set_pin(&key, &path, !pinned)));
-                    if pinned {
-                        rows.push(i(g::UNPIN, &format!("Unpin {}", filename(p)), change));
-                    } else if room {
-                        rows.push(i(g::PIN, &format!("Pin {}", filename(p)), change));
-                    }
+                    let (icon, verb) = if pinned { (g::UNPIN, "Unpin") } else { (g::PIN, "Pin") };
+                    rows.push(i(icon, &format!("{verb} {}", doc.label()), change));
+                } else {
+                    rows.push(file_row(doc, pinned));
                 }
             }
+            if page > 0 {
+                rows.push(i(g::UP, "Previous page", go(page - 1)));
+            }
+            if page < last {
+                rows.push(i(g::DOWN, &format!("Next page ({}/{})", page + 2, last + 1), go(page + 1)));
+            }
             if !manage {
-                if !docs.is_empty() {
+                if can_manage {
                     rows.push(None);
-                    rows.push(i(g::EDIT, "Manage pins", Act::Tree(Menu::ManageFiles(root.clone()))));
+                    rows.push(i(g::EDIT, "SmoothLite pins", Act::Tree(Menu::ManageFiles(root.clone(), page, 0))));
                 }
                 if room {
                     rows.push(i(g::PIN, "Pin a file to SmoothLite…", Act::PickDocument(key.to_owned())));
                 }
+            }
+            if st.cfg.search.recent && (st.loading_files || st.defer_destinations) {
+                rows.push(i(g::FILE, "Show latest files", go(page)));
             }
             rows
         }
@@ -651,14 +668,15 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
-        let branch = matches!(i.act, Act::Tree(_)) && i.glyph != g::BACK;
+        let branch = matches!(i.act, Act::Tree(_)) && !matches!(i.glyph, g::BACK | g::UP | g::DOWN);
         let editing = matches!(i.act, Act::Adjust(_));
         let header = i.glyph == g::BACK && matches!(i.act, Act::Tree(_));
         let lock = matches!(i.act, Act::BarLock(..));
         if header || lock {
             ui.p.fill(r, 10., c.card);
         }
-        let path = if let Act::OpenDocument(p) = &i.act { Some(p.clone()) } else { None };
+        // Cloud URLs must never reach tooltip text or accessibility metadata.
+        let path = if let Act::OpenDocument(p) = &i.act { Some(p.local_path().unwrap_or(&i.label).to_owned()) } else { None };
         let spot = ui.spot(r, &i.label, 10.0, i.act);
         if let Some(path) = path {
             spot.detail = path.clone();
@@ -699,14 +717,14 @@ mod editor_tests {
         let id = "Office.Excel";
         st.apps.push(smooth_platform::apps::App { id: id.into(), target: r"C:\Demo\EXCEL.EXE".into(), ..Default::default() });
         st.cfg.search.app_files.insert(id.into(), vec![r"C:\Demo\Budget.xlsx".into()]);
-        st.destinations = vec![r"C:\demo\budget.xlsx".into(), r"C:\Demo\Summary.xlsx".into()];
+        st.destinations = [r"C:\demo\budget.xlsx", r"C:\Demo\Summary.xlsx"].map(|p| Destination::local(p).unwrap()).to_vec();
         let root = Menu::App(r"C:\Demo\excel.exe".into());
-        let files = Menu::AppFiles(Box::new(root.clone()));
+        let files = Menu::AppFiles(Box::new(root.clone()), 0);
         let rows = items(&st, 1, &root);
         assert_eq!(rows[0].as_ref().unwrap().label, "Budget.xlsx");
         assert_eq!(rows[1].as_ref().unwrap().label, "Summary.xlsx");
         assert_eq!(parent(&files), Some(root.clone()));
-        assert_eq!(parent(&Menu::ManageFiles(Box::new(root.clone()))), Some(files.clone()));
+        assert_eq!(parent(&Menu::ManageFiles(Box::new(root.clone()), 0, 0)), Some(files.clone()));
         st.defer_destinations = true;
         assert!(!items(&st, 1, &root).iter().flatten().any(|i| i.label == "Summary.xlsx"));
         st.cfg.look.actions_first = true;
@@ -716,12 +734,60 @@ mod editor_tests {
         assert!(documents(&st, "Word").is_empty());
     }
     #[test]
+    fn late_files_wait_for_navigation_and_stale_requests_never_replace_them() {
+        let mut st = state();
+        let root = Menu::StartApp("Excel".into());
+        let files = Menu::AppFiles(Box::new(root.clone()), 0);
+        let labels = |st: &State, m: &Menu| items(st, 1, m).into_iter().flatten().map(|i| i.label).collect::<Vec<_>>();
+        st.document_request = 5;
+        st.loading_files = true;
+        let before = [labels(&st, &root), labels(&st, &files)];
+        let cloud = Destination::cloud("https://sample.sharepoint.com/Demo/Plan.xlsx").unwrap();
+        assert!(!st.accept_files(4, vec![], false));
+        assert!(st.accept_files(5, vec![cloud], true));
+        assert_eq!(before, [labels(&st, &root), labels(&st, &files)]);
+        assert!(!st.accept_files(5, vec![], false));
+        assert!(items(&st, 1, &files).iter().flatten().any(|i| matches!(&i.act, Act::Tree(m) if m == &files)));
+        st.defer_destinations = false;
+        assert_eq!(labels(&st, &root)[0], "View only · Plan.xlsx");
+        assert!(!items(&st, 1, &files).iter().flatten().any(|i| matches!(i.act, Act::Tree(Menu::ManageFiles(..)))));
+        st.cfg.search.recent = false;
+        st.loading_files = true;
+        assert!(!st.accept_files(5, vec![], false));
+        assert!(!labels(&st, &files).iter().any(|s| s.contains("Plan.xlsx")));
+    }
+
+    #[test]
+    fn both_file_lists_reach_every_page_and_return_to_the_originating_page() {
+        let mut st = state();
+        let root = Box::new(Menu::App("Demo".into()));
+        st.destinations = (0..15).map(|n| Destination::local(&format!(r"C:\Demo\Book {n}.xlsx")).unwrap()).collect();
+        let origin = Menu::AppFiles(root.clone(), 1);
+        for manage in [false, true] {
+            let at = |page| if manage { Menu::ManageFiles(root.clone(), 1, page) } else { Menu::AppFiles(root.clone(), page) };
+            let mut count = 0;
+            for page in 0..3 {
+                let rows = items(&st, 1, &at(page));
+                count += rows.iter().flatten().filter(|i| matches!(i.act, Act::OpenDocument(_) | Act::Set(_))).count();
+                assert_eq!(parent(&at(page)), Some(if manage { origin.clone() } else { *root.clone() }));
+                if page > 0 {
+                    assert!(rows.iter().flatten().any(|i| matches!(&i.act, Act::Tree(m) if m == &at(page - 1))));
+                }
+                if page < 2 {
+                    assert!(rows.iter().flatten().any(|i| matches!(&i.act, Act::Tree(m) if m == &at(page + 1))));
+                }
+            }
+            assert_eq!(count, 15);
+        }
+    }
+
+    #[test]
     fn locked_start_exposes_admin_without_editor_controls() {
         let st = state();
         let rows = items(&st, 1, &Menu::StartApp("PowerShell".into()));
         assert!(matches!(&rows[1].as_ref().unwrap().act, Act::Admin(id) if id == "PowerShell"));
         assert!(!rows.iter().flatten().any(|i| matches!(i.act, Act::Pin(_) | Act::Unpin(_))));
-        assert!(!items(&st, 1, &Menu::StartApp("steam:1".into())).iter().flatten().any(|i| matches!(i.act, Act::Admin(_) | Act::Tree(Menu::AppFiles(_)))));
+        assert!(!items(&st, 1, &Menu::StartApp("steam:1".into())).iter().flatten().any(|i| matches!(i.act, Act::Admin(_) | Act::Tree(Menu::AppFiles(..)))));
     }
     #[test]
     fn process_confirmations_default_to_cancel_and_keep_the_original_target() {

@@ -1115,15 +1115,10 @@ impl App {
                 self.dirty |= topic::APPS | topic::STATS;
             }
             Msg::Destinations(request, paths) => {
-                if request == st.document_request && st.cfg.search.recent && self.shown.menu.is_some() {
-                    // Do not insert new files under a pointer or a keyboard selection.
-                    let active = self.focus.is_some() || matches!(self.hover, Some((_, Slot::Menu, _)));
-                    let root = self.shown.menu.as_ref().is_some_and(|p| matches!(p.what, What::Menu(Menu::App(_) | Menu::StartApp(_))));
-                    if root || !active {
-                        st.defer_destinations = active;
-                        st.destinations = paths;
-                        self.dirty |= topic::VIEW;
-                    }
+                // Keep the current row under the pointer or keyboard selection stable.
+                let active = self.focus.is_some() || matches!(self.hover, Some((_, Slot::Menu, _)));
+                if self.shown.menu.is_some() && st.accept_files(request, paths, active) {
+                    self.dirty |= topic::VIEW;
                 }
             }
             Msg::ActionFailed(reason) => self.say("SmoothLite", reason),
@@ -1329,6 +1324,7 @@ impl App {
         self.start_over();
     }
     pub fn start_over(&mut self) {
+        self.close_menu();
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
@@ -1868,6 +1864,7 @@ impl App {
             self.cancel(Tick::Tip);
             self.st.document_request = self.st.document_request.wrapping_add(1);
             self.st.destinations.clear();
+            self.st.loading_files = false;
             self.focus = None;
             self.dirty |= topic::VIEW;
         }
@@ -1878,15 +1875,18 @@ impl App {
         self.cancel(Tick::Tip);
         self.focus = None;
         self.st.destinations.clear();
+        self.st.loading_files = false;
         self.st.defer_destinations = false;
         self.st.document_request = self.st.document_request.wrapping_add(1);
         if let What::Menu(Menu::App(id) | Menu::StartApp(id)) = &what {
             if self.st.cfg.search.recent && !id.starts_with("steam:") {
                 let key = self.st.document_key(id).to_owned();
+                let registered = self.st.app(&key).map(|a| a.target.clone()).unwrap_or_default();
+                self.st.loading_files = true;
                 let request = self.st.document_request;
                 let link = self.link.clone();
                 smooth_platform::util::thread("app files", move || {
-                    let files = smooth_platform::apps::destinations(&key).unwrap_or_default();
+                    let files = smooth_platform::apps::destinations(&key, &registered).unwrap_or_default();
                     link.send(Msg::Destinations(request, files));
                 });
             }

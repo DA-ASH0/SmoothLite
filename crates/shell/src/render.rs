@@ -338,14 +338,22 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
-        "menu-excel" | "menu-files" => {
+        "menu-excel" | "menu-files" | "menu-more-files" | "menu-file-pins" => {
             let id = "Notes".to_string();
             st.apps[6].name = "Excel".into();
             st.apps[6].target = r"C:\Office\Excel.exe".into();
             st.cfg.search.app_files.insert(id.clone(), vec![r"C:\Demo\Monthly budget.xlsx".into()]);
-            st.destinations = vec![r"C:\Demo\Forecast.xlsx".into(), r"C:\Demo\Inventory.xlsx".into()];
+            use smooth_platform::apps::Destination;
+            st.destinations = vec![Destination::cloud("https://sample.sharepoint.com/Demo/Forecast.xlsx").unwrap()];
+            for label in ["Inventory", "Orders", "Expenses", "Revenue", "Planning", "Staffing"] {
+                st.destinations.push(Destination::local(&format!(r"C:\Demo\{label}.xlsx")).unwrap());
+            }
             let root = Menu::App(id);
-            What::Menu(if name == "menu-files" { Menu::AppFiles(Box::new(root)) } else { root })
+            What::Menu(match name {
+                "menu-excel" => root,
+                "menu-file-pins" => Menu::ManageFiles(Box::new(root), 0, 0),
+                _ => Menu::AppFiles(Box::new(root), usize::from(name == "menu-more-files")),
+            })
         }
         "menu-powershell" => What::Menu(Menu::StartApp(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe".into())),
         "menu-process" => What::Menu(Menu::Process("Notes".into())),

@@ -151,12 +151,12 @@ impl App {
                     }
                 });
             }
-            Act::OpenDocument(path) => {
+            Act::OpenDocument(doc) => {
                 self.close(false);
                 let link = self.link.clone();
                 util::thread("open document", move || {
-                    if !apps::document(&path) || !std::path::Path::new(&path).is_file() || !util::open(&path) {
-                        link.send(jobs::Msg::ActionFailed("Could not open this document. Check its location or default app."));
+                    if !doc.open() {
+                        link.send(jobs::Msg::ActionFailed("Could not open the document. Check access and the associated app."));
                     }
                 });
             }

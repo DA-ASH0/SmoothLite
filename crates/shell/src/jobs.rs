@@ -50,7 +50,7 @@ pub enum Msg {
     /// What is pinned to the Windows taskbar.
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
-    Destinations(u64, Vec<String>),
+    Destinations(u64, Vec<os::apps::Destination>),
     PinDocument(String, String),
     ActionFailed(&'static str),
     Recent(Vec<(String, String)>),
