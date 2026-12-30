@@ -1173,6 +1173,20 @@ mod editor_tests {
         assert!(!items(&st, 1, &Menu::StartApp("steam:1".into())).iter().flatten().any(|i| matches!(i.act, Act::Admin(_) | Act::Tree(Menu::AppFiles(..)))));
     }
     #[test]
+    fn process_rows_use_the_expanded_scope_even_when_only_one_window_is_listed() {
+        let mut st = state();
+        st.owner.insert(1, "Notes".into());
+        st.wins.push(smooth_platform::wins::Win { hwnd: 1, pid: 42, monitor: 1, title: String::new(), exe: String::new(), aumid: String::new(), minimized: false });
+        assert_eq!(st.process_windows("Notes"), [(1, 42, 1)]);
+        let expanded = vec![(1, 42, 1), (2, 42, 1)];
+        let menu = Menu::Process("Notes".into(), Box::new(Menu::App("Notes".into())), expanded.clone());
+        let rows = items(&st, 1, &menu);
+        let end = rows.last().unwrap().as_ref().unwrap();
+        assert_eq!(end.label, "End · 2 windows on 1 display");
+        assert!(matches!(&end.act, Act::EndTask(_, target) if target == &expanded));
+    }
+
+    #[test]
     fn process_commands_freeze_scope_without_default_focus_or_confirmation() {
         let mut st = state();
         for (hwnd, pid) in [(7, 42), (8, 42)] {

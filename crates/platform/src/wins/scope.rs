@@ -1,0 +1,256 @@
+//! A process command owns the same handles from menu entry through execution.
+//! The taskbar's cached, current-desktop list is only an entry point.
+use super::*;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+
+type Target = (isize, u32, isize);
+
+#[derive(Debug, PartialEq, Clone)]
+struct Member {
+    target: Target,
+    desktop: GUID,
+    thread: u32,
+    visible: bool,
+    cloak: u32,
+    app: String,
+}
+
+struct Process {
+    handle: OwnedHandle,
+    exe: String,
+    app: String,
+}
+
+impl Process {
+    fn open(owner: u32) -> Option<Self> {
+        if owner == 0 || owner == std::process::id() || is_shell(owner) { return None; }
+        unsafe {
+            let raw = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, owner).ok()?;
+            let handle = OwnedHandle::from_raw_handle(raw.0);
+            let mut path = [0u16; 1024];
+            let mut len = path.len() as u32;
+            QueryFullProcessImageNameW(raw, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut len).ok()?;
+            let exe = String::from_utf16(&path[..len as usize]).ok()?;
+            if exe.is_empty() || exe.to_ascii_lowercase().ends_with("\\explorer.exe") { return None; }
+            let mut name = [0u16; 256];
+            let mut size = name.len() as u32;
+            let result = GetApplicationUserModelId(raw, &mut size, Some(PWSTR(name.as_mut_ptr())));
+            let app = if result.is_ok() { text(&name) }
+                else if matches!(result, APPMODEL_ERROR_NO_APPLICATION | APPMODEL_ERROR_NO_PACKAGE) { String::new() }
+                else { return None };
+            Some(Self { handle, exe, app })
+        }
+    }
+
+    fn raw(&self) -> HANDLE { HANDLE(self.handle.as_raw_handle()) }
+
+    fn live(&self, owner: u32) -> bool {
+        unsafe {
+            let shell = pid(GetShellWindow());
+            shell != 0 && owner != shell && GetProcessId(self.raw()) == owner && WaitForSingleObject(self.raw(), 0) == WAIT_TIMEOUT
+        }
+    }
+}
+
+pub struct TaskScope {
+    processes: HashMap<u32, Process>,
+    listed: Vec<Target>,
+    members: Vec<Member>,
+    tray: Option<isize>,
+}
+
+// No taskbar visibility, owner, style, title or current-desktop filter. A hidden
+// untitled, uncloaked utility host is not a user window.
+fn user_window(visible: bool, cloak: u32, titled: bool) -> bool {
+    visible || cloak != 0 || titled
+}
+
+// Include even hidden helpers in the enumeration fence. A process could have
+// opened a new window while we were asking the shell about another one.
+fn enumerate(processes: &HashMap<u32, Process>) -> Option<Vec<(isize, u32, u32)>> {
+    unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
+        unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
+        true.into()
+    }
+    let mut all: Vec<HWND> = Vec::new();
+    unsafe { EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize)).ok()?; }
+    let mut targets = vec![];
+    for h in all {
+        let mut owner = 0;
+        let thread = unsafe { GetWindowThreadProcessId(h, Some(&mut owner)) };
+        if thread == 0 || owner == 0 { return None; }
+        if processes.contains_key(&owner) { targets.push((id(h), owner, thread)); }
+    }
+    targets.sort_unstable();
+    Some(targets)
+}
+
+fn inspect(processes: &HashMap<u32, Process>) -> Option<Vec<Member>> {
+    let mut members = vec![];
+    unsafe {
+        let desktops: IVirtualDesktopManager = CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL).ok()?;
+        let initial = enumerate(processes)?;
+        for &(window, owner, thread) in &initial {
+            let process = &processes[&owner];
+            let h = hwnd(window);
+            let visible = IsWindowVisible(h).as_bool();
+            let mut cloak = 0u32;
+            DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloak as *mut _ as _, 4).ok()?;
+            SetLastError(ERROR_SUCCESS);
+            let length = GetWindowTextLengthW(h);
+            if length == 0 && GetLastError() != ERROR_SUCCESS { return None; }
+            if !user_window(visible, cloak, length > 0) { continue; }
+            let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST).0 as isize;
+            let desktop = desktops.GetWindowDesktopId(h).ok()?;
+            let kind = class(h);
+            if monitor == 0 || desktop == GUID::zeroed() || kind.is_empty() || kind == "ApplicationFrameWindow" { return None; }
+            let props: IPropertyStore = SHGetPropertyStoreForWindow(h).ok()?;
+            let mut app = props.GetValue(&PKEY_AppUserModel_ID).ok()?.to_string();
+            if app.is_empty() { app.clone_from(&process.app); }
+            if pid(h) != owner { return None; }
+            members.push(Member { target: (id(h), owner, monitor), desktop, thread, visible, cloak, app });
+        }
+        if enumerate(processes)? != initial { return None; }
+    }
+    Some(members)
+}
+
+// A shared process cannot silently add another app to the command. Do not
+// infer the identity of an off-list window from its title or filename.
+fn consistent(listed: &[Target], members: &[Member], wins: &[Win]) -> bool {
+    !listed.is_empty() && listed.iter().all(|w| members.iter().any(|m| m.target == *w))
+        && members.iter().all(|m| listed.iter().filter(|w| w.1 == m.target.1).all(|w| {
+            wins.iter().any(|v| (v.hwnd, v.pid, v.monitor) == *w && v.aumid.eq_ignore_ascii_case(&m.app))
+        }) && listed.iter().any(|w| w.1 == m.target.1))
+}
+
+// Inspect every owner before acting on the first. Execution receives only the
+// retained objects, never a numeric PID to resolve again.
+fn checked_batch<H>(
+    held: &HashMap<u32, H>, before: &[Member], after: Option<Vec<Member>>,
+    live: impl Fn(u32, &H) -> bool, apply: impl FnOnce(&HashMap<u32, H>) -> bool,
+) -> bool {
+    !held.is_empty() && after.as_deref() == Some(before)
+        && held.iter().all(|(&pid, handle)| live(pid, handle)) && apply(held)
+}
+
+impl TaskScope {
+    pub fn capture(listed: &[Target], wins: &[Win]) -> Option<Self> {
+        let mut processes = HashMap::new();
+        for &(h, owner, _) in listed {
+            if let std::collections::hash_map::Entry::Vacant(slot) = processes.entry(owner) {
+                slot.insert(Process::open(owner)?);
+            }
+            let w = wins.iter().find(|w| w.hwnd == h && w.pid == owner)?;
+            if !processes[&owner].exe.eq_ignore_ascii_case(&w.exe) { return None; }
+        }
+        let members = inspect(&processes)?;
+        if !consistent(listed, &members, wins) || !processes.iter().all(|(&pid, p)| p.live(pid)) { return None; }
+        Some(Self { processes, listed: listed.to_vec(), members, tray: None })
+    }
+
+    // The tray retains its separate confirmation and may have no user windows.
+    pub fn capture_tray(owner: u32, icon: isize) -> Option<Self> {
+        let process = Process::open(owner)?;
+        let processes = HashMap::from([(owner, process)]);
+        let members = inspect(&processes)?;
+        if members.iter().any(|m| m.app != members[0].app) { return None; }
+        if pid(hwnd(icon)) != owner || !processes[&owner].live(owner) { return None; }
+        Some(Self { processes, listed: vec![], members, tray: Some(icon) })
+    }
+
+    pub fn tray_matches(&self, owner: u32, icon: isize) -> bool {
+        self.tray == Some(icon) && self.processes.contains_key(&owner) && pid(hwnd(icon)) == owner
+    }
+
+    pub fn listed(&self) -> &[Target] { &self.listed }
+    pub fn targets(&self) -> Vec<Target> { self.members.iter().map(|m| m.target).collect() }
+
+    fn checked(&self, apply: impl FnOnce(&HashMap<u32, Process>) -> bool) -> bool {
+        checked_batch(&self.processes, &self.members, inspect(&self.processes),
+            |owner, p| p.live(owner) && self.tray.is_none_or(|icon| pid(hwnd(icon)) == owner), apply)
+    }
+
+    pub fn terminate(self) -> bool {
+        self.checked(|held| held.values().all(|p| unsafe { TerminateProcess(p.raw(), 1).is_ok() }))
+    }
+
+    pub fn request_close(&self) -> bool {
+        self.checked(|held| {
+            if held.len() != 1 || self.tray.is_some() { return false; }
+            for m in &self.members {
+                if pid(hwnd(m.target.0)) != m.target.1 { return false; }
+                close(m.target.0);
+            }
+            true
+        })
+    }
+
+    pub fn exited(self) -> bool {
+        self.processes.len() == 1 && self.processes.values().all(|p| unsafe { WaitForSingleObject(p.raw(), 15000) == WAIT_OBJECT_0 })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(h: isize, desktop: u128, cloak: u32) -> Member {
+        Member { target: (h, 42, 1), desktop: GUID::from_u128(desktop), thread: 7, visible: true, cloak, app: "Demo".into() }
+    }
+
+    #[test]
+    fn off_list_and_cloaked_documents_count_on_the_same_display() {
+        let wins = [Win { hwnd: 1, title: String::new(), exe: String::new(), aumid: "Demo".into(), pid: 42, minimized: false, monitor: 1 }];
+        let listed = [(1, 42, 1)];
+        let mut members = vec![window(1, 10, 0), window(2, 20, 2), window(3, 10, 0)];
+        assert!(user_window(false, 2, false));
+        assert!(user_window(false, 0, true));
+        assert!(user_window(true, 0, false));
+        assert!(!user_window(false, 0, false));
+        assert!(consistent(&listed, &members, &wins));
+        let scope = TaskScope { processes: HashMap::new(), listed: listed.to_vec(), members: members.clone(), tray: None };
+        assert_eq!(scope.listed(), [(1, 42, 1)]);
+        assert_eq!(scope.targets(), [(1, 42, 1), (2, 42, 1), (3, 42, 1)]);
+        members[1].app = "Other".into();
+        assert!(!consistent(&listed, &members, &wins));
+        assert!(!consistent(&listed, &members[2..], &wins));
+    }
+
+    #[test]
+    fn failed_inspection_changed_desktop_owner_display_or_membership_cancels_the_batch() {
+        let held = HashMap::from([(42, "original")]);
+        let before = vec![window(1, 10, 0), window(2, 20, 2)];
+        let reject = |after| assert!(!checked_batch(&held, &before, after, |_, _| true, |_| panic!("unexpected dispatch")));
+        reject(None);
+        reject(Some(before[..1].to_vec()));
+        let mut extra = before.clone();
+        extra.push(window(3, 30, 2));
+        reject(Some(extra));
+        for change in 0..6 {
+            let mut now = before.clone();
+            match change {
+                0 => now[1].desktop = GUID::from_u128(30),
+                1 => now[1].target.1 = 99,
+                2 => now[1].target.2 = 2,
+                3 => now[1].thread += 1,
+                4 => now[1].app = "Other".into(),
+                _ => now[1].cloak = 0,
+            }
+            reject(Some(now));
+        }
+    }
+
+    #[test]
+    fn dead_original_prevents_all_dispatch_even_if_pid_has_a_new_owner() {
+        let held = HashMap::from([(42, "original"), (43, "second")]);
+        let before = vec![window(1, 10, 0)];
+        let mut current = held.clone();
+        current.insert(42, "replacement");
+        assert!(!checked_batch(&held, &before, Some(before.clone()),
+            |pid, handle| current.get(&pid) == Some(handle), |_| panic!("partial dispatch")));
+        assert!(checked_batch(&held, &before, Some(before.clone()), |_, _| true,
+            |batch| std::ptr::eq(batch, &held) && batch[&42] == "original"));
+    }
+}

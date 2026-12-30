@@ -196,6 +196,7 @@ pub struct App {
     pub activate_settings: bool,
     pub audio_focus: Option<AudioPane>,
     pub menu_generation: u64,
+    pub task_scope: Option<wins::TaskScope>,
     pub menu_focus: Option<crate::views::menu::FileFocus>,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
@@ -318,6 +319,7 @@ impl App {
             activate_settings: false,
             audio_focus: None,
             menu_generation: 0,
+            task_scope: None,
             menu_focus: None,
             focus: None,
             focus_name: String::new(),
@@ -1964,6 +1966,7 @@ impl App {
         self.st.drafts.remove(&Field::WifiPassword);
     }
     pub fn close_menu(&mut self) {
+        self.task_scope = None;
         self.menu_focus = None;
         if let Some(menu) = self.shown.menu.take() {
             self.menu_generation = self.menu_generation.wrapping_add(1);
@@ -2013,6 +2016,7 @@ impl App {
             self.menu_focus = Some(crate::views::menu::FileFocus::Settings);
         }
         self.menu_generation = self.menu_generation.wrapping_add(1);
+        self.task_scope = None;
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off && !settings {

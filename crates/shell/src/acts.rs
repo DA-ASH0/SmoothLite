@@ -40,7 +40,31 @@ fn unlock_requires_the_start_context_menu() {
 }
 
 impl App {
-    pub fn switch_tree(&mut self, m: Menu) {
+    pub fn switch_tree(&mut self, mut m: Menu) {
+        self.task_scope = None;
+        if let Menu::Process(id, from, target) = &mut m {
+            if !matches!(&self.shown.menu, Some(p) if matches!(&p.what, What::Menu(current) if current == from.as_ref())) {
+                return;
+            }
+            self.windows();
+            let scope = (self.st.owns_scope(id, target) && self.st.process_windows(id) == *target)
+                .then(|| wins::TaskScope::capture(target, &self.st.wins)).flatten();
+            let Some(scope) = scope else {
+                self.close_menu();
+                self.say("Action cancelled", "Could not verify every window and process for this app.");
+                return;
+            };
+            *target = scope.targets();
+            self.task_scope = Some(scope);
+        } else if let Menu::ConfirmTray(owner, key) = &m {
+            self.task_scope = self.st.tray.iter().find(|i| i.pin_key == *key && tray::owner_pid(i) == *owner)
+                .and_then(|i| wins::TaskScope::capture_tray(*owner, i.hwnd));
+            if self.task_scope.is_none() {
+                self.close_menu();
+                self.say("Action cancelled", "Could not verify the tray process.");
+                return;
+            }
+        }
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         if let Some(p) = self.shown.menu.as_mut() {
@@ -64,11 +88,19 @@ impl App {
     }
     pub fn act(&mut self, a: Act, at: At) {
         // Immediate process commands must still belong to this exact open submenu.
+        let mut task_scope = None;
         if let Act::EndTask(id, target) | Act::RestartTask(id, target) = &a {
             if at.slot != Slot::Menu || !matches!(&self.shown.menu, Some(p) if p.monitor == at.monitor &&
                 matches!(&p.what, What::Menu(Menu::Process(owner, _, snapshot)) if owner == id && target == snapshot)) {
                 return;
             }
+            task_scope = self.task_scope.take();
+        } else if let Act::EndProcess(owner, key) = &a {
+            if at.slot != Slot::Menu || !matches!(&self.shown.menu, Some(p) if p.monitor == at.monitor &&
+                matches!(&p.what, What::Menu(Menu::ConfirmTray(pid, k)) if pid == owner && k == key)) {
+                return;
+            }
+            task_scope = self.task_scope.take();
         }
         // A menu is gone once something was chosen from it.
         if let Act::ConfirmSettings(action) = a {
@@ -225,24 +257,18 @@ impl App {
                 });
             }
             Act::EndTask(id, target) => {
-                if !self.valid_target(&id, &target) {
-                    return;
-                }
-                let mut pids: Vec<_> = target.iter().map(|w| w.1).collect();
-                pids.sort_unstable();
-                pids.dedup();
-                if pids.into_iter().filter(|p| !wins::end_task(*p)).count() > 0 {
-                    self.say(tr("Windows did not allow it"), &self.st.app_name(&id));
+                if !self.valid_task(&id, &target, task_scope).is_some_and(|scope| scope.terminate()) {
+                    self.say("Could not end app", "The window or process scope changed, or Windows denied access.");
                 }
             }
             Act::RestartTask(id, target) => {
-                if !self.valid_target(&id, &target) {
+                let Some(scope) = self.valid_task(&id, &target, task_scope).filter(|scope| scope.request_close()) else {
+                    self.say("Restart cancelled", "Could not verify or close the original windows.");
                     return;
-                }
+                };
                 let link = self.link.clone();
-                let target: Vec<_> = target.into_iter().map(|(h, pid, _)| (h, pid)).collect();
                 util::thread("restart app", move || {
-                    if !wins::close_and_wait(&target) {
+                    if !scope.exited() {
                         link.send(jobs::Msg::ActionFailed("App did not exit. Restart cancelled."));
                     } else if !apps::launch(&id, false) {
                         link.send(jobs::Msg::ActionFailed("App closed but could not reopen."));
@@ -250,8 +276,9 @@ impl App {
                 });
             }
             Act::EndProcess(pid, key) => {
-                let current = self.st.tray.iter().any(|icon| icon.pin_key == key && tray::owner_pid(icon) == pid);
-                if !current || pid == std::process::id() || !wins::end_task(pid) {
+                if !task_scope.is_some_and(|scope| {
+                    self.st.tray.iter().any(|icon| icon.pin_key == key && scope.tray_matches(pid, icon.hwnd)) && scope.terminate()
+                }) {
                     self.say(tr("Windows did not allow it"), "");
                 }
             }
@@ -622,15 +649,11 @@ impl App {
         }
     }
 
-    fn valid_target(&mut self, id: &str, target: &[(isize, u32, isize)]) -> bool {
-        // A window may have opened, moved or changed ownership since the last event.
+    fn valid_task(&mut self, id: &str, target: &[(isize, u32, isize)], scope: Option<wins::TaskScope>) -> Option<wins::TaskScope> {
+        let scope = scope?;
         self.windows();
-        if !self.st.owns_scope(id, target) || self.st.process_windows(id) != target
-            || target.iter().any(|&(h, pid, _)| wins::is_shell(pid) || wins::pid(util::hwnd(h)) != pid) {
-            self.say("Action cancelled", "Windows, displays or process ownership changed. Check the app and try again.");
-            return false;
-        }
-        true
+        // Compare both the original taskbar grouping and the expanded, displayed scope.
+        (self.st.owns_scope(id, target) && self.st.process_windows(id) == scope.listed() && scope.targets() == target).then_some(scope)
     }
 
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
