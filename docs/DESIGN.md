@@ -1,6 +1,6 @@
 # How SmoothLite works
 
-## Compact Start folders
+## Compact Start folders in 0.6.11
 
 A folder uses the first member’s slot and previews up to four apps. The existing ordered Start IDs and app-to-folder map are enough to rebuild both levels. Reading a legacy layout leaves its interleaved pins intact. Moving an item rebuilds top-level units in visual order, including each folder’s ordered members. Shortcut resolution carries the folder mapping to the replacement ID. Windows import prepends only new IDs, using the effective dock list when Start is still implicit.
 
@@ -14,7 +14,7 @@ Start automation targets bind the item, command and generation. Navigation, edit
 
 Synthetic review uses start-grid, start-folder, start-edit, start-name, start-move, start-insert, start-compact and start-inside. Compact samples use 420 by 360 logical units. Sample icons can use initials. Check hardware touch, real icons, screen reader announcements, cross-monitor capture, taskbar transitions and outside clicks with independent Settings on an authorized desktop.
 
-## Maintenance after 0.6.10
+## Maintenance in 0.6.11
 
 More apps uses the dock's monitor order and a scrolling grid of up to five columns. Tab and arrow navigation bring the focused tile into view even with only one row of space. Hide and Show again compare the complete app ID without ASCII case distinctions. Different profile suffixes remain separate.
 

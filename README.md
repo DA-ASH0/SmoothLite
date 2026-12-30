@@ -4,7 +4,7 @@ A Windows 11 taskbar built on [Smooth 0.6.0](https://github.com/fursonek/smooth)
 
 > **Save your work first.** Manage process → End acts immediately and can lose unsaved work on other displays and virtual desktops.
 
-## Start folders in development
+## 0.6.11 · Start folders
 
 Open a folder tile to see its apps. Use **← Pinned** to go back. Choose **Edit Start**, hold a tile for about half a second or focus it and press **F2**. Holding an unpinned app in All apps or search adds it to the draft. On a touchscreen, hold before dragging. Swiping first scrolls or cancels the gesture.
 
@@ -14,6 +14,12 @@ Open a folder tile to see its apps. Use **← Pinned** to go back. Choose **Edit
 - **Undo** or Ctrl+Z reverses a draft change. **Done** saves the layout. **Cancel** discards the draft. Escape cancels a drag or naming step, goes back a level, then leaves editing. You can undo the last save while Start is still open.
 
 Start initially follows the dock. Saving a changed Start layout creates an independent pin list and leaves the dock alone. Import adds new Windows pins ahead of the existing Start list while keeping local order and folders.
+
+## 0.6.11 · Dock and calendar
+
+**More apps** scrolls to keep keyboard focus visible, even when only one row fits. Clicking outside cancels a pending taskbar reveal.
+
+Move from January 31 through February to March and the calendar returns to March 31. Long timed events keep their start time. Screen readers can access agenda details and Start editing errors through Windows UI Automation.
 
 ## 0.6.10 · Calendar
 
@@ -49,9 +55,9 @@ In **Settings → Features → Notifications**, turn on **SmoothLite banners** t
 
 SmoothLite banners are off by default. Live permission and delivery are unverified. Keep Windows notifications and Notification Center enabled. Test a noncritical app first. To avoid duplicates, turn off only that app’s Windows banners and sound after confirming delivery. Leave important calls and alarms on Windows. Use **Mute in SmoothLite** for those senders when listed. If access fails, SmoothLite closes or you turn off banners, restore Windows banners and sound manually. See [delivery limits and privacy](docs/DESIGN.md#desktop-notifications-in-069).
 
-## Update from 0.6.3 through 0.6.9
+## Update from 0.6.3 through 0.6.10
 
-In versions 0.6.5 through 0.6.9 open **Settings → System → About and updates**. In earlier versions open **Settings → About**. Choose **Check for updates**, then **Update and restart** when ready. The update backs up the config and checks the downloaded program against the release metadata. This Windows x64 build is unsigned.
+In versions 0.6.5 through 0.6.10 open **Settings → System → About and updates**. In earlier versions open **Settings → About**. Choose **Check for updates**, then **Update and restart** when ready. The update backs up the config and checks the downloaded program against the release metadata. This Windows x64 build is unsigned.
 
 ## Install
 
@@ -111,7 +117,7 @@ Full Settings remains available while locked. Select a group in the sidebar to r
 - Right-click Start for Task Manager, Windows Settings, Power options and other Windows tools. Short displays group some commands under **Windows tools → Management**. Right-click network or volume for updates and SmoothLite settings. Right-click an app on the dock or in Start for **Pin to the bar** or **Unpin from the bar**, even when locked. Unlock for icon and layout changes.
 - Open **Quick controls → Background apps** for all available third-party tray icons, including icons hidden by earlier SmoothLite preferences. When enabled, **Win+B** focuses the first icon. Right-click for the app menu. Shift + right-click offers a confirmed end-process action for eligible owners.
 - **Features → Background apps → Refresh** asks apps to register again. Apps may withhold an icon or supply no image.
-- Open Start and click **Layout** to adjust width, height, columns, icon size, recent files or all apps. Search uses its own results layout. Import Windows pins if the OS supports export. Right-click an app → **Move to folder** to create or pick a folder, then choose **Done**.
+- Open Start and click **Layout** to adjust width, height, columns, icon size, recent files or all apps. Search uses its own results layout. Import Windows pins if the OS supports export. Choose **Edit Start** to organize pins into folders, then choose **Done**.
 - **System → About and updates → Check for updates** reads stable releases from this repository. Choosing **Update and restart** checks the release asset size, GitHub SHA-256 digest and version and starts the replacement. These checks do not provide a separate publisher signature. Automatic checks are disabled.
 
 ## Build and test
