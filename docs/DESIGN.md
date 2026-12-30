@@ -1,5 +1,15 @@
 # How SmoothLite works
 
+## Right-click menus in development
+
+This section supersedes earlier release notes on app documents, process confirmation and Start shortcuts. Start places SmoothLite Settings directly above Unlock or Edit, with a sliders icon distinct from the Windows Settings gear. Both SmoothLite entry points open General. In tight layouts, group Desktop with Run before hiding the direct Lock shortcut. Edit taskbar retains Lock.
+
+Use supported Windows Recent and Frequent results for a resolvable app ID. Respect history preferences, retain Excel view-only links, and exclude Steam games and the verified client. Hide legacy file pins and preserve their stored records on save. Files first and Actions first determine order. Show three inline and page the remainder from the fourth. Reserve the final loading row so focused commands keep their positions. Show latest files applies late results on demand.
+
+Manage process has no initial keyboard selection. Escape or Left returns to the invoking page. Restart and End execute immediately and show counts across displays. Freeze window handles, owner IDs and display assignments, refresh the window list at activation and reject changed or shared targets. Restart requires one eligible owner, requests normal closure and waits up to 15 seconds. End forcibly terminates targeted owners and can lose unsaved work. Tray, Explorer, Reload and Quit retain confirmations.
+
+Synthetic review covers Steam, Excel, late results, the two process commands and End alone, plus full and 350-unit Start menus. Live keyboard, screen reader, process handling, real history and multi-display behavior require separate desktop verification.
+
 ## Desktop notifications in development
 
 The opt-in path uses the public [Windows notification listener](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/notification-listener). Enabling banners switches the reader for Home and desktop alerts. This path does not use SQLite, parse launch data or load remote images. The older pill reader remains unchanged when banners are off. Desktop mode replaces mirrored notification pills and automatic login-code capture. Local screenshots, timers and update messages retain their own paths. Message text is hidden in banners by default. Opening Home can still expose permitted contents. Notification bodies and IDs stay in memory. An explicit mute stores the app identifier in existing preferences.
@@ -129,7 +139,7 @@ The reader checks the full [argument property](https://learn.microsoft.com/en-us
 
 ### Sample review
 
-The native renderer accepts start-dock, menu-excel, menu-files, menu-more-files, menu-file-pins, menu-duplicates, menu-legacy, menu-loading, menu-ready, menu-powershell, menu-process, menu-end and menu-explorer. Optional arguments include mark=0 through mark=3, actions and strip. Fixtures use sample data. The preview uses initials for packaged apps. No fixture performs an app action.
+The native renderer accepts start-dock, menu-excel, menu-files, menu-more-files, menu-duplicates, menu-legacy, menu-loading, menu-ready, menu-powershell, menu-process, menu-end and menu-explorer. Optional arguments include mark=0 through mark=3, actions and strip. Fixtures use sample data. The preview uses initials for packaged apps. No fixture performs an app action.
 
 Review A found ambiguous process targets and a missing upload rate in the strip. Review B restored the upload rate, named the target and action, added icon samples and clarified Files and pins. Static renders cannot establish motion, Windows data availability or real input behaviour. Owner acceptance remains open.
 

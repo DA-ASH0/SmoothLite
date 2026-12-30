@@ -63,6 +63,13 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
+        // Immediate process commands must still belong to this exact open submenu.
+        if let Act::EndTask(id, target) | Act::RestartTask(id, target) = &a {
+            if at.slot != Slot::Menu || !matches!(&self.shown.menu, Some(p) if p.monitor == at.monitor &&
+                matches!(&p.what, What::Menu(Menu::Process(owner, _, snapshot)) if owner == id && target == snapshot)) {
+                return;
+            }
+        }
         // A menu is gone once something was chosen from it.
         if let Act::ConfirmSettings(action) = a {
             // Reject stale input, including a queued invoke after dismissal or a page switch.
@@ -198,15 +205,6 @@ impl App {
                     wins::close(h);
                 }
             }
-            Act::PickDocument(id) => {
-                self.close(false);
-                let link = self.link.clone();
-                util::thread("pin document", move || {
-                    if let Some(path) = crate::pick::file(true) {
-                        link.send(jobs::Msg::PinDocument(id, path));
-                    }
-                });
-            }
             Act::Steam(task, expected) => {
                 self.close(false);
                 let link = self.link.clone();
@@ -241,6 +239,7 @@ impl App {
                     return;
                 }
                 let link = self.link.clone();
+                let target: Vec<_> = target.into_iter().map(|(h, pid, _)| (h, pid)).collect();
                 util::thread("restart app", move || {
                     if !wins::close_and_wait(&target) {
                         link.send(jobs::Msg::ActionFailed("App did not exit. Restart cancelled."));
@@ -619,11 +618,12 @@ impl App {
         }
     }
 
-    fn valid_target(&mut self, id: &str, target: &[(isize, u32)]) -> bool {
-        if target.is_empty() || id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) || self.st.process_windows(id) != target
-            || target.iter().any(|&(h, pid)| wins::is_shell(pid) || pid == std::process::id() || wins::pid(util::hwnd(h)) != pid
-                || self.st.wins.iter().any(|w| w.pid == pid && self.st.owner.get(&w.hwnd).is_none_or(|o| o != id))) {
-            self.say("Action cancelled", "The process changed or is shared with another app.");
+    fn valid_target(&mut self, id: &str, target: &[(isize, u32, isize)]) -> bool {
+        // A window may have opened, moved or changed ownership since the last event.
+        self.windows();
+        if !self.st.owns_scope(id, target) || self.st.process_windows(id) != target
+            || target.iter().any(|&(h, pid, _)| wins::is_shell(pid) || wins::pid(util::hwnd(h)) != pid) {
+            self.say("Action cancelled", "Windows, displays or process ownership changed. Check the app and try again.");
             return false;
         }
         true

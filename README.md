@@ -32,14 +32,18 @@ The network button reports physical Ethernet and Wi-Fi independently of the conn
 
 Right-click network or volume for **Check for updates** and **SmoothLite settings**. With Quick controls open, press **Shift+F10** or the **Menu** key, then **Down** and **Enter** to check for updates. Focused tray icons keep their own menus. Download and restart require a separate choice.
 
-## App menus in 0.6.7
+## Right-click menus in development
 
-Right-click an app in Start or on the dock. **Files and pins** pages through supported documents from the full Windows Recent and Frequent lists. Only files pinned in SmoothLite get the pin icon. The general Start Recent list now filters shortcuts to supported local documents. A matching Steam client offers **Library**, **Store** and **Settings**. These shortcuts are provided by SmoothLite. Windows custom categories, native pin state and other apps’ private tasks remain unavailable.
+Right-click Start and choose **SmoothLite Settings** above the taskbar lock controls to open General. **Windows Settings** opens the Windows app. Network and volume still offer the SmoothLite shortcut.
+
+With recent files enabled, app menus show up to three supported documents from Windows Recent and Frequent. **More files** starts with the fourth. Select **Show latest files** if results arrive while you are navigating. Previous SmoothLite file pins remain stored but hidden. Steam provides Library, Store and Settings shortcuts. Windows pin state and private Jump Lists remain unavailable.
+
+**Manage process** shows affected windows and displays. Both commands act immediately. **End can lose unsaved work** and terminates the targeted processes across displays. Restart requests normal closure and waits up to 15 seconds for exit before relaunching. Use Escape or Left to go back without choosing either command.
 
 ## Earlier changes in 0.6.6
 
 - Start now opens from the split dock. Adjust both under **Appearance → Dock and Start**. Saved size, magnification and glass settings override the new defaults.
-- Right-click an app in Start or on the dock to browse its files. With recent files enabled, supported apps can show recent and frequent documents. Pin up to four local files per app in SmoothLite. Windows pins may appear without a pin marker or be missing. Native custom categories and app-specific Jump List commands remain unavailable.
+- Right-click an app in Start or on the dock to browse its files. With recent files enabled, supported apps can show recent and frequent documents. Version 0.6.6 allowed up to four manual file pins per app. Windows pins may appear without a pin marker or be missing. Native custom categories and app-specific Jump List commands remain unavailable.
 - Supported direct HTTPS workbook links on SharePoint and OneDrive open through an Excel **View only** request. Your handler and account determine access. Sharing links with queries, ambiguous targets and extra switches are skipped. Cloud files cannot be pinned in SmoothLite.
 - In 0.6.6, general Start Recent could include executable targets. Version 0.6.7 restricts that list to supported local documents.
 - System panels show more detail. You can group metrics in a shared strip and retry failed update checks.

@@ -496,14 +496,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => Menu::App("Notes".into()),
             })
         }
-        "menu-excel" | "menu-files" | "menu-more-files" | "menu-file-pins" | "menu-duplicates" | "menu-legacy" | "menu-loading" | "menu-ready" => {
+        "menu-excel" | "menu-files" | "menu-more-files" | "menu-duplicates" | "menu-legacy" | "menu-loading" | "menu-ready" => {
             let id = "Notes".to_string();
             st.apps[6].name = "Excel".into();
             st.apps[6].target = r"C:\Office\Excel.exe".into();
             st.cfg.search.app_files.insert(id.clone(), vec![r"C:\Demo\Monthly budget.xlsx".into()]);
             use smooth_platform::apps::Destination;
-            st.destinations = vec![Destination::cloud("https://sample.sharepoint.com/Demo/Forecast.xlsx").unwrap()];
-            for label in ["Inventory", "Orders", "Expenses", "Revenue", "Planning", "Staffing"] {
+            st.destinations = vec![Destination::local(r"C:\Demo\Revenue plan.xlsx").unwrap(),
+                Destination::cloud("https://sample.sharepoint.com/Demo/Forecast.xlsx").unwrap()];
+            for label in ["Inventory", "Orders", "Expenses", "Revenue", "Planning", "Staffing", "Accounts", "Equipment", "Supplies"] {
                 st.destinations.push(Destination::local(&format!(r"C:\Demo\{label}.xlsx")).unwrap());
             }
             for (i, doc) in st.destinations.iter_mut().enumerate() {
@@ -531,14 +532,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             let root = Menu::App(id);
             What::Menu(match name {
-                "menu-excel" => root,
-                "menu-file-pins" | "menu-legacy" => Menu::ManageFiles(Box::new(root), 0, 0),
+                "menu-excel" | "menu-legacy" | "menu-loading" | "menu-ready" => root,
                 _ => Menu::AppFiles(Box::new(root), usize::from(name == "menu-more-files")),
             })
         }
         "menu-powershell" => What::Menu(Menu::StartApp(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe".into())),
-        "menu-process" => What::Menu(Menu::Process("Notes".into(), Box::new(Menu::App("Notes".into())))),
-        "menu-end" => What::Menu(Menu::ConfirmEnd("Notes".into(), st.process_windows("Notes"), Box::new(Menu::App("Notes".into())))),
+        "menu-process" | "menu-end" => {
+            let scope = if name == "menu-end" { vec![(1, 42, 1), (2, 43, 1)] } else { vec![(1, 42, 1), (2, 42, 2), (3, 42, 2)] };
+            What::Menu(Menu::Process("Notes".into(), Box::new(Menu::App("Notes".into())), scope))
+        }
         "menu-explorer" => What::Menu(Menu::ConfirmExplorer(Island::Apps)),
         "menu" => What::Menu(Menu::App("Notes".into())),
         "windows-tools" => What::Menu(Menu::WindowsTools),
@@ -947,7 +949,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         .enumerate()
         .map(|(i, id)| Task { id: id.clone(), windows: if i % 2 == 0 { (0..1 + i as isize / 3).map(|k| (i * 10) as isize + k + 1).collect() } else { vec![] }, pinned: i < 5 })
         .collect();
-    for t in &st.tasks {
+    // Give each sample app its own fictional process, shared by its windows only.
+    for (index, t) in st.tasks.iter().enumerate() {
         for w in &t.windows {
             st.owner.insert(*w, t.id.clone());
             let title = match w {
@@ -959,7 +962,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
                 62 => "Recipes",
                 _ => "Ideas for the garden",
             };
-            st.wins.push(os::wins::Win { hwnd: *w, title: title.into(), aumid: t.id.clone(), exe: String::new(), pid: 1, minimized: w % 4 == 3, monitor: 1 });
+            st.wins.push(os::wins::Win { hwnd: *w, title: title.into(), aumid: t.id.clone(), exe: String::new(), pid: 1001 + index as u32, minimized: w % 4 == 3, monitor: 1 });
         }
     }
     st.active = 21;

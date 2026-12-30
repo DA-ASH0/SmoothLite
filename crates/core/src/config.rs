@@ -295,7 +295,7 @@ pub struct WeatherCfg {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SearchCfg {
-    /// Explicit local pins by app. Shell history is never copied here automatically.
+    /// Legacy local pins. Retain verbatim on save without exposing them in menus.
     pub app_files: BTreeMap<String, Vec<String>>,
     pub engine: Engine,
     pub files: bool,
@@ -647,7 +647,8 @@ mod tests {
         assert!(c.search.app_files.is_empty() && !c.search.recent);
         c.look.actions_first = true;
         c.look.shared_strip = true;
-        c.search.app_files.insert("Office.Excel".into(), vec![r"C:\Demo\Book.xlsx".into()]);
+        c.search.app_files.insert("Office.Excel".into(), vec![r"C:\Demo\Book.xlsx".into(), "unsupported".into(), "A".into(), "B".into(), "C".into()]);
+        c.search.app_files.insert("Other".into(), vec!["old".into()]);
         for n in 0..4 {
             c.look.start_mark = n;
             assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);

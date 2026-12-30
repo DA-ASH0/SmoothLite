@@ -66,21 +66,15 @@ pub fn title(st: &State, w: &What) -> String {
         What::Settings(_) => tr("Settings").into(),
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
-        What::Menu(Menu::AppFiles(_, page) | Menu::ManageFiles(_, _, page)) => {
-            let name = if matches!(w, What::Menu(Menu::AppFiles(..))) { "Files and pins" } else { "SmoothLite pins" };
-            let status = if st.loading_files { ", loading files" } else if st.defer_destinations { ", files ready" } else { "" };
-            format!("{name}, page {}{status}", page + 1)
-        }
+        What::Menu(Menu::AppFiles(_, page)) => format!("More files, page {}", page + 1),
         What::Menu(Menu::AppEdits(_)) => "Taskbar edits".into(),
         What::Menu(Menu::AppActions(_)) => "App actions".into(),
         What::Menu(Menu::SettingsPages(p)) => p.section().label().into(),
         What::Menu(Menu::SettingsPrompt(cmd, failed)) => cmd.prompt(*failed).into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
-        What::Menu(Menu::ConfirmEnd(id, ..)) => format!("End {}? All windows close. Unsaved work may be lost.", st.app_name(id)),
-        What::Menu(Menu::ConfirmRestart(id, ..)) => format!("Restart {}? Close all windows and reopen on exit.", st.app_name(id)),
         What::Menu(Menu::ConfirmExplorer(_)) => "Restart Windows Explorer? File transfers may be interrupted.".into(),
         What::Menu(Menu::ConfirmTray(pid, _)) => format!("End tray process {pid}? Unsaved work may be lost."),
-        What::Menu(Menu::StartApp(id) | Menu::App(id) | Menu::Process(id, _)) => st.app_name(id),
+        What::Menu(Menu::StartApp(id) | Menu::App(id) | Menu::Process(id, ..)) => st.app_name(id),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),

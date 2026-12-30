@@ -1152,13 +1152,6 @@ impl App {
                 }
             }
             Msg::ActionFailed(reason) => self.say("SmoothLite", reason),
-            Msg::PinDocument(id, path) => {
-                if !smooth_platform::apps::document(&path) {
-                    self.say("Unsupported document", "Choose a local document or image.");
-                } else {
-                    self.set(move |c| c.search.set_pin(&id, &path, true));
-                }
-            }
             Msg::Recent(v) => {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
@@ -1942,7 +1935,7 @@ impl App {
         self.st.defer_destinations = false;
         self.st.document_request = self.st.document_request.wrapping_add(1);
         if let What::Menu(Menu::App(id) | Menu::StartApp(id)) = &what {
-            if self.st.cfg.search.recent && !id.starts_with("steam:") {
+            if self.st.supports_history(id) {
                 let key = self.st.document_key(id).to_owned();
                 let registered = self.st.app(&key).map(|a| a.target.clone()).unwrap_or_default();
                 self.st.loading_files = true;

@@ -676,7 +676,7 @@ fn rows(l: &mut List, p: Page) {
         Page::Search => {
             l.section("Start menu");
             l.start_marks(cfg.look.start_mark);
-            l.pick("App menus", if cfg.look.actions_first { "Files in submenu" } else { "Show files above app actions" }, picks!(cfg.look.actions_first,look.actions_first;"Files first"=>false,"Actions first"=>true));
+            l.pick("App menus", if cfg.look.actions_first { "Show files after app actions" } else { "Show files above app actions" }, picks!(cfg.look.actions_first,look.actions_first;"Files first"=>false,"Actions first"=>true));
             l.pick("App icons", "Size in pixels", picks!(cfg.look.start_icon,look.start_icon;"20"=>20,"24"=>24,"28"=>28,"32"=>32,"40"=>40));
             l.pick("Columns", "Pinned and all apps", picks!(cfg.look.start_cols,look.start_cols;"4"=>4,"5"=>5,"6"=>6,"7"=>7,"8"=>8));
             l.button("Windows Start pins", &st.pin_result, "Import again", Act::ImportPins);

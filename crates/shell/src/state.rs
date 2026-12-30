@@ -73,11 +73,8 @@ pub enum Menu {
     AppActions(Box<Menu>),
     AppEdits(Box<Menu>),
     AppFiles(Box<Menu>, usize),
-    ManageFiles(Box<Menu>, usize, usize),
-    // Keep the invoking page for Back, including through a confirmation.
-    Process(String, Box<Menu>),
-    ConfirmEnd(String, Vec<(isize, u32)>, Box<Menu>),
-    ConfirmRestart(String, Vec<(isize, u32)>, Box<Menu>),
+    // Freeze the displayed scope until dismissal, including each window's display.
+    Process(String, Box<Menu>, Vec<(isize, u32, isize)>),
     ConfirmExplorer(Island),
     ConfirmTray(u32, String),
     SystemTools,
@@ -280,9 +277,8 @@ pub enum Act {
     ChooseIcon(String),
     ResetIcon(String),
     CloseApp(String),
-    EndTask(String, Vec<(isize, u32)>),
-    RestartTask(String, Vec<(isize, u32)>),
-    PickDocument(String),
+    EndTask(String, Vec<(isize, u32, isize)>),
+    RestartTask(String, Vec<(isize, u32, isize)>),
     Steam(os::apps::SteamTask, String),
     OpenDocument(os::apps::Destination),
     EndProcess(u32, String),
@@ -746,8 +742,21 @@ impl State {
         }
         id
     }
-    pub fn process_windows(&self, id: &str) -> Vec<(isize, u32)> {
-        let mut windows: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| (w.hwnd, w.pid)).collect();
+    pub fn steam_target(&self, id: &str) -> Option<&String> {
+        self.apps.iter().find(|app| app.steam_client && (app.id == id || app.target.eq_ignore_ascii_case(id))).map(|app| &app.target)
+    }
+    pub fn supports_history(&self, id: &str) -> bool {
+        let key = self.document_key(id);
+        self.cfg.search.recent && !key.is_empty() && !key.contains([':', '\\', '/'])
+            && !id.starts_with("steam:") && self.steam_target(id).is_none()
+    }
+    pub fn owns_scope(&self, id: &str, target: &[(isize, u32, isize)]) -> bool {
+        !target.is_empty() && !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER)
+            && !target.iter().any(|&(_, pid, _)| pid == 0 || pid == std::process::id()
+                || self.wins.iter().any(|w| w.pid == pid && self.owner.get(&w.hwnd).is_none_or(|o| o != id)))
+    }
+    pub fn process_windows(&self, id: &str) -> Vec<(isize, u32, isize)> {
+        let mut windows: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| (w.hwnd, w.pid, w.monitor)).collect();
         windows.sort_unstable();
         windows
     }
