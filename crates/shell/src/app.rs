@@ -186,6 +186,7 @@ pub struct App {
     pub settings_return: Option<Act>,
     pub activate_settings: bool,
     pub audio_focus: Option<AudioPane>,
+    pub menu_generation: u64,
     pub menu_focus: Option<crate::views::menu::FileFocus>,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
@@ -307,6 +308,7 @@ impl App {
             settings_return: None,
             activate_settings: false,
             audio_focus: None,
+            menu_generation: 0,
             menu_focus: None,
             focus: None,
             focus_name: String::new(),
@@ -457,6 +459,12 @@ impl App {
     }
 
     fn refresh(&mut self, dirty: u32) {
+        let quick_focus = self.focus.and_then(|(h, slot, place)| {
+            let screen = self.screens.iter().find(|s| s.handle(slot) == h)?;
+            let surface = screen.surface(slot)?;
+            if surface.what != What::Quick(Quick::Main) { return None; }
+            Some(surface.page.spot(place)?.act.clone())
+        });
         let mut failed = false;
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
@@ -499,7 +507,7 @@ impl App {
                 self.say("Settings unavailable", "Try opening Settings again.");
             }
         }
-        self.check_focus();
+        self.check_focus(quick_focus);
         self.demand();
         crate::uia::publish(self);
     }
@@ -1892,6 +1900,7 @@ impl App {
     pub fn close_menu(&mut self) {
         self.menu_focus = None;
         if let Some(menu) = self.shown.menu.take() {
+            self.menu_generation = self.menu_generation.wrapping_add(1);
             self.settings_return = match menu.what {
                 What::Menu(Menu::SettingsPrompt(SettingsCommand::Quit, _)) => Some(Act::Quit),
                 What::Menu(Menu::SettingsPrompt(SettingsCommand::Reload, _)) => Some(Act::Reload),
@@ -1937,6 +1946,7 @@ impl App {
         if matches!(what, What::Menu(Menu::SettingsPrompt(..) | Menu::SettingsPages(_))) {
             self.menu_focus = Some(crate::views::menu::FileFocus::Settings);
         }
+        self.menu_generation = self.menu_generation.wrapping_add(1);
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off && !settings {

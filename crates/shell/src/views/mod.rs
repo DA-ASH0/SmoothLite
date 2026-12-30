@@ -163,7 +163,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Quick(Quick::Main) => (
             "quick".into(),
-            format!("{:?}", (st.audio_pane, st.audio_count(), st.sound.device.is_empty(), st.net.wifi.is_some(), st.net.ethernet,
+            format!("{:?}", (st.audio_pane, st.audio_count(), st.sound.device.is_empty(), st.net.wifi.is_some(), st.net.ethernet, quick::wifi_toggle(&st.net).is_some(),
                 st.net.bluetooth.is_some(), st.battery.is_none() && !st.in_use.microphone.is_empty(), st.tray.iter().filter(|t| t.available()).count(), st.screens.len())),
         ),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
@@ -267,6 +267,29 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn quick_tracks_the_rendered_radio_even_when_adapter_and_ethernet_are_unchanged() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let main = What::Quick(Quick::Main);
+        st.net.wifi = Some(true);
+        st.net.links_known = true;
+        let offline = key(&st, &main);
+        assert!(quick::wifi_toggle(&st.net).is_some());
+        st.net.online = true;
+        let unknown = key(&st, &main);
+        assert_eq!(change(&offline, &unknown), Change::Content);
+        st.net.wireless = true;
+        assert_eq!(change(&unknown, &key(&st, &main)), Change::Content);
+        st.net.wireless = false;
+        st.net.online = false;
+        st.net.name = "Other".into();
+        assert_eq!(change(&offline, &key(&st, &main)), Change::Content);
+        st.net.name.clear();
+        st.net.links_known = false;
+        assert_eq!(change(&offline, &key(&st, &main)), Change::Content);
+    }
+
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };

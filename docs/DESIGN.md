@@ -2,6 +2,10 @@
 
 ## 0.6.8 development
 
+### Automation and keyboard focus
+
+Each open, dismissal and branch change invalidates the previous menu generation. UI Automation providers and queued requests check the original menu generation and action, including the exact Settings confirmation command. A stale Reload request must never invoke Quit at the same row. Quick controls uses the same Wi-Fi toggle visibility rule for layout and rendering. After the layout changes, restore the focused action if still present and clear focus if it disappeared.
+
 ### Movable Settings and interface recovery
 
 Settings uses an independent, normal-Z-order window with a rounded input region. Its content uses the same logical coordinates as the taskbar. The topmost overlay excludes the Settings sheet from its input mask. The title drag keeps capture on the original display until release, then uses the destination display's scale and available work area. Screen-relative positions last for the session. A missing display falls back to an active SmoothLite screen. A compact page selector keeps the four groups visible on short screens. Unlock remains exclusive to Start.

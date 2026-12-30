@@ -50,6 +50,7 @@ impl App {
             };
             self.st.defer_destinations = false;
             crate::views::menu::prepare_files(&self.st, &m);
+            self.menu_generation = self.menu_generation.wrapping_add(1);
             p.what = What::Menu(m);
             self.focus = None;
             self.dirty |= topic::VIEW;

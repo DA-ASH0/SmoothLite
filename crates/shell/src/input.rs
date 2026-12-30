@@ -1176,13 +1176,19 @@ impl App {
         true
     }
     /// After repainting: places have new numbers or are gone, and pages may be new.
-    pub fn check_focus(&mut self) {
+    pub fn check_focus(&mut self, quick_focus: Option<Act>) {
         // A list changed under its chrome: a place kept by number would be another control.
         let swapped: Vec<(isize, Slot)> = self.screens.iter_mut().flat_map(|s| s.swapped().into_iter().map(move |slot| (s.handle(slot), slot))).collect();
         if let Some((w, slot, p)) = self.focus.filter(|f| swapped.contains(&(f.0, f.1))) {
-            // The tab that was pressed is still there, and the keyboard goes on from it.
-            let name = self.index(w).and_then(|n| self.screens[n].spot(slot, p)).map(|s| s.0.label.as_str());
-            if name != Some(self.focus_name.as_str()) {
+            let surface = self.index(w).and_then(|n| self.screens[n].surface(slot));
+            if let Some(old) = quick_focus {
+                let target = surface.filter(|s| s.what == What::Quick(Quick::Main)).and_then(|s| {
+                    s.page.order().into_iter().find(|&p| s.page.spot(p).is_some_and(|spot| {
+                        same_quick_action(&old, &spot.act) && (!matches!(old, Act::Tray(_)) || spot.label == self.focus_name)
+                    }))
+                });
+                self.show_focus(target.map(|p| (w, slot, p)));
+            } else if surface.and_then(|s| s.page.spot(p)).map(|s| s.label.as_str()) != Some(self.focus_name.as_str()) {
                 self.show_focus(None);
             }
         }
@@ -1510,14 +1516,15 @@ impl App {
         self.after(Tick::Unhover, 1200);
     }
     /// Asked for by a screen reader.
-    pub fn asked(&mut self, h: isize, id: usize, what: Ask) {
-        let Some((slot, place)) = crate::uia::decode(id) else { return };
+    pub fn asked(&mut self, h: isize, target: crate::uia::Target, what: Ask) {
+        let Some((slot, place)) = crate::uia::decode(target.id) else { return };
         if !crate::uia::available(self.shown.menu.is_some(), slot) {
             return;
         }
         let Some(n) = self.index(h) else { return };
         if self.screens[n].handle(slot) != h { return; }
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
+        if !target.matches(self.menu_generation, &s) || slot == Slot::Menu && self.shown.menu.is_none() { return; }
         match (what, &s.act) {
             (Ask::Focus, _) => self.focus_on(n, slot, place),
             (Ask::Value(v), Act::Slide(x)) => {
@@ -1565,6 +1572,20 @@ fn context_key_respects_start_selection_and_text_entry() {
     assert!(!start_menu_key(&What::Start, false, Some(Field::Search), true));
     assert!(!start_menu_key(&What::Start, false, Some(Field::FolderName), false));
     assert!(!start_menu_key(&What::Quick(Quick::Main), false, None, false));
+}
+
+// Radio state and network names can change without changing the intended control.
+fn same_quick_action(old: &Act, new: &Act) -> bool {
+    match (old, new) {
+        (Act::Wifi(_), Act::Wifi(_)) | (Act::Bluetooth(_), Act::Bluetooth(_)) | (Act::Mute, Act::Mute) => true,
+        (Act::Open(a), Act::Open(b)) => a == b,
+        (Act::Url(a), Act::Url(b)) | (Act::Output(a), Act::Output(b)) | (Act::MuteApp(a, _), Act::MuteApp(b, _)) => a == b,
+        (Act::Slide(a), Act::Slide(b)) => a == b,
+        (Act::AudioPane(a), Act::AudioPane(b)) => a == b,
+        (Act::AudioStep(a), Act::AudioStep(b)) => a == b,
+        (Act::Tray(a), Act::Tray(b)) => a == b,
+        _ => false,
+    }
 }
 
 fn quick_menu_key(panel: &What, has_alt: bool) -> bool {
@@ -1618,6 +1639,18 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn quick_focus_follows_the_action_when_a_radio_appears_or_disappears() {
+        let wifi = Act::Open(What::Quick(Quick::Wifi));
+        let bluetooth = Act::Open(What::Quick(Quick::Bluetooth));
+        let controls = [Act::Wifi(false), wifi.clone(), Act::Bluetooth(false), bluetooth.clone()];
+        for (old, full, reduced) in [(wifi, 1, 0), (Act::Bluetooth(true), 2, 1), (bluetooth, 3, 2)] {
+            assert_eq!(controls.iter().position(|a| same_quick_action(&old, a)), Some(full));
+            assert_eq!(controls[1..].iter().position(|a| same_quick_action(&old, a)), Some(reduced));
+        }
+        assert!(!controls[1..].iter().any(|a| same_quick_action(&Act::Wifi(false), a)));
+    }
+
     use super::*;
 
     #[test]

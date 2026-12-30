@@ -262,6 +262,10 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
     ui.text(title, h, 15.0, 600, ui.c.text);
 }
 
+pub(super) fn wifi_toggle(n: &smooth_platform::net::Net) -> Option<bool> {
+    n.wifi.filter(|_| !n.ethernet && (n.wireless || n.links_known && !n.online && n.name.is_empty()))
+}
+
 pub(super) fn network(n: &smooth_platform::net::Net) -> (&'static str, &str) {
     if n.ethernet {
         ("Ethernet", if n.wireless { "Wi-Fi connected" } else {
@@ -289,7 +293,7 @@ fn device(ui: &mut Ui, mut r: Rect, id: usize) {
     let (glyph, title, sub, switch, open) = match id {
         0 => {
             let (title, sub) = network(n);
-            let toggle = n.wifi.filter(|_| !n.ethernet && (n.wireless || n.links_known && !n.online && n.name.is_empty())).map(|on| (on, Act::Wifi(!on)));
+            let toggle = wifi_toggle(n).map(|on| (on, Act::Wifi(!on)));
             let open = if n.wifi.is_some() { more(Quick::Wifi) } else { Act::Url("ms-settings:network".into()) };
             (net_glyph(st), title, sub, toggle, open)
         }
