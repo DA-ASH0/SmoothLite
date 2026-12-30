@@ -277,10 +277,10 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
             let tool = |glyph, label, cmd| i(glyph, label, Act::WindowsTool(cmd));
             let settings = |glyph, label, uri: &str| i(glyph, label, Act::Url(uri.into()));
             let management = [
-                tool(g::WINDOW, "Device Manager", Devices),
+                tool(g::DEVICES, "Device Manager", Devices),
                 settings(g::GLOBE, "Network connections", "ms-settings:network"),
-                tool(g::WINDOW, "Disk Management", Disks),
-                tool(g::WINDOW, "Computer Management", Computer),
+                tool(g::DISK, "Disk Management", Disks),
+                tool(g::MANAGE, "Computer Management", Computer),
             ];
             if matches!(m, Menu::Management) {
                 let mut rows = vec![i(g::BACK, "Management", Act::Tree(Menu::WindowsTools)), None];
@@ -293,20 +293,20 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
             }
             rows.push(settings(g::APPS, "Installed apps", "ms-settings:appsfeatures"));
             if st.battery.is_some() {
-                rows.push(tool(g::WINDOW, "Mobility Center", Mobility));
+                rows.push(tool(g::LAPTOP, "Mobility Center", Mobility));
             }
             rows.extend([
                 settings(g::POWER, "Power options", "ms-settings:powersleep"),
-                tool(g::CLOCK, "Event Viewer", Events),
-                settings(g::SETTINGS, "System", "ms-settings:about"),
+                tool(g::REPORT, "Event Viewer", Events),
+                settings(g::INFO, "System", "ms-settings:about"),
             ]);
             if matches!(m, Menu::WindowsTools) {
-                rows.push(i(g::WINDOW, "Management", Act::Tree(Menu::Management)));
+                rows.push(i(g::MANAGE, "Management", Act::Tree(Menu::Management)));
             } else {
                 rows.extend(management);
             }
             rows.extend([
-                tool(g::WINDOW, "Windows PowerShell", PowerShell(false)),
+                tool(g::TERMINAL, "Windows PowerShell", PowerShell(false)),
                 tool(g::SHIELD, "Windows PowerShell (Admin)", PowerShell(true)),
             ]);
             if matches!(m, Menu::WindowsTools) { return rows; }
@@ -316,9 +316,9 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
                 settings(g::SETTINGS, "Windows Settings", "ms-settings:"),
                 tool(g::FOLDER, "File Explorer", Explorer),
                 tool(g::SEARCH, "Search", Search),
-                tool(g::KEYBOARD, "Run", Run),
+                tool(g::WINDOW, "Run", Run),
                 None,
-                i(g::WINDOW, "Desktop", Act::ShowDesktop),
+                i(g::SCREEN, "Desktop", Act::ShowDesktop),
                 None,
             ]);
             if st.cfg.bar.locked {
@@ -861,7 +861,7 @@ fn layout_rows(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
     if matches!(m, Menu::SystemTools) && rows.iter().flatten().count() as f32 * 26. + 3. * GAP > available {
         let first_group = rows.iter().position(Option::is_none).unwrap();
         rows.splice(..first_group, [Some(Item {
-            glyph: g::WINDOW, label: "Windows tools".into(), act: Act::Tree(Menu::WindowsTools), bad: false, detail: None,
+            glyph: g::TOOLS, label: "Windows tools".into(), act: Act::Tree(Menu::WindowsTools), bad: false, detail: None,
         })]);
         if rows.iter().flatten().count() as f32 * 24. + 3. * GAP > available {
             // Lock is also available on the Edit taskbar page.
@@ -1365,12 +1365,20 @@ mod editor_tests {
             let labels = |rows: &[Option<Item>]| rows.iter().flatten().filter(|i| !matches!(i.act, Act::Tree(_) | Act::BarLock(..))).map(|i| i.label.clone()).collect::<Vec<_>>();
             let mut expected = labels(&full);
             assert_eq!(expected.len(), 17);
+            let check_icons = |rows: &[Option<Item>]| {
+                let mut glyphs = std::collections::HashSet::new();
+                for row in rows.iter().flatten() {
+                    assert!(row.glyph != NONE && glyphs.insert(row.glyph), "Missing or repeated icon for {}", row.label);
+                }
+            };
+            check_icons(&full);
             assert!(full.iter().flatten().all(|i| matches!(&i.act, Act::WindowsTool(_) | Act::Url(_) | Act::ShowDesktop | Act::BarLock(..) | Act::Tree(Menu::EditBar(_)))));
             assert!(full.iter().flatten().any(|i| matches!(&i.act, Act::Url(u) if u == "ms-settings:powersleep")));
             ctx.h = 350.;
             let mut compact = Vec::new();
             for menu in [Menu::SystemTools, Menu::WindowsTools, Menu::Management] {
                 let rows = layout_rows(&st, ctx, &menu);
+                check_icons(&rows);
                 let height: f32 = rows.iter().map(|r| if r.is_some() { row_height(&st, ctx, &rows) } else { GAP }).sum();
                 assert!(height <= ctx.h - crate::layout::strip(&st) - 25.9, "{menu:?} {height}");
                 assert_eq!(rows.iter().flatten().any(|i| matches!(i.act, Act::WindowsTool(WindowsTool::Tasks))), menu == Menu::SystemTools);

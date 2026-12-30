@@ -74,6 +74,12 @@ pub mod g {
     pub const HOME: char = '\u{E80F}';
     pub const HIDE: char = '\u{ED1A}';
     pub const WINDOW: char = '\u{E8A7}';
+    pub const LAPTOP: char = '\u{E7F8}';
+    pub const REPORT: char = '\u{E9F9}';
+    pub const DEVICES: char = '\u{E772}';
+    pub const MANAGE: char = '\u{E912}';
+    pub const TERMINAL: char = '\u{E756}';
+    pub const TOOLS: char = '\u{E90F}';
     pub const FOCUS: char = '\u{F272}';
     pub const TODO: char = '\u{E9D5}';
     pub const STASH: char = '\u{F0E3}';

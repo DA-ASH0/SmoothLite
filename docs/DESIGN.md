@@ -8,6 +8,8 @@ Right-click Start for the three Win+X shortcut groups, followed by taskbar locki
 
 The stock Control Panel link resolves to Windows Settings. Use fixed destinations and the stock Windows PowerShell pair, with explicit elevation only for Admin. Explorer may substitute Terminal on some systems. Show Mobility Center when battery data is available. These are equivalents, not a live copy of Explorer’s menu. Keep the confirmed Restart Explorer command under the unlocked editor’s System section.
 
+Start uses distinct Segoe Fluent symbols for each visible shortcut. Keep the text labels and the administrator shield in both full and compact layouts.
+
 Quick’s context menu offers Check for updates first for keyboard continuity, then SmoothLite settings. Locked surfaces without applicable actions leave focus alone. App menus, tray owner actions and widget controls retain their own commands. Quit remains in Settings.
 
 Synthetic review on 246ee5a plus these changes covered system-tools, system-tools-edit, windows-tools and management at full or constrained height, including 150% light mode. At 800 × 350 logical pixels the grouped pages keep Task Manager and unlocking on the root. Both menu-quick states match. CPU and Memory reclaim the footer space. Retest real Windows launches, consent cancellation, focus, screen readers and mixed-DPI anchoring separately.
