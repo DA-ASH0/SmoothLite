@@ -1,6 +1,8 @@
 # How SmoothLite works
 
-## Taskbar locking and compact app menus (unreleased)
+## 0.6.7 release
+
+### Taskbar locking and compact app menus
 
 Only the Start button’s context menu offers Unlock taskbar. Left-click still opens Start. With Start open on an empty search and no selected item, Shift+F10 or the Menu key invokes the same button on that display. Focused items retain their own commands. The action handler checks the originating menu. Settings points to Start while locked and offers Lock taskbar while editing. The session lock in Start and Quick controls still locks Windows.
 
@@ -8,7 +10,7 @@ Review on e1c52ae plus these changes compared system-tools and system-tools-edit
 
 The menu keeps a per-request index of duplicate ordinals and editable documents. Opening a page builds only the visible actions. New results, pin changes and history visibility invalidate the index. Closing the menu drops it. Steam tasks require a successful, empty AppsFolder argument read in addition to the client and protocol checks below.
 
-## App menus (unreleased)
+### App menus
 
 This supersedes the app menu and general Recent notes for 0.6.6 below. With history enabled, request both complete [Windows document lists](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-iapplicationdocumentlists-getlist) on the worker. Merge Recent before Frequent and retain both labels on matches. SmoothLite pins stay first and keep their own marker. Windows pin state, custom categories and task lists remain unavailable.
 
@@ -20,7 +22,7 @@ The first sample review on 3933440 plus these changes found matching glyphs for 
 
 Verify live icons, Steam navigation, real Windows lists, default handlers, keyboard and screen reader return, late results, monitor edges, mixed DPI and reduced motion separately. Sample renders and model tests do not establish desktop behavior.
 
-## Sound first and manual update access (unreleased)
+### Sound first and manual update access
 
 The default 384-unit Quick panel puts output, mixer, mute and master volume together. The old default device sequence [0, 1, 2, 3] becomes [2, 0, 1, 3] on load. The old format cannot distinguish a deliberate return to that exact default. Other orders and hidden devices carry over. New edits set custom_device_order so a later network-first choice survives reload. Hiding Sound leaves volume and mixer available. Display brightness still depends on the active monitor and the existing preference.
 

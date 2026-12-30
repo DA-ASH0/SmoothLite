@@ -2,9 +2,9 @@
 
 A Windows 11 taskbar built on [Smooth 0.6.0](https://github.com/fursonek/smooth). This independent fork keeps Smooth's original glass panels and adds a desktop layout editor, compact Start menu and a separate monthly calendar.
 
-## Update from 0.6.3 through 0.6.5
+## Update from 0.6.3 through 0.6.6
 
-In 0.6.5 open **Settings → System → About and updates**. In earlier versions open **Settings → About**. Choose **Check for updates**, then **Update and restart** when ready. The update backs up the config and checks the downloaded program against the release metadata. This Windows x64 build is unsigned.
+In 0.6.5 and 0.6.6 open **Settings → System → About and updates**. In earlier versions open **Settings → About**. Choose **Check for updates**, then **Update and restart** when ready. The update backs up the config and checks the downloaded program against the release metadata. This Windows x64 build is unsigned.
 
 ## Install
 
@@ -12,29 +12,29 @@ Download the ZIP from [Releases](https://github.com/DA-ASH0/SmoothLite/releases)
 
 The installer targets `%USERPROFILE%/Tools/Apps/SmoothLite` and backs up configuration files in `%LOCALAPPDATA%/SmoothLite`. The app hides the Explorer taskbar while replacement is active. To switch back, turn off **General → Replace the taskbar** or quit Smooth Lite. If needed, run `Restore-Windows-Taskbar.cmd` after quitting.
 
-## Quick controls in source (unreleased)
+## Quick controls in 0.6.7
 
-Click network or volume, or press **Win+A** when enabled. The default panel starts with output, volume and the mixer. Click a radio icon to switch Wi-Fi or Bluetooth on or off. Click its name to browse devices or networks. **Shortcuts** opens the configurable tools.
+Click network or volume, or press **Win+A** when enabled. The default panel starts with output, volume and the mixer. Click a radio icon to switch Wi-Fi or Bluetooth on or off. Click its name to browse devices or networks. **Shortcuts** opens the configurable tools. The mixer shows up to eight sessions at once and scrolls for more. The old default network-first order becomes sound-first, even if you previously chose that exact order. Other custom orders carry over. You can select network first again after updating.
 
 Right-click network or volume and choose **Check for updates**. With Quick controls open, press **Shift+F10** or the **Menu** key, then **Down** and **Enter**. Focused tray icons keep their own menus. You can also use Tab and Enter to open **Shortcuts** and activate **Check for updates**. Download and restart require a separate choice.
 
-## App menus in source (unreleased)
+## App menus in 0.6.7
 
 Right-click an app in Start or on the dock. **Files and pins** pages through supported documents from the full Windows Recent and Frequent lists. Only files pinned in SmoothLite get the pin icon. The general Start Recent list now filters shortcuts to supported local documents. A matching Steam client offers **Library**, **Store** and **Settings**. These shortcuts are provided by SmoothLite. Windows custom categories, native pin state and other apps’ private tasks remain unavailable.
 
-## What changed in 0.6.6
+## Earlier changes in 0.6.6
 
 - Start now opens from the split dock. Adjust both under **Appearance → Dock and Start**. Saved size, magnification and glass settings override the new defaults.
 - Right-click an app in Start or on the dock to browse its files. With recent files enabled, supported apps can show recent and frequent documents. Pin up to four local files per app in SmoothLite. Windows pins may appear without a pin marker or be missing. Native custom categories and app-specific Jump List commands remain unavailable.
 - Supported direct HTTPS workbook links on SharePoint and OneDrive open through an Excel **View only** request. Your handler and account determine access. Sharing links with queries, ambiguous targets and extra switches are skipped. Cloud files cannot be pinned in SmoothLite.
-- The general Start Recent list still opens existing shortcut targets, including executables. Only open items you trust. The per-app file checks apply separately.
+- In 0.6.6, general Start Recent could include executable targets. Version 0.6.7 restricts that list to supported local documents.
 - System panels show more detail. You can group metrics in a shared strip and retry failed update checks.
 
 Verification covered automated tests and sample renders. Live Windows desktop, Excel, screen reader and upgrade behaviour remain untested for this release.
 
 ## Taskbar editing
 
-New profiles start locked. Existing profiles keep their saved lock choice. Right-click **Start** on the taskbar and choose **Unlock taskbar**. With the keyboard, open Start with Win, leave the search box empty and press Shift+F10 or the Menu key. The Start panel’s padlock locks your Windows session. Select one category at a time. Use the back arrow, Left or Escape to go up a level.
+New profiles start locked. Existing profiles keep their saved lock choice. Right-click **Start** on the taskbar and choose **Unlock taskbar**. With the keyboard, open Start with Win, leave the search box empty with no item selected and press Shift+F10 or the Menu key. The Start panel’s padlock locks your Windows session. Select one category at a time. Use the back arrow, Left or Escape to go up a level.
 
 - **Appearance** changes colours, glass, spacing, widget layout and animation.
 - **Functionality** controls placement, auto-hide, app behaviour, Start and shortcuts.
@@ -43,12 +43,12 @@ New profiles start locked. Existing profiles keep their saved lock choice. Right
 
 Drag widgets while unlocked. A right-click edit takes effect immediately. **Undo last edit** steps back through up to 16 recent widget layout and style changes in this session. It does not undo pinning or changes made in full Settings. Choose **Lock taskbar** when finished to clear this history and prevent accidental drags. Your lock choice is saved.
 
-Full Settings remains available while locked. Select a group in the sidebar to reveal its pages. The button at the bottom switches the taskbar lock.
+Full Settings remains available while locked. Select a group in the sidebar to reveal its pages. While locked, Settings directs you to the Start button to unlock the taskbar. While editing, you can lock it again from Settings.
 
 ## Using the bar
 
 - Click the clock for a month with appointments, independent of the media pill.
-- Click network or sound to open Quick controls. Expand the volume mixer to use the available height.
+- Click network or sound to open Quick controls. Select the volume mixer to adjust individual apps.
 - Right-click Start for Task Manager, Control Panel, other Windows tools, power and updates. While unlocked, right-click an app for pinning and icon controls.
 - The tray arrow counts distinct owner processes among overflow icons, not every background process. Click it for a five-column grid. While unlocked, Shift + right-click an icon to pin or unpin it. The upgrade moves automatic pins to the flyout when the previous limit was Max. Explicit pins stay. Use **Features > System tray** to restore automatic pinning.
 - **Manage tray icons** lists registered third-party icons including hidden or missing images. **Refresh icons** asks running apps to register again. On opening or refreshing this view, a local check for process names starting with iCloud helps distinguish a running helper from an icon. No process list is saved. Some apps never publish a tray icon.
