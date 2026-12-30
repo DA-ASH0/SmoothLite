@@ -1155,7 +1155,7 @@ mod editor_tests {
         assert_eq!(last.glyph, QUESTION);
         assert!(matches!(last.act, Act::None));
         assert!(crate::views::title(&st, &What::Menu(files.clone())).contains("loading files"));
-        let cloud = Destination::cloud("https://sample.sharepoint.com/Demo/Plan.xlsx").unwrap();
+        let cloud = Destination::cloud("https://sample.sharepoint.com/Demo/Plan.xlsx").unwrap().from_list(Origin::Both);
         assert!(!st.accept_files(4, vec![], false));
         assert!(st.accept_files(5, vec![], true));
         let empty = items(&st, 1, &files);
@@ -1171,6 +1171,13 @@ mod editor_tests {
         assert!(items(&st, 1, &files).iter().flatten().any(|i| matches!(&i.act, Act::Tree(m) if m == &files)));
         st.defer_destinations = false;
         assert_eq!(labels(&st, &root)[0], "View only · Plan.xlsx");
+        let refreshed = items(&st, 1, &files);
+        let mut docs = refreshed.iter().flatten().filter_map(|row| match &row.act {
+            Act::OpenDocument(doc) => Some(doc),
+            _ => None,
+        });
+        assert!(docs.next().is_some_and(|doc| doc.origin() == Origin::Both && doc.local_path().is_none()));
+        assert!(docs.next().is_none());
         assert!(!items(&st, 1, &files).iter().flatten().any(|i| matches!(i.act, Act::Tree(Menu::ManageFiles(..)))));
         st.cfg.search.recent = false;
         st.loading_files = true;

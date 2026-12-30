@@ -82,17 +82,13 @@ pub fn installed() -> Vec<App> {
                     a.place = get(&PACKAGE_PLACE);
                     a.remove = removable(get(&PACKAGE_NAME));
                 }
-                // The general property helper folds failures into "". Here a null
-                // result or invalid UTF-16 must never authorize Steam tasks.
-                let arguments = i.as_ref().and_then(|item| {
-                    let p = item.GetString(&PKEY_Link_Arguments).ok()?;
-                    if p.is_null() { return None; }
-                    let value = p.to_string().ok();
-                    CoTaskMemFree(Some(p.0 as _));
-                    value
-                });
-                let args = arguments.as_ref().is_some_and(|s| !s.is_empty());
-                a.steam_client = is_steam_entry(&a, client.as_deref(), arguments.as_deref());
+                let args = if client.as_ref().is_some_and(|exe| exe.eq_ignore_ascii_case(&a.target)) {
+                    let arguments = i.as_ref().and_then(|item| link_arguments(item.GetProperty(&PKEY_Link_Arguments)));
+                    a.steam_client = is_steam_entry(&a, client.as_deref(), arguments.as_deref());
+                    arguments.as_ref().is_some_and(|s| !s.is_empty())
+                } else {
+                    !get(&PKEY_Link_Arguments).is_empty()
+                };
                 out.push((a, args));
             }
             Ok(out)
@@ -193,15 +189,48 @@ pub fn uninstall(r: &Remove) -> std::result::Result<bool, String> {
 #[derive(Clone, Copy)]
 pub enum SteamTask { Library, Store, Settings }
 
+// AppsFolder can report a missing string for an argument-free shortcut.
+// Only a successful typed read distinguishes VT_EMPTY from a property error.
+fn link_arguments(value: Result<StructuredStorage::PROPVARIANT>) -> Option<String> {
+    use windows::Win32::System::Variant::{VT_EMPTY, VT_LPWSTR};
+    let value = value.ok()?;
+    unsafe {
+        let field = &value.Anonymous.Anonymous;
+        match field.vt {
+            VT_EMPTY => Some(String::new()),
+            VT_LPWSTR if !field.Anonymous.pwszVal.is_null() => field.Anonymous.pwszVal.to_string().ok(),
+            _ => None,
+        }
+    }
+}
+
 fn is_steam_entry(app: &App, client: Option<&str>, arguments: Option<&str>) -> bool {
-    arguments == Some("") && !app.id.starts_with("steam:") && client.is_some_and(|exe| exe.eq_ignore_ascii_case(&app.target))
+    arguments == Some("")
+        && !app.id.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("steam:"))
+        && client.is_some_and(|exe| exe.eq_ignore_ascii_case(&app.target))
 }
 
 #[test]
 fn steam_entry_needs_a_successful_empty_argument_read() {
     let mut app = App { id: "Client".into(), target: r"C:\Demo\steam.exe".into(), ..Default::default() };
     let exe = Some(r"C:\Demo\Steam.exe");
-    assert!(is_steam_entry(&app, exe, Some("")));
+    let detected = |value| is_steam_entry(&app, exe, link_arguments(value).as_deref());
+    assert!(detected(Ok(StructuredStorage::PROPVARIANT::default())));
+    assert!(!detected(Err(ERROR_NOT_FOUND.into())));
+    assert!(!detected(Ok(0u32.into())));
+    for (text, expected) in [(w!(""), true), (w!("-applaunch 42"), false), (PCWSTR::null(), false)] {
+        let mut value = StructuredStorage::PROPVARIANT::default();
+        unsafe {
+            let field = &mut *value.Anonymous.Anonymous;
+            field.vt = windows::Win32::System::Variant::VT_LPWSTR;
+            if !text.is_null() {
+                field.Anonymous.pwszVal = SHStrDupW(text).unwrap();
+            }
+        }
+        assert_eq!(detected(Ok(value)), expected);
+    }
+    assert!(!is_steam_entry(&app, None, Some("")));
+    assert!(!is_steam_entry(&app, Some(r"D:\Other\Steam.exe"), Some("")));
     assert!(!is_steam_entry(&app, exe, None));
     assert!(!is_steam_entry(&app, exe, Some(" ")));
     assert!(!is_steam_entry(&app, exe, Some("-applaunch 42")));

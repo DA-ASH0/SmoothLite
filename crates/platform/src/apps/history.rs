@@ -109,16 +109,9 @@ fn excel_link(registered: &str, target: &str, args: &str) -> Option<Destination>
 
 // No Resolve, command execution or fallback to a truncated argument buffer.
 pub(super) fn link_document(link: &IShellLinkW, registered: &str) -> Option<Destination> {
-    use windows::Win32::System::Variant::{VT_EMPTY, VT_LPWSTR};
     unsafe {
         let props: IPropertyStore = link.cast().ok()?;
-        let value = props.GetValue(&PKEY_Link_Arguments).ok()?;
-        let field = &value.Anonymous.Anonymous;
-        let args = match field.vt {
-            VT_EMPTY => String::new(),
-            VT_LPWSTR if !field.Anonymous.pwszVal.is_null() => field.Anonymous.pwszVal.to_string().ok()?,
-            _ => return None,
-        };
+        let args = link_arguments(props.GetValue(&PKEY_Link_Arguments))?;
         let mut raw = vec![0u16; 32768];
         link.GetPath(&mut raw, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32).ok()?;
         let end = raw.iter().position(|v| *v == 0)?;

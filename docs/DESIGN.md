@@ -1,5 +1,13 @@
 # How SmoothLite works
 
+## 0.6.8 development
+
+### Steam shortcuts and Excel history
+
+AppsFolder can return ERROR_NOT_FOUND for the argument string of the plain Steam client. For a target matching the verified client and protocol registration, read the typed property directly. Accept only a successful VT_EMPTY or a valid empty VT_LPWSTR. Errors, unsupported types, null strings, game IDs and nonempty arguments never qualify. Keep the existing selection-time registration check.
+
+For read-only verification, pass installed app metadata through both Start and dock menu builders without dispatching actions. Compare aggregate Recent and Frequent counts with the merged Excel entries. An identical supported cloud workbook gets one View only row with both sources and no pin action. When selection is active, keep the current rows stable until navigation or Show latest files. Never record real document labels, paths or URLs.
+
 ## 0.6.7 release
 
 ### Taskbar locking and compact app menus
