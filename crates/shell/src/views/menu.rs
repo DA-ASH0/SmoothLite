@@ -239,6 +239,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                         Rc::new(|c| c.look.transition = (c.look.transition.min(3) + 1) % 4),
                     ));
                     rows.push(i(g::BRUSH, "Themes and glass", Act::Open(What::Settings(Page::Look))));
+                    rows.push(i(g::APPS, "Dock and Start", Act::Open(What::Settings(Page::Dock))));
                 }
                 Section::Functionality => {
                     use smooth_core::config::Hide;

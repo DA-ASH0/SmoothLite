@@ -31,6 +31,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Desktop => (g::SPEAKER, "Quick controls"),
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, "Themes and glass"),
+        Page::Dock => (g::APPS, "Dock and Start"),
         Page::Motion => (g::BRUSH, "Animations"),
         Page::Behaviour => (g::SETTINGS, "Taskbar behaviour"),
         Page::Widgets => (g::APPS, "Visible widgets"),
@@ -110,7 +111,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     }
     // Measure the page by laying it out without painting.
     let h = {
-        let mut l = List { ui, a: rect(0.0, 0.0, a.w - 10., 1e5), dry: true };
+        let mut l = List { ui, a: rect(0.0, 0.0, a.w - 10., 1e5), dry: true, page: p };
         rows(&mut l, p);
         1e5 - l.a.h
     };
@@ -120,10 +121,11 @@ pub fn draw(ui: &mut Ui, p: Page) {
 pub fn body(ui: &mut Ui, p: Page) {
     let mut a = ui.p.area();
     a.cut_right(10.);
-    rows(&mut List { ui, a, dry: false }, p);
+    rows(&mut List { ui, a, dry: false, page: p }, p);
 }
 
 struct List<'u, 'a, 'p> {
+    page: Page,
     ui: &'u mut Ui<'a, 'p>,
     a: Rect,
     dry: bool,
@@ -199,8 +201,21 @@ impl List<'_, '_, '_> {
     fn choose(&mut self, title: &str, sub: &str, items: &[(String, bool, Act)]) {
         let w = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
         let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
-        let Some(q) = self.row(title, sub, w) else { return };
-        let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
+        // Keep the controls in place when the description changes.
+        let r = if self.page == Page::Dock && self.a.w < 560. {
+            let card = self.a.cut_top(102.).inset(0., 3.);
+            if self.dry {
+                return;
+            }
+            self.ui.p.fill(card, ROW_RADIUS, self.ui.c.card);
+            let mut q = card.inset(ROW_PAD, 8.);
+            self.ui.text(title, q.cut_top(20.), 13.5, 400, self.ui.c.text);
+            self.ui.text(sub, q.cut_top(20.), 12., 400, self.ui.c.dim);
+            q.cut_bottom(34.)
+        } else {
+            let Some(q) = self.row(title, sub, w) else { return };
+            rect(q.right() - w, q.cy() - 17.0, w, 34.0)
+        };
         let from = self.ui.out.spots.len();
         self.ui.segments(r, items);
         // Whoever cannot see the row hears which one it is.
@@ -282,6 +297,126 @@ fn rows(l: &mut List, p: Page) {
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+        }
+        Page::Dock => {
+            let look = &cfg.look;
+            l.section("Taskbar");
+            let desc = match look.dock {
+                Dock::Split => "Keep pinned apps in their own group",
+                Dock::Balanced => "Keep all apps together in one row",
+                Dock::Quiet => "Tuck tray icons behind the arrow",
+            };
+            l.pick("App layout", desc, picks!(look.dock, look.dock; "Split dock"=>Dock::Split, "Balanced"=>Dock::Balanced, "Quiet"=>Dock::Quiet));
+            let compact = look.compact_bar;
+            let size = cfg.bar.icon_size;
+            let size_hint = if (compact && size == 24.) || (!compact && size == 30.) { "Choose how much space icons have".to_string() } else { format!("Custom · {} px icons", size as u32) };
+            l.pick(
+                "Taskbar size",
+                &size_hint,
+                &[
+                    (
+                        "Comfortable",
+                        !compact && size == 30.,
+                        Rc::new(|c| {
+                            c.look.compact_bar = false;
+                            c.bar.icon_size = 30.;
+                        }),
+                    ),
+                    (
+                        "Compact",
+                        compact && size == 24.,
+                        Rc::new(|c| {
+                            c.look.compact_bar = true;
+                            c.bar.icon_size = 24.;
+                        }),
+                    ),
+                ],
+            );
+            let hover = if cfg.bar.magnify {
+                "Make nearby icons bigger"
+            } else if look.lift_icons {
+                "Raise the icon a little"
+            } else {
+                "Keep icons in place"
+            };
+            l.pick(
+                "When pointing at an app",
+                hover,
+                &[
+                    (
+                        "Still",
+                        !cfg.bar.magnify && !look.lift_icons,
+                        Rc::new(|c| {
+                            c.bar.magnify = false;
+                            c.look.lift_icons = false;
+                        }),
+                    ),
+                    (
+                        "Lift",
+                        !cfg.bar.magnify && look.lift_icons,
+                        Rc::new(|c| {
+                            c.bar.magnify = false;
+                            c.look.lift_icons = true;
+                        }),
+                    ),
+                    ("Enlarge", cfg.bar.magnify, Rc::new(|c| c.bar.magnify = true)),
+                ],
+            );
+            l.pick("App indicators", "Show which apps are open or active", picks!(look.corner_badges, look.corner_badges; "Dots and bars"=>false, "Corner badges"=>true));
+            let solid = look.glass == Glass::Solid;
+            let tinted = !solid && look.tint < 0.55;
+            let glass = if solid {
+                "Hide the background for contrast"
+            } else if tinted {
+                "Let more background colour through"
+            } else {
+                "Blur what is behind the bar"
+            };
+            l.pick(
+                "Glass",
+                glass,
+                &[
+                    (
+                        "Tinted",
+                        tinted,
+                        Rc::new(|c| {
+                            c.look.glass = Glass::Live;
+                            c.look.tint = 0.42;
+                        }),
+                    ),
+                    (
+                        "Frosted",
+                        !solid && !tinted,
+                        Rc::new(|c| {
+                            c.look.glass = Glass::Live;
+                            c.look.tint = 0.78;
+                        }),
+                    ),
+                    ("Solid", solid, Rc::new(|c| c.look.glass = Glass::Solid)),
+                ],
+            );
+            l.section("Start menu");
+            let join = match look.start_join {
+                StartJoin::Full => "Join the entire shortcut group",
+                StartJoin::Petals => "Join just the Start button",
+                StartJoin::Swept => "Curve out from the Start button",
+            };
+            l.pick("Connect to the dock", join, picks!(look.start_join, look.start_join; "Full pill"=>StartJoin::Full, "Petals bridge"=>StartJoin::Petals, "Swept edge"=>StartJoin::Swept));
+            let motion = match look.start_effect {
+                StartEffect::Grow => "Grow out of the Start button",
+                StartEffect::Slide => "Slide in from the taskbar",
+                StartEffect::Fade => "Fade into view without moving",
+                StartEffect::Instant => "Open and close without animation",
+            };
+            l.pick(
+                "Opening and closing",
+                motion,
+                picks!(look.start_effect, look.start_effect; "Grow"=>StartEffect::Grow, "Slide"=>StartEffect::Slide, "Fade"=>StartEffect::Fade, "Instant"=>StartEffect::Instant),
+            );
+            if !st.look.animations {
+                l.note("Windows has turned off animations. Start will appear immediately.");
+            }
+            l.note("To fine-tune the icon size, open Functionality and choose Taskbar behaviour.");
         }
         Page::Look => {
             l.section("Appearance");
@@ -386,7 +521,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Bar => {
             l.section("Layout editor");
-            l.pick("System widgets", "When locked", picks!(cfg.look.shared_strip,look.shared_strip;"Separate pills"=>false,"Shared strip"=>true));
+            l.pick("System widgets", "Group or separate when locked", picks!(cfg.look.shared_strip,look.shared_strip;"Separate pills"=>false,"Shared strip"=>true));
             l.note(if cfg.bar.locked {
                 "Direct editing is locked. Use these controls or unlock the taskbar to drag widgets."
             } else {
@@ -497,7 +632,7 @@ fn rows(l: &mut List, p: Page) {
                 let color = l.ui.c.text;
                 l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
             }
-            l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
+            l.button("Icon movement", "Choose Still, Lift or Enlarge", "Dock and Start", Act::Open(What::Settings(Page::Dock)));
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();
@@ -869,19 +1004,32 @@ fn preview(ui: &mut Ui, a: Rect) {
         };
         let tint = if f.opacity == 0 { look.tint } else { f.opacity as f32 / 100. };
         let fill = base.mix(col, if f.color == 0 { 0.05 + 0.14 * tint } else { 0.32 }).mix(bg, 1. - (1. - k) * tint);
-        ui.p.fill(r, rad, fill.mix(c.text, 0.10 * f.border.min(3) as f32));
-        ui.p.fill(r.inset(1., 1.), (rad - 1.).max(0.), fill);
+        let surface = |q: Rect| {
+            ui.p.fill(q, rad, fill.mix(c.text, 0.10 * f.border.min(3) as f32));
+            ui.p.fill(q.inset(1., 1.), (rad - 1.).max(0.), fill);
+        };
+        let split = *piece == Island::Apps && look.dock == Dock::Split && r.w > 44.;
+        if split {
+            surface(rect(r.x, r.y, r.w * 0.38, r.h));
+            surface(rect(r.x + r.w * 0.38 + 4., r.y, r.w * 0.62 - 4., r.h));
+        } else {
+            surface(r);
+        }
         if *t == "Apps" {
             let d = (cfg.bar.icon_size * 0.57).min(step / 4.5) * z;
             for j in -1..=1 {
                 let b = if j == 0 && cfg.bar.magnify { d * 1.22 } else { d };
-                ui.p.fill(rect(r.cx() + (j as f32) * (d + 4.) - b / 2., y - b / 2., b, b), b * 0.27, [c.accent, c.text, c.accent][(j + 1) as usize].mix(bg, k));
+                let mid = if split { r.x + r.w * [0.19, 0.56, 0.80][(j + 1) as usize] } else { r.cx() + (j as f32) * (d + 4.) };
+                let lift = if j == 0 && look.lift_icons && !cfg.bar.magnify && st.look.animations { 2. } else { 0. };
+                ui.p.fill(rect(mid - b / 2., y - b / 2. - lift, b, b), b * 0.27, [c.accent, c.text, c.accent][(j + 1) as usize].mix(bg, k));
             }
         } else {
             let text = if *t == "12:45" && cfg.general.clock == Clock::H12 {
                 "12:45 PM".into()
             } else if *t == "Tray" {
-                if look.tray_limit >= 8 {
+                if look.dock == Dock::Quiet {
+                    "^ 8".to_string()
+                } else if look.tray_limit >= 8 {
                     "Pins".to_string()
                 } else {
                     format!("^ {}", 8 - look.tray_limit)

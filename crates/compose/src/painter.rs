@@ -277,6 +277,24 @@ impl<'a> Painter<'a> {
             Some(g)
         }
     }
+    /// Smoothly join two horizontal edges. Reversing their heights mirrors the shape.
+    pub fn bridge(&self, panel: (f32, f32, f32), foot: (f32, f32, f32), bend: f32, color: Color) {
+        let (l, r, y) = panel;
+        let (a, b, end) = foot;
+        let mid = y + (end - y) * bend;
+        let g = self.path(|s| unsafe {
+            s.BeginFigure(v2(l, y), D2D1_FIGURE_BEGIN_FILLED);
+            s.AddLine(v2(r, y));
+            s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(b, y), point2: v2(b, mid), point3: v2(b, end) });
+            s.AddLine(v2(a, end));
+            s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(a, mid), point2: v2(a, y), point3: v2(l, y) });
+            s.EndFigure(D2D1_FIGURE_END_CLOSED);
+        });
+        if let (Some(g), Some(brush)) = (g, self.brush(color)) {
+            unsafe { self.dc.FillGeometry(&g, &brush, None) }
+        }
+    }
+
     /// An arc from twelve o'clock, clockwise; `from` and `to` in 0..=1.
     #[allow(clippy::too_many_arguments)]
     pub fn arc(&self, x: f32, y: f32, radius: f32, width: f32, from: f32, to: f32, col: Color) {

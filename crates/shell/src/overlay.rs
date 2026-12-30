@@ -9,7 +9,7 @@ use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{Edge, Island, StartEffect};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -397,6 +397,9 @@ impl Overlay {
                 }
             }
         }
+        if let Some((_, apps)) = self.bar.iter_mut().find(|b| b.0 == Island::Apps) {
+            apps.dock(&cx, &self.style, size)?;
+        }
         for (i, s) in old {
             s.glass.pop_out(motion.popover())?;
             let c = self.carriers.iter().position(|c| c.0 == i).map(|k| self.carriers.remove(k).1);
@@ -424,6 +427,15 @@ impl Overlay {
             }
         };
         let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
+        let effect = st.cfg.look.start_effect;
+        let slide = if bottom { 16. } else { -16. } * self.scale;
+        let delay = self.reveal_at.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now()));
+        let mut start_at = None;
+        if let Some((_, apps)) = self.bar.iter_mut().find(|b| b.0 == Island::Apps) {
+            let menu = panel.as_ref().filter(|p| p.what == What::Start).map(rect_of);
+            apps.page.tab(&cx, apps.rect, menu, delay)?;
+            start_at = Some((apps.rect.x + 5. + views::bar::slot(st) / 2., apps.rect.cy()));
+        }
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
@@ -431,6 +443,12 @@ impl Overlay {
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
+                    if (s.what == What::Start) != (p.what == What::Start) {
+                        s.glass.outline(p.what != What::Start)?;
+                        s.glass.style(&self.style, &crate::surface::finish(st, &p.what))?;
+                        let a = if p.what == What::Start { edge } else { anchor };
+                        s.glass.set_anchor(a.0, a.1)?;
+                    }
                     s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {
@@ -439,7 +457,7 @@ impl Overlay {
                     let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
                     self.panels.Children()?.InsertAtTop(&s.glass.root)?;
                     let at = match &p.what {
-                        What::Start => p.from.center_point(),
+                        What::Start => start_at.unwrap_or_else(|| p.from.center_point()),
                         What::Menu(_) => (p.from.x, p.from.y),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
@@ -448,7 +466,16 @@ impl Overlay {
                     let wait = if in_the_middle(&p.what) && p.what != What::Start { Duration::ZERO } else { self.reveal_at.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now())) };
                     let origin = (at.0 * self.scale, at.1 * self.scale);
                     if p.what == What::Start {
-                        s.glass.grow_from(origin, motion.start_open(), wait, 0.12)?;
+                        s.glass.outline(false)?;
+                        let time = if effect == StartEffect::Instant { Duration::ZERO } else { motion.start_open() };
+                        if effect == StartEffect::Grow {
+                            s.glass.open_tab(origin, time, delay)?;
+                        } else {
+                            s.glass.grow_from(origin, time, delay, 1.)?;
+                        }
+                        if effect == StartEffect::Slide {
+                            smooth_compose::glass::slide_y(&s.glass.root, slide, true, time, delay)?;
+                        }
                     } else {
                         s.glass.pop_after(origin, time, wait)?;
                     }
@@ -457,7 +484,15 @@ impl Overlay {
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
                     if s.what == What::Start {
-                        s.glass.shrink_to(motion.start_close(), 0.12)?;
+                        let time = if effect == StartEffect::Instant { Duration::ZERO } else { motion.start_close() };
+                        if effect == StartEffect::Slide {
+                            smooth_compose::glass::slide_y(&s.glass.root, slide, false, time, Duration::ZERO)?;
+                        }
+                        if effect == StartEffect::Grow {
+                            s.glass.close_tab(time)?;
+                        } else {
+                            s.glass.shrink_to(time, 1.)?;
+                        }
                     } else {
                         s.glass.pop_out(motion.popover().mul_f32(0.8))?;
                     }
@@ -614,14 +649,17 @@ impl Overlay {
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
             v.push((0, y, self.m.w, y + strip, 0));
         }
-        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(st, b.0, b.1.rect)).collect();
-        for r in resting {
-            let r = px(r, k);
-            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
-        }
         for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
-            let r = px(s.rect, k);
-            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (crate::surface::corners(st, &s.what, s.rect.h) * k) as i32));
+            // The gap between pills must pass clicks through to the window underneath.
+            let halves = if s.what == What::Island(Island::Apps) { views::bar::halves(st, self.ctx, s.rect) } else { None };
+            for &part in halves.as_ref().map_or(std::slice::from_ref(&s.rect), |v| v.as_slice()) {
+                if let What::Island(i) = s.what {
+                    let r = px(self.to_the_edge(st, i, part), k);
+                    v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
+                }
+                let r = px(part, k);
+                v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (crate::surface::corners(st, &s.what, part.h) * k) as i32));
+            }
         }
         if v != self.region {
             let bounds = smooth_core::layout::input_bounds(&v, self.m.w, self.m.h);

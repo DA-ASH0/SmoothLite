@@ -110,7 +110,7 @@ impl Section {
     pub fn pages(self) -> &'static [Page] {
         use Page::*;
         match self {
-            Self::Appearance => &[Look, Bar, Motion],
+            Self::Appearance => &[Look, Dock, Bar, Motion],
             Self::Functionality => &[Behaviour, Search, Keys],
             Self::Features => &[Widgets, Tray, Desktop, Home, Alerts, Ai, Feeds],
             Self::System => &[General, Privacy, About],
@@ -119,6 +119,7 @@ impl Section {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    Dock,
     Motion,
     Behaviour,
     Widgets,
@@ -140,7 +141,8 @@ impl Page {
     pub fn section(self) -> Section {
         Section::ALL.into_iter().find(|g| g.pages().contains(&self)).expect("settings page has a category")
     }
-    pub const ALL: [Page; 16] = [
+    pub const ALL: [Page; 17] = [
+        Page::Dock,
         Page::Motion,
         Page::Behaviour,
         Page::Widgets,
@@ -707,10 +709,13 @@ impl State {
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
-        if !self.own_only(monitor) {
-            return self.tasks.clone();
+        let mut tasks =
+            if self.own_only(monitor) { smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor)) } else { self.tasks.clone() };
+        // The overflow list and Win+number must use the same order as the dock.
+        if self.cfg.look.dock == smooth_core::config::Dock::Split {
+            tasks.sort_by_key(|task| !task.pinned);
         }
-        smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
+        tasks
     }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {

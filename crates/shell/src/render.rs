@@ -51,6 +51,29 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         st.cfg.look.start_mark = val("mark").and_then(|v| v.parse().ok()).unwrap_or_default();
         st.cfg.look.shared_strip = has("strip");
+        use smooth_core::config::{Dock, Edge, StartJoin};
+        if has("small-bar") {
+            st.cfg.look.compact_bar = true;
+            st.cfg.bar.icon_size = 24.;
+        }
+        if has("top") {
+            st.cfg.bar.edge = Edge::Top;
+        }
+        st.cfg.look.corner_badges = has("badges");
+        st.cfg.look.dock = if has("quiet") {
+            Dock::Quiet
+        } else if has("balanced") {
+            Dock::Balanced
+        } else {
+            Dock::Split
+        };
+        st.cfg.look.start_join = if has("petals") {
+            StartJoin::Petals
+        } else if has("swept") {
+            StartJoin::Swept
+        } else {
+            StartJoin::Full
+        };
         st.cfg.look.actions_first = has("actions");
         if has("empty-stats") {
             st.stats = Default::default();
@@ -100,11 +123,46 @@ pub fn run(args: &[String]) -> Result<()> {
             }
             os::image::save_png(std::path::Path::new(&out), &Pixels { w, h, bgra: px })?;
         }
+        if name == "start-dock" && has("verify-dock") {
+            verify_dock(&gfx, &st, scale, has("compact"))?;
+        }
         for s in gfx.shared.cut() {
             eprintln!("does not fit: {s}");
         }
         Ok(())
     }
+}
+
+/// Exercise the real composition tree with no window, input hooks or desktop target.
+fn verify_dock(gfx: &Rc<Gfx>, st: &State, scale: f32, compact: bool) -> Result<()> {
+    use crate::surface::{Cx, Place, Surface};
+    use smooth_compose::{parts::Lens, Backdrop, GlassStyle};
+    let (w, h) = if compact { (800., 450.) } else { (1366., 768.) };
+    let mut ctx = Ctx { apps: 0, monitor: 1, w, h };
+    let dock = layout::islands(st, &gfx.shared, &mut ctx, None).into_iter().find(|p| p.0 == Island::Apps).unwrap().1;
+    let menu = layout::start(st, ctx, dock, views::size(st, &gfx.shared, ctx, &What::Start));
+    let style = GlassStyle::new(gfx, Backdrop::Solid, scale, 0.4)?;
+    let lens = Lens::new(gfx)?;
+    let size = (w * scale, h * scale);
+    let edge = (0.5, if st.cfg.bar.edge == smooth_core::config::Edge::Bottom { 1. } else { 0. });
+    for reduced in [false, true] {
+        let motion = smooth_motion::Motion { reduced, ..Default::default() };
+        let cx = Cx { gfx, st, motion, ctx, scale, lens: &lens };
+        let what = What::Island(Island::Apps);
+        let mut bar = Surface::new(&cx, &style, size, &what, dock, edge)?;
+        bar.dock(&cx, &style, size)?;
+        bar.page.hover(&cx, Some(Place::Chrome(1)))?;
+        bar.page.focus(&cx, &what, Some(Place::Chrome(0)))?;
+        let panel = Surface::new(&cx, &style, size, &What::Start, menu, edge)?;
+        let origin = views::dock::Join::new(st, ctx, dock, menu).pivot;
+        panel.glass.outline(false)?;
+        panel.glass.open_tab((origin.0 * scale, origin.1 * scale), motion.start_open(), Duration::ZERO)?;
+        bar.page.tab(&cx, dock, Some(menu), Duration::ZERO)?;
+        bar.page.tab(&cx, dock, None, Duration::ZERO)?;
+        panel.glass.close_tab(motion.start_close())?;
+        bar.redo(&cx, &style)?;
+    }
+    Ok(())
 }
 
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
@@ -561,8 +619,10 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, compact: bool) ->
     let dock = matches!(list, [What::Start, What::Island(Island::Apps)]);
     let (w, h) = match list.first() {
         _ if dock => {
-            ctx.w = 1366.;
-            ctx.h = 768.;
+            if !compact {
+                ctx.w = 1366.;
+                ctx.h = 768.;
+            }
             (ctx.w, ctx.h)
         }
         None => (1920.0, 130.0),
@@ -580,15 +640,29 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, compact: bool) ->
         match list.first() {
             _ if list.is_empty() || dock => {
                 let all = layout::islands(st, sh, &mut ctx, None);
+                let start = dock.then(|| layout::start(st, ctx, rect(0., 0., 0., 0.), views::size(st, sh, ctx, &What::Start)));
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                    if i == Island::Apps {
+                        let pal = crate::surface::finish(st, &what);
+                        let halves = views::bar::halves(st, ctx, r);
+                        for a in halves.as_ref().map_or(std::slice::from_ref(&r), |v| v.as_slice()) {
+                            let radius = crate::surface::corners(st, &what, a.h);
+                            p.fill_gradient(*a, radius, &[(0., pal.tint.0), (1., pal.tint.1)], false);
+                            p.stroke(*a, radius, 1., pal.rim);
+                        }
+                        if let Some(menu) = start {
+                            views::dock::Join::new(st, ctx, r, menu).paint(p);
+                        }
+                    } else {
+                        glass(p, st, r, views::radius(&what, r.h));
+                    }
                     view(p, st, ctx, &what, r);
                 }
-                if dock {
-                    let r = layout::start(st, ctx, rect(0., 0., 0., 0.), views::size(st, sh, ctx, &What::Start));
-                    glass(p, st, r, views::radius(&What::Start, r.h));
+                if let Some(r) = start {
+                    let pal = crate::surface::finish(st, &What::Start);
+                    p.fill_gradient(r, views::radius(&What::Start, r.h), &[(0., pal.tint.0), (1., pal.tint.1)], false);
                     view(p, st, ctx, &What::Start, r);
                 }
             }

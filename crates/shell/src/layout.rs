@@ -12,7 +12,7 @@ use std::cmp::Ordering;
 pub const GAP: f32 = 8.0;
 pub const MARGIN: f32 = 8.0;
 /// The strip kept free for the bar.
-pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
+pub const STRIP: f32 = bar::H + MARGIN * 2.0 - 4.0;
 
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
@@ -32,11 +32,18 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // The apps take what the others leave.
-    let n = st.tasks_on(ctx.monitor).len();
+    let tasks = st.tasks_on(ctx.monitor);
+    let n = tasks.len();
+    let step = bar::slot(st);
+    let split = st.cfg.look.dock == smooth_core::config::Dock::Split;
+    let windows = tasks.iter().any(|task| !task.pinned);
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + gap).sum();
-        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others);
-        ctx.apps = fit_apps(n, bar::SLOT, least, room);
+        let (least, room) = (10.0 + step, ctx.w - MARGIN * 2.0 - others);
+        ctx.apps = fit_apps(n, step, least, room);
+        if split && (windows || ctx.apps < n) {
+            ctx.apps = fit_apps(n, step, least + 10. + bar::SPLIT_GAP, room);
+        }
         if ctx.apps >= n.min(4) && room >= least {
             break;
         }
@@ -89,13 +96,14 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     // Like everything next to a panel, it leaves when there is no room for both.
     placed.extend(corner.filter(|c| placed.last().is_none_or(|p| p.x + p.w + gap <= c.x)));
     let bottom = st.cfg.bar.edge == Edge::Bottom;
-    let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
+    let depth = bar::PILL_H.max(bar::height(st));
+    let line = if bottom { ctx.h - MARGIN - depth / 2.0 } else { MARGIN + depth / 2.0 };
     let place = |p: Placed<Island>| {
-        let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
+        let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::height(st) };
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill => bar::pill_height(st),
-            _ => bar::H,
+            _ => rest,
         };
         // Panels grow away from the edge.
         (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
@@ -115,7 +123,7 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     } else {
         0.
     };
-    let inset = (MARGIN + bar::pill_height(st).max(bar::H)).max(if button_depth < ctx.h * 0.25 { button_depth } else { 0. }) + gap;
+    let inset = (MARGIN + bar::pill_height(st).max(bar::height(st))).max(if button_depth < ctx.h * 0.25 { button_depth } else { 0. }) + gap;
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
     let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
@@ -133,7 +141,7 @@ pub fn start(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
-    let bottom = ctx.h - MARGIN - bar::PILL_H;
+    let bottom = ctx.h - MARGIN - bar::PILL_H.max(bar::height(st));
     let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
@@ -161,6 +169,56 @@ mod tests {
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
     }
+    #[test]
+    fn split_dock_keeps_pins_stable_and_joins_the_correct_display() {
+        use smooth_core::{
+            config::{Dock, StartJoin},
+            tasks::Task,
+        };
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1366., 768.);
+        st.cfg.bar.order = vec![Island::Apps];
+        st.tasks = (0..12).map(|id| Task { id: id.to_string(), pinned: id % 4 == 1, windows: vec![id + 1] }).collect();
+        st.tasks[1].windows.clear();
+        let ids = |st: &State| st.tasks_on(ctx.monitor).into_iter().map(|t| t.id).collect::<Vec<_>>();
+        let before = ids(&st);
+        assert_eq!(&before[..3], ["1", "5", "9"]);
+        st.tasks[1].windows.push(42);
+        assert_eq!(ids(&st), before);
+        assert_eq!(before.len(), st.tasks.len());
+        for width in [380., 800., 1366., 1920.] {
+            ctx.w = width;
+            for compact in [true, false] {
+                st.cfg.look.compact_bar = compact;
+                for edge in [Edge::Bottom, Edge::Top] {
+                    st.cfg.bar.edge = edge;
+                    let bar = islands(&st, &sh, &mut ctx, None)[0].1;
+                    let [pins, apps] = bar::halves(&st, ctx, bar).unwrap();
+                    assert_eq!(pins.right() + bar::SPLIT_GAP, apps.x);
+                    assert_eq!(apps.right(), bar.right());
+                    assert_eq!(pins.h, if compact { 40. } else { 50. });
+                    assert!(bar.x >= MARGIN && bar.right() <= width - MARGIN);
+                    assert_eq!(ctx.apps < 12, width == 380.);
+                    let menu = start(&st, ctx, pins, (640., 680.));
+                    assert_eq!(menu.cx(), width / 2.);
+                    for &join in StartJoin::ALL {
+                        st.cfg.look.start_join = join;
+                        let tab = crate::views::dock::Join::new(&st, ctx, bar, menu);
+                        assert_eq!(tab.pivot, (pins.x + 5. + bar::slot(&st) / 2., pins.cy()));
+                        assert!(tab.lip.0 >= menu.x && tab.lip.1 <= menu.right());
+                        assert_eq!(tab.foot.1 == pins.right(), join == StartJoin::Full);
+                        assert_eq!(tab.lip.2 < tab.foot.2, edge == Edge::Bottom);
+                    }
+                }
+            }
+        }
+        for dock in [Dock::Quiet, Dock::Balanced] {
+            st.cfg.look.dock = dock;
+            assert!(bar::shortcut_width(&st, ctx).is_none());
+            assert_eq!(st.tasks_on(ctx.monitor), st.tasks);
+        }
+    }
+
     #[test]
     fn shared_strip_preserves_order_and_unlock_restores_individual_widgets() {
         let sh = shared();
@@ -321,7 +379,7 @@ mod tests {
             let r = popover(&st, ctx, button, size);
             assert_eq!((r.w, r.h), size);
             assert_eq!(r.cx(), button.cx());
-            assert_eq!(r.bottom(), ctx.h - MARGIN - bar::PILL_H - 10.0);
+            assert_eq!(r.bottom(), ctx.h - MARGIN - bar::H - 10.0);
         }
     }
     #[test]

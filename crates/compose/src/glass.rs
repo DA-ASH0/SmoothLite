@@ -111,6 +111,18 @@ pub struct Glass {
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
 
 impl Glass {
+    /// Keep a single content and input coordinate space above separately rounded backings.
+    pub fn backing(&self, visible: bool) -> Result<()> {
+        self.backdrop.SetIsVisible(visible)?;
+        self.tint.SetIsVisible(visible)?;
+        self.outline(visible)
+    }
+
+    pub fn outline(&self, visible: bool) -> Result<()> {
+        self.shadow.SetIsVisible(visible)?;
+        self.rim.SetIsVisible(visible)
+    }
+
     pub fn new(gfx: &Rc<Gfx>, overlay: (f32, f32)) -> Result<Glass> {
         let c = &gfx.compositor;
         let props = c.CreatePropertySet()?;
@@ -385,6 +397,26 @@ impl Glass {
     pub fn pop_out(&self, time: Duration) -> Result<()> {
         self.shrink_to(time, 0.96)
     }
+    /// Scale the body and its separate dock connection on the same two curves.
+    pub fn open_tab(&self, from: (f32, f32), time: Duration, delay: Duration) -> Result<()> {
+        self.show()?;
+        self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0. })?;
+        if time.is_zero() {
+            return Ok(());
+        }
+        fade(&self.content, Some(0.), 1., time.mul_f32(0.58), delay + time.mul_f32(0.42))?;
+        tab_zoom(&self.root, true, time, delay)
+    }
+
+    pub fn close_tab(&self, time: Duration) -> Result<()> {
+        if time.is_zero() || !self.visible() {
+            return self.hide();
+        }
+        self.visible.set(false);
+        self.fade_until.set(Some(Instant::now() + time));
+        fade(&self.content, None, 0., time.mul_f32(0.55), Duration::ZERO)?;
+        tab_zoom(&self.root, false, time, Duration::ZERO)
+    }
     pub fn shrink_to(&self, time: Duration, scale: f32) -> Result<()> {
         if time.is_zero() || !self.visible() {
             return self.hide();
@@ -448,12 +480,66 @@ pub fn fade(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, dela
     v.StartAnimation(h!("Opacity"), &a)
 }
 
+/// Slide without changing the layout coordinates or the final hit target.
+pub fn slide_y(v: &impl Interface, distance: f32, opening: bool, time: Duration, delay: Duration) -> Result<()> {
+    let v: Visual = v.cast()?;
+    if time.is_zero() {
+        return Ok(());
+    }
+    let c = v.Compositor()?;
+    let a = c.CreateScalarKeyFrameAnimation()?;
+    if opening {
+        a.InsertKeyFrame(0., distance)?;
+    }
+    a.InsertKeyFrameWithEasingFunction(1., if opening { 0. } else { distance }, &ease(&c)?)?;
+    a.SetDuration(span(time))?;
+    if !delay.is_zero() {
+        a.SetDelayTime(span(delay))?;
+        a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+    }
+    v.StartAnimation(h!("Offset.Y"), &a)
+}
+
 /// Both sides of a visual's size, each animated on its own: other movements touch only one of them.
 const SIDES: [&HSTRING; 2] = [h!("Scale.X"), h!("Scale.Y")];
 
 pub fn zoom(v: &impl Interface, from: Option<f32>, to: f32, time: Duration) -> Result<()> {
     zoom_after(v, from, to, time, Duration::ZERO)
 }
+/// Rise from the button before spreading across the pins. Reflect each timing
+/// curve for closing so the width collapses before the last vertical movement.
+pub fn tab_zoom(v: &impl Interface, opening: bool, time: Duration, delay: Duration) -> Result<()> {
+    let v: Visual = v.cast()?;
+    let c = v.Compositor()?;
+    if time.is_zero() {
+        return fade(&v, None, opening as u8 as f32, time, delay);
+    }
+    for (name, x, y) in [(SIDES[0], 0.52, 0.68), (SIDES[1], 0.34, 0.58)] {
+        let curve = if opening {
+            c.CreateCubicBezierEasingFunction(Vector2 { X: x, Y: 0. }, Vector2 { X: y, Y: 1. })?
+        } else {
+            c.CreateCubicBezierEasingFunction(Vector2 { X: 1. - y, Y: 0. }, Vector2 { X: 1. - x, Y: 1. })?
+        };
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        if opening {
+            a.InsertKeyFrame(0., 0.035)?;
+        }
+        a.InsertKeyFrameWithEasingFunction(1., if opening { 1. } else { 0.035 }, &curve)?;
+        a.SetDuration(span(time))?;
+        if !delay.is_zero() {
+            a.SetDelayTime(span(delay))?;
+            a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+        }
+        v.StartAnimation(name, &a)?;
+    }
+    let fade_time = time.mul_f32(0.22);
+    if opening {
+        fade(&v, Some(0.), 1., fade_time, delay)
+    } else {
+        fade(&v, None, 0., fade_time, time - fade_time)
+    }
+}
+
 fn zoom_after(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, delay: Duration) -> Result<()> {
     let v: Visual = v.cast()?;
     let c = v.Compositor()?;

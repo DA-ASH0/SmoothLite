@@ -139,6 +139,7 @@ pub enum Drawn {
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
+    Indicator(&'static str, Color, bool),
     /// The mark of Start.
     Mark(u8),
 }
@@ -148,6 +149,7 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
+            (Drawn::Indicator(a, b, c), Drawn::Indicator(x, y, z)) => (a, b, c) == (x, y, z),
             (Drawn::Mark(a), Drawn::Mark(b)) => a == b,
             _ => false,
         }
@@ -405,6 +407,23 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Indicator(symbol, col, badge) => {
+            if *badge {
+                p.fill(r, 8., *col);
+                p.text(symbol, r, Ui::style(10., 700, c.solid, Align::Center));
+            } else {
+                match *symbol {
+                    "!" => p.text("▲", r, Ui::style(8., 700, *col, Align::Center)),
+                    "−" => p.stroke(r.center(7., 4.), 2., 1.3, *col),
+                    "2+" => {
+                        for dx in [-3.5, 3.5] {
+                            p.fill(r.center(4., 4.).offset(dx, 0.), 2., *col);
+                        }
+                    }
+                    _ => p.fill(r.center(if *symbol == "✓" { 17. } else { 4. }, 4.), 2., *col),
+                }
+            }
+        }
         Drawn::Mark(2) => p.icon(g::HOME, r, r.h * 0.72, c.accent),
         Drawn::Mark(3) => {
             let d = r.h * 0.62;

@@ -11,11 +11,47 @@ use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
 use smooth_core::{rect, Rect};
 
-pub const H: f32 = 40.0;
+pub const H: f32 = 50.0;
 pub const PILL_H: f32 = 46.0;
-pub const SLOT: f32 = 42.0;
+pub const SPLIT_GAP: f32 = 8.0;
+pub fn height(st: &State) -> f32 {
+    if st.cfg.look.compact_bar {
+        40.
+    } else {
+        H
+    }
+}
+pub fn slot(st: &State) -> f32 {
+    if st.cfg.look.compact_bar {
+        42.
+    } else {
+        48.
+    }
+}
+/// Width of the first background, with room on both sides of the icons.
+pub fn shortcut_width(st: &State, ctx: Ctx) -> Option<f32> {
+    if st.cfg.look.dock != smooth_core::config::Dock::Split {
+        return None;
+    }
+    let tasks = st.tasks_on(ctx.monitor);
+    split_at(st, ctx, &tasks)
+}
+
+fn split_at(st: &State, ctx: Ctx, tasks: &[smooth_core::tasks::Task]) -> Option<f32> {
+    if st.cfg.look.dock != smooth_core::config::Dock::Split {
+        return None;
+    }
+    let pins = tasks.iter().take(ctx.apps).take_while(|t| t.pinned).count();
+    (pins < tasks.len()).then_some(10. + slot(st) * (1 + pins) as f32)
+}
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
+
+pub fn halves(st: &State, ctx: Ctx, dock: Rect) -> Option<[Rect; 2]> {
+    let pins = shortcut_width(st, ctx)?;
+    let next = pins + SPLIT_GAP;
+    (dock.w > next).then(|| [rect(dock.x, dock.y, pins, dock.h), rect(dock.x + next, dock.y, dock.w - next, dock.h)])
+}
 /// The picture of a screenshot in the pill.
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
@@ -55,7 +91,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = if i == Island::Pill { pill_height(st) } else { H };
+    let h = if i == Island::Pill { pill_height(st) } else { height(st) };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
@@ -244,6 +280,9 @@ fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
 }
 
 pub(crate) fn split_tray(st: &State, ctx: Ctx) -> (Vec<usize>, Vec<usize>) {
+    if st.cfg.look.dock == smooth_core::config::Dock::Quiet {
+        return (vec![], st.tray.iter().enumerate().filter(|(_, t)| t.available()).map(|(i, _)| i).collect());
+    }
     let limit = (st.cfg.look.tray_limit as usize).min((ctx.w * 0.18 / 32.) as usize);
     let mut shown: Vec<_> = pinned_tray(st).take(limit).collect();
     for (i, t) in st.tray.iter().enumerate() {
@@ -357,7 +396,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
-        Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::ShowDesktop => return f.add(f.h, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -566,28 +605,48 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
+    let step = slot(st);
+    let tasks = st.tasks_on(ctx.monitor);
+    let split = split_at(st, ctx, &tasks);
     f.gap(5.0);
-    f.add(SLOT, |ui, r| {
-        let a = r.center(36.0, 32.0);
+    f.add(step, |ui, r| {
+        let a = r.inset(2., 3.);
         ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark(st.cfg.look.start_mark), magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
         s.alt = Act::Open(What::Menu(Menu::SystemTools));
         s.pic = Some(START.into());
     });
-    let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {
-        f.add(SLOT, |ui, r| {
+        if split == Some(f.x + 5.) {
+            f.gap(10. + SPLIT_GAP);
+        }
+        f.add(step, |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
-            let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+            let minimized = !t.windows.is_empty() && t.windows.iter().all(|id| st.wins.iter().any(|w| w.hwnd == *id && w.minimized));
+            let status = if alert {
+                "Needs attention"
+            } else if on {
+                "Active"
+            } else if minimized {
+                "Minimized"
+            } else if t.windows.is_empty() {
+                "Pinned"
+            } else {
+                "Running"
+            };
+            if on || alert {
+                ui.p.fill(r.inset(2., 3.), 13., if alert { c.warn } else { c.accent }.alpha(0.18));
+            }
+            let s = ui.spot(r.inset(2., 3.), &format!("{name}{open}, {status}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-            s.tip = Some(name.clone());
+            s.tip = Some(format!("{name}{open} · {status}"));
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
-            let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
+            let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 2.0, icon, icon);
             let key = st
                 .cfg
                 .bar
@@ -601,26 +660,37 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
             if !t.windows.is_empty() {
-                let w = if on {
-                    16.0
-                } else if t.windows.len() > 1 {
-                    9.0
-                } else {
-                    4.0
-                };
                 let col = if alert {
                     c.warn
                 } else if on {
                     c.accent
                 } else {
-                    c.faint
+                    c.text
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+                let multiple = t.windows.len() > 1;
+                let badge = st.cfg.look.corner_badges;
+                let symbol = if alert {
+                    "!"
+                } else if on {
+                    "✓"
+                } else if minimized {
+                    "−"
+                } else if multiple {
+                    "2+"
+                } else {
+                    "•"
+                };
+                let at = if badge { rect(r.right() - 17., r.bottom() - 18., 16., 16.) } else { rect(r.cx() - 10., r.bottom() - 8., 20., 8.) };
+                let (at, draw) = if !badge && (symbol == "✓" || symbol == "•") { (at.center(if on { 17. } else { 4. }, 4.), Drawn::Dot(col)) } else { (at, Drawn::Indicator(symbol, col, badge)) };
+                ui.out.sprites.push(Sprite { key: format!("{}:{}", if matches!(draw, Drawn::Dot(_)) { "dot" } else { "state" }, t.id), r: at, draw, magnify: false });
             }
         });
     }
     if n < tasks.len() {
-        f.add(SLOT, |ui, r| {
+        if split == Some(f.x + 5.) {
+            f.gap(10. + SPLIT_GAP);
+        }
+        f.add(step, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));

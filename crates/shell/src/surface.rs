@@ -241,6 +241,7 @@ pub const STEP: f32 = 6.0;
 /// One content of the glass. Another panel is a new page fading in; another list under the
 /// same chrome keeps this page and cross-fades only the list.
 pub struct Page {
+    tab: Option<(views::dock::Join, Layer)>,
     root: ContainerVisual,
     above: ContainerVisual,
     chrome: Layer,
@@ -262,14 +263,21 @@ pub struct Page {
 }
 
 impl Page {
-    fn new(cx: &Cx, glass: &Glass) -> Result<Page> {
+    fn new(cx: &Cx, glass: &Glass, what: &What) -> Result<Page> {
         let c = &cx.gfx.compositor;
         let (root, above) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
         let chrome = cx.gfx.layer()?;
         root.Children()?.InsertAtTop(&chrome.visual)?;
-        glass.content.Children()?.InsertAtTop(&root)?;
+        // The connected tab extends beyond the pill. Its focus, hover and active
+        // marks must remain above the tab and below the app sprites.
+        if matches!(what, What::Island(smooth_core::config::Island::Apps)) {
+            glass.above.Children()?.InsertAtTop(&root)?;
+        } else {
+            glass.content.Children()?.InsertAtTop(&root)?;
+        }
         glass.above.Children()?.InsertAtTop(&above)?;
         Ok(Page {
+            tab: None,
             root,
             above,
             chrome,
@@ -578,6 +586,50 @@ impl Page {
         }
         Ok(())
     }
+    /// One retained layer between the glass and the icons. The menu and its join
+    /// animate around the same point, leaving every app hit target stationary.
+    pub fn tab(&mut self, cx: &Cx, dock: Rect, menu: Option<Rect>, delay: Duration) -> Result<()> {
+        use smooth_core::config::StartEffect;
+        let effect = cx.st.cfg.look.start_effect;
+        let (open, close) = if effect == StartEffect::Instant { (Duration::ZERO, Duration::ZERO) } else { (cx.motion.start_open(), cx.motion.start_close()) };
+        let Some(menu) = menu else {
+            if let Some((_, layer)) = self.tab.take() {
+                if effect == StartEffect::Grow {
+                    smooth_compose::glass::tab_zoom(&layer.visual, false, close, Duration::ZERO)?;
+                } else {
+                    fade(&layer.visual, None, 0., close, Duration::ZERO)?;
+                }
+                self.gone.push((self.root.clone(), layer.visual.cast()?, Instant::now() + close));
+            }
+            return Ok(());
+        };
+        let join = views::dock::Join::new(cx.st, cx.ctx, dock, menu);
+        if self.tab.as_ref().is_some_and(|(old, layer)| *old == join && !layer.stale()) {
+            return Ok(());
+        }
+        let fresh = self.tab.is_none();
+        let layer = if let Some((_, old)) = self.tab.take() {
+            old
+        } else {
+            let l = cx.gfx.layer()?;
+            self.root.Children()?.InsertAtBottom(&l.visual)?;
+            l
+        };
+        let r = join.area;
+        layer.paint(r.w, r.h, cx.scale, |p| p.inner(rect(-r.x, -r.y, cx.ctx.w, cx.ctx.h), |p| join.paint(p)))?;
+        layer.visual.SetOffset(Vector3 { X: (r.x - dock.x) * cx.scale, Y: (r.y - dock.y) * cx.scale, Z: 0. })?;
+        layer.visual.SetCenterPoint(Vector3 { X: (join.pivot.0 - r.x) * cx.scale, Y: (join.pivot.1 - r.y) * cx.scale, Z: 0. })?;
+        if fresh && !open.is_zero() {
+            if effect == StartEffect::Grow {
+                smooth_compose::glass::tab_zoom(&layer.visual, true, open, delay)?;
+            } else {
+                fade(&layer.visual, Some(0.), 1., open, delay)?;
+            }
+        }
+        self.tab = Some((join, layer));
+        Ok(())
+    }
+
     /// The mark lies on its side while Start is open.
     pub fn turn(&mut self, cx: &Cx, on: bool) -> Result<()> {
         if std::mem::replace(&mut self.turned, on) == on {
@@ -675,6 +727,23 @@ impl Page {
 
     pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
         let k = cx.scale;
+        if cx.st.cfg.look.lift_icons && !cx.st.cfg.bar.magnify && !cx.motion.reduced {
+            let key = p.and_then(|at| self.spot(at)?.pic.as_deref());
+            for live in self.sprites.values().filter(|l| l.sprite.magnify) {
+                if let Some((_, layer)) = &live.pic {
+                    let dy = if key == Some(live.sprite.key.as_str()) {
+                        if cx.st.cfg.bar.edge == Edge::Bottom {
+                            -3. * k
+                        } else {
+                            3. * k
+                        }
+                    } else {
+                        0.
+                    };
+                    go(&layer.visual, h!("Offset.Y"), None, dy, cx.motion.feedback(), Duration::ZERO)?;
+                }
+            }
+        }
         let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.r, s.glow?))));
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
         // Within a list the highlight slides, across the page it does not.
@@ -768,7 +837,7 @@ impl Page {
         fade(&self.above, None, 0.0, time, Duration::ZERO)
     }
     fn remove(&self, glass: &Glass) {
-        let _ = glass.content.Children().and_then(|c| c.Remove(&self.root));
+        let _ = self.root.Parent().and_then(|p| p.Children()).and_then(|c| c.Remove(&self.root));
         let _ = glass.above.Children().and_then(|c| c.Remove(&self.above));
     }
     fn tick(&mut self, now: Instant) -> Option<Instant> {
@@ -784,6 +853,7 @@ impl Page {
 }
 
 pub struct Surface {
+    split: Option<[Glass; 2]>,
     pub what: What,
     key: views::Key,
     /// The list under the chrome changed since anyone asked: places have new numbers.
@@ -804,13 +874,43 @@ impl Surface {
         }
         glass.style(style, &finish(cx.st, what))?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        let mut s = Surface { split: None, what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass, what)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
         Shape { rect: px(r, cx.scale), radius: corners(cx.st, &self.what, r.h) * cx.scale }
+    }
+
+    pub fn dock(&mut self, cx: &Cx, style: &GlassStyle, overlay: (f32, f32)) -> Result<()> {
+        let halves = views::bar::halves(cx.st, cx.ctx, self.rect);
+        if !matches!(self.what, What::Island(smooth_core::config::Island::Apps)) || halves.is_none() {
+            if let Some(pair) = self.split.take() {
+                for g in pair {
+                    self.glass.root.Children()?.Remove(&g.root)?;
+                }
+                self.glass.backing(true)?;
+            }
+            return Ok(());
+        }
+        let rects = halves.unwrap();
+        let fresh = self.split.is_none();
+        if fresh {
+            let pair = [Glass::new(cx.gfx, overlay)?, Glass::new(cx.gfx, overlay)?];
+            for g in &pair {
+                g.style(style, &finish(cx.st, &self.what))?;
+                g.set_anchor(self.glass.anchor().0, self.glass.anchor().1)?;
+                g.show()?;
+                self.glass.root.Children()?.InsertAtBottom(&g.root)?;
+            }
+            self.glass.backing(false)?;
+            self.split = Some(pair);
+        }
+        for (g, r) in self.split.as_ref().unwrap().iter().zip(rects) {
+            g.move_to(self.shape(cx, r), if fresh { None } else { cx.motion.follow() })?;
+        }
+        Ok(())
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
@@ -830,7 +930,7 @@ impl Surface {
         } else if change == views::Change::Page {
             self.key = key;
             let ring = self.page.ring.as_ref().and_then(|f| f.at());
-            let mut next = Page::new(cx, &self.glass)?;
+            let mut next = Page::new(cx, &self.glass, what)?;
             // The selection frame crosses over from the old page.
             if let Some(at) = ring {
                 let f = Frame::new(cx.gfx, (px(r, cx.scale).w, px(r, cx.scale).h), (2.0 * cx.scale).round(), cx.st.pal.accent)?;
@@ -864,10 +964,15 @@ impl Surface {
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
         self.glass.style(style, &finish(cx.st, &self.what))?;
+        if let Some(pair) = &self.split {
+            for g in pair {
+                g.style(style, &finish(cx.st, &self.what))?;
+            }
+        }
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }
-        let mut next = Page::new(cx, &self.glass)?;
+        let mut next = Page::new(cx, &self.glass, &self.what)?;
         next.paint(cx, &self.glass, &self.what, self.rect, false)?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
             b.resume(cx, &self.what, old.scroll)?;
@@ -922,6 +1027,18 @@ pub fn corners(st: &State, w: &What, h: f32) -> f32 {
 }
 pub fn finish(st: &State, w: &What) -> smooth_core::color::Palette {
     let mut p = st.pal;
+    if matches!(w, What::Start | What::Island(smooth_core::config::Island::Apps)) {
+        let tab = views::dock::tab_color(st);
+        if matches!(w, What::Start) {
+            if st.cfg.bar.edge == Edge::Bottom {
+                p.tint.1 = tab;
+            } else {
+                p.tint.0 = tab;
+            }
+        } else {
+            p.tint = (tab.alpha(p.tint.0.a), tab.mix(p.tint.1, 0.3).alpha(p.tint.1.a));
+        }
+    }
     if let What::Island(i) = w {
         if let Some(f) = st.cfg.look.finish.get(i) {
             let col = match f.color {

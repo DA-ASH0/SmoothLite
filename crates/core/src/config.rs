@@ -16,6 +16,9 @@ macro_rules! choice {
 }
 
 choice!(Edge { Bottom, Top });
+choice!(Dock { Split, Balanced, Quiet });
+choice!(StartJoin { Full, Petals, Swept });
+choice!(StartEffect { Grow, Slide, Fade, Instant });
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -167,6 +170,12 @@ pub struct General {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Look {
+    pub dock: Dock,
+    pub start_join: StartJoin,
+    pub start_effect: StartEffect,
+    pub lift_icons: bool,
+    pub corner_badges: bool,
+    pub compact_bar: bool,
     pub preview04: bool,
     pub start_mark: u8,
     pub actions_first: bool,
@@ -361,6 +370,12 @@ impl Default for Look {
         Self {
             theme: Theme::Auto,
             glass: Glass::Live,
+            dock: Dock::Split,
+            start_join: StartJoin::Full,
+            start_effect: StartEffect::Grow,
+            lift_icons: true,
+            corner_badges: false,
+            compact_bar: false,
             tint: 0.62,
             accent: String::new(),
             font: String::new(),
@@ -415,8 +430,8 @@ impl Default for Bar {
             floating_panels: false,
             hide: Hide::Never,
             reserve_space: true,
-            icon_size: 26.0,
-            magnify: true,
+            icon_size: 30.0,
+            magnify: false,
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
@@ -582,6 +597,29 @@ mod tests {
         }
         assert!(c.app_files.is_empty());
     }
+    #[test]
+    fn dock_options_preserve_existing_choices_and_round_trip() {
+        let defaults = Config::default();
+        assert_eq!((defaults.look.dock, defaults.look.start_join, defaults.look.start_effect), (Dock::Split, StartJoin::Full, StartEffect::Grow));
+        assert!(defaults.look.lift_icons && !defaults.bar.magnify && !defaults.look.corner_badges);
+        assert_eq!(defaults.bar.icon_size, 30.);
+        let mut cfg = Config::parse("[bar]\nicon_size = 24.0\nmagnify = true\n[look]\nglass = 'solid'\ntint = 0.77");
+        assert_eq!((cfg.bar.icon_size, cfg.bar.magnify, cfg.look.glass, cfg.look.tint), (24., true, Glass::Solid, 0.77));
+        cfg.look.compact_bar = true;
+        cfg.look.corner_badges = true;
+        cfg.look.lift_icons = false;
+        for &dock in Dock::ALL {
+            cfg.look.dock = dock;
+            for &join in StartJoin::ALL {
+                cfg.look.start_join = join;
+                for &effect in StartEffect::ALL {
+                    cfg.look.start_effect = effect;
+                    assert_eq!(Config::parse(&toml::to_string(&cfg).unwrap()), cfg);
+                }
+            }
+        }
+    }
+
     #[test]
     fn start_options_upgrade_and_round_trip() {
         let mut c = Config::parse("[look]\nstart_icon = 32\n[search]\nrecent = false");
