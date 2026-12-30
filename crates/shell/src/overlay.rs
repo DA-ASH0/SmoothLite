@@ -119,6 +119,7 @@ pub struct Shown {
     // Only the foreground panel owns keyboard input. An inactive Settings
     // window keeps its own surface, native target and scroll position.
     pub parked_settings: Option<Panel>,
+    pub settings_field: Option<Field>,
     pub settings_scroll: Option<f32>,
     pub settings_hidden: bool,
     /// Logical offsets relative to each display. Never persisted as desktop pixels.
@@ -133,6 +134,35 @@ pub struct Shown {
 }
 
 impl Shown {
+    pub fn settings_menu(&self) -> bool {
+        matches!(self.menu.as_ref().map(|m| &m.what), Some(What::Menu(Menu::SettingsPrompt(..) | Menu::SettingsPages(_))))
+    }
+
+    pub fn transient(&self) -> Option<&Panel> {
+        self.panel.as_ref().filter(|p| !matches!(p.what, What::Settings(_) | What::Welcome(_)))
+    }
+
+    pub fn watches_clicks(&self, revealed: Option<isize>) -> bool {
+        revealed.is_some() || self.transient().is_some() || self.menu.is_some()
+    }
+
+    pub fn dismisses(&self, h: isize, windows: impl IntoIterator<Item = (isize, Option<isize>)>) -> bool {
+        let prompt = self.settings_menu();
+        !windows.into_iter().any(|(input, settings)| input == h || prompt && settings == Some(h))
+    }
+
+    pub fn suspend_field(&mut self, field: &mut Option<Field>) {
+        if matches!(self.panel.as_ref().map(|p| &p.what), Some(What::Settings(_))) {
+            self.settings_field = field.take();
+        }
+    }
+
+    pub fn holds_bar(&self, id: isize) -> bool {
+        self.transient().is_some_and(|p| p.monitor == id && !matches!(p.what, What::Shot | What::Switcher))
+            || self.menu.as_ref().is_some_and(|m| m.monitor == id && !self.settings_menu())
+    }
+
+
     pub fn settings(&self) -> Option<&Panel> {
         self.panel.as_ref().filter(|p| matches!(p.what, What::Settings(_))).or(self.parked_settings.as_ref())
     }
@@ -141,6 +171,7 @@ impl Shown {
         if matches!(p.what, What::Settings(_)) {
             self.parked_settings = None;
             self.settings_hidden = false;
+            self.settings_field = None;
             self.settings_scroll = Some(0.);
         } else {
             self.dismiss(false);
@@ -159,6 +190,7 @@ impl Shown {
         let p = self.panel.take()?;
         if matches!(p.what, What::Settings(_)) {
             if explicit {
+                self.settings_field = None;
                 self.settings_scroll = None;
             } else {
                 self.parked_settings = Some(p.clone());
@@ -740,6 +772,29 @@ impl Overlay {
         self.banners.iter().filter_map(|s| if let What::Banner(id, _, _) = s.what { Some(id) } else { None })
     }
 
+    /// Cut short exits already in progress, including a previous menu branch.
+    pub fn finish_dismissal(&mut self) {
+        for (i, c) in &self.carriers {
+            if !self.side.shows(*i) { let _ = c.stow(); }
+        }
+        for (s, carrier) in self.leaving.drain(..) {
+            let _ = match carrier {
+                Some(c) => self.bars.Children().and_then(|k| k.Remove(&c.visual)),
+                None => self.panels.Children().and_then(|k| k.Remove(&s.glass.root)),
+            };
+        }
+        self.reveal_at = None;
+        let _ = self.touch.visual.SetOpacity(0.);
+        if self.side == Side::Gone {
+            self.hide_at = None;
+            win::visible(self.show, false);
+        }
+    }
+
+    pub fn dismissing(&self) -> bool {
+        self.side == Side::Pill || self.closing() || self.hide_at.is_some()
+    }
+
     pub fn closing(&self) -> bool {
         !self.leaving.is_empty()
     }
@@ -1287,6 +1342,60 @@ fn plan_thumbs(list: &[(isize, Rect)], shown: bool, pending_at: Option<Instant>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bare_reveal_watches_outside_clicks_with_or_without_settings() {
+        let mut shown = Shown::default();
+        for settings in [false, true] {
+            if settings {
+                shown.present(Panel { what: What::Settings(Page::General), monitor: 4, from: rect(0., 0., 0., 0.) });
+            }
+            assert!(shown.watches_clicks(Some(4)));
+            assert!(shown.dismisses(99, [(10, Some(11))]));
+            assert!(!shown.watches_clicks(None));
+            let closed = Scene { away: true, used: shown.holds_bar(4), ..Default::default() };
+            assert_eq!(Side::of(closed), Side::Gone);
+            assert_eq!(Side::of(Scene { away: false, ..closed }), Side::Here);
+            assert_eq!(Side::of(Scene { revealed: true, ..closed }), Side::Here);
+        }
+    }
+
+    #[test]
+    fn settings_does_not_hold_either_display_and_keeps_a_pending_field_under_start() {
+        let mut shown = Shown::default();
+        let settings = Panel { what: What::Settings(Page::General), monitor: 1, from: rect(0., 0., 0., 0.) };
+        shown.present(settings.clone());
+        shown.settings_scroll = Some(96.);
+        assert!(!shown.holds_bar(1) && shown.transient().is_none());
+        let mut field = Some(Field::Name);
+        shown.suspend_field(&mut field);
+        assert!(field.is_none());
+        for what in [What::Start, What::Quick(Quick::Calendar), What::Quick(Quick::Wifi), What::Windows(String::new())] {
+            shown.present(Panel { what, monitor: 2, from: settings.from });
+            assert!(shown.holds_bar(2) && !shown.holds_bar(1));
+            shown.dismiss(false);
+            assert!(!shown.holds_bar(2));
+        }
+        assert_eq!(shown.resume_settings(), Some(1));
+        assert_eq!(shown.settings(), Some(&settings));
+        assert_eq!(shown.settings_scroll, Some(96.));
+        assert_eq!(shown.settings_field, Some(Field::Name));
+    }
+
+    #[test]
+    fn unrelated_nested_menu_dismisses_on_settings_but_confirmation_owns_its_click() {
+        let windows = [(10, Some(11)), (20, None)];
+        let mut shown = Shown::default();
+        let menu = |m| Some(Panel { what: What::Menu(m), monitor: 2, from: rect(0., 0., 0., 0.) });
+        shown.menu = menu(Menu::AppActions(Box::new(Menu::App(String::new()))));
+        assert!(shown.holds_bar(2) && !shown.holds_bar(1));
+        for h in [10, 20] { assert!(!shown.dismisses(h, windows.into_iter())); }
+        for h in [11, 99] { assert!(shown.dismisses(h, windows.into_iter())); }
+        shown.menu = menu(Menu::SettingsPrompt(SettingsCommand::Quit, false));
+        assert!(!shown.holds_bar(2));
+        assert!(!shown.dismisses(11, windows.into_iter()));
+        assert!(shown.dismisses(99, windows.into_iter()));
+    }
+
     #[test]
     fn settings_survives_focus_loss_start_and_other_panels_until_explicit_close() {
         let panel = |what| Panel { what, monitor: 7, from: rect(0., 0., 0., 0.) };

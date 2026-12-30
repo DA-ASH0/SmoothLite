@@ -73,6 +73,7 @@ impl App {
                 // Automatic checks only pretend to have a pointer, so Windows says it is not here.
                 if matches!(self.grab, Grab::None) && !self.run.hands_off {
                     if let Some(n) = self.index(h) {
+                        if h == self.screens[n].input { self.dismissed_at = None; }
                         self.point(n, h, None);
                     }
                 }
@@ -95,6 +96,7 @@ impl App {
     fn at_the_edge(&mut self, n: usize) {
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
+        if !pointer_moved(&mut self.dismissed_at, self.last) { return; }
         if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
             return;
         }
@@ -123,7 +125,7 @@ impl App {
             self.dirty |= topic::POSITION;
             return;
         }
-        self.at_the_edge(n);
+        if h == self.screens[n].input { self.at_the_edge(n); }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         match &self.grab {
             Grab::Settings(..) => {}
@@ -316,6 +318,15 @@ impl App {
             self.after(Tick::Tip, rest);
         }
     }
+    pub fn clear_pointer(&mut self) {
+        if let Some((h, _, _)) = self.hover {
+            if let Some(n) = self.index(h) { self.point(n, h, None); }
+        }
+        self.pointer = None;
+        self.hover = None;
+        self.hide_tip();
+    }
+
     fn hide_tip(&mut self) {
         self.cancel(Tick::Tip);
         if self.shown.tip.take().is_some() {
@@ -370,6 +381,10 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
+        // Settings uses MA_NOACTIVATE. An intentional click on its background
+        // must also bring the keyboard back without committing a parked draft.
+        let returning = slot == Slot::Settings && wins::foreground() != h;
+        if returning { self.keep_open(h); }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
@@ -382,7 +397,7 @@ impl App {
                     x,
                     y,
                 );
-            } else {
+            } else if !returning {
                 self.set_field(self.home_field());
             }
             return;
@@ -397,7 +412,7 @@ impl App {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
-        if matches!(slot, Slot::Settings | Slot::Sheet) && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
+        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Welcome(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
         win::capture(Some(h));
@@ -756,6 +771,14 @@ impl App {
             win::cancel_ime(self.screens[n].handle(slot));
         }
     }
+    pub fn suspend_settings_field(&mut self) {
+        if matches!(self.panel(), Some(What::Settings(_))) && self.st.field.is_some() {
+            self.cancel_ime();
+            self.shown.suspend_field(&mut self.st.field);
+            self.dirty |= topic::EDIT;
+        }
+    }
+
     pub fn set_field(&mut self, f: Option<Field>) {
         if self.st.field == f {
             return;
@@ -1743,6 +1766,14 @@ mod tests {
         assert_eq!(answer(Some((&home, 1)), &start, 2, true), Answer::Move);
         assert_eq!(answer(Some((&start, 1)), &clips, 1, false), Answer::Open);
         assert_eq!(answer(Some((&clips, 1)), &clips, 2, false), Answer::Move);
+    }
+
+    #[test]
+    fn edge_ignores_synthetic_motion_after_outside_press_then_rearms() {
+        let mut at = Some((-1500, 3));
+        assert!(!super::pointer_moved(&mut at, (-1500, 3)));
+        assert!(super::pointer_moved(&mut at, (-1500, 10)));
+        assert!(super::pointer_moved(&mut at, (-1500, 3)));
     }
 
     #[test]

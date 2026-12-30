@@ -34,6 +34,7 @@ pub enum Ime {
 /// What happened, in the order it happened. The first number is the window, points are desktop pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ev {
+    ButtonDown(i32, i32),
     Move(isize, i32, i32),
     Leave(isize),
     Press(isize, Button, i32, i32),
@@ -82,6 +83,41 @@ thread_local! {
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
+}
+
+/// Observe only while a click could dismiss something. Do no hit testing or
+/// rendering in the hook, and always pass the original input down the chain.
+#[derive(Default)]
+pub struct ClickWatch(Option<HHOOK>);
+
+impl ClickWatch {
+    pub fn enable(&mut self, wanted: bool) {
+        unsafe {
+            if wanted && self.0.is_none() {
+                self.0 = SetWindowsHookExW(WH_MOUSE_LL, Some(observe), None, 0).ok();
+            } else if !wanted {
+                if let Some(h) = self.0.take() { let _ = UnhookWindowsHookEx(h); }
+            }
+        }
+    }
+}
+
+impl Drop for ClickWatch {
+    fn drop(&mut self) { self.enable(false); }
+}
+
+unsafe extern "system" fn observe(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if code == HC_ACTION as i32 && matches!(w.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
+            let pt = (*(l.0 as *const MSLLHOOKSTRUCT)).pt;
+            push(Ev::ButtonDown(pt.x, pt.y));
+        }
+        CallNextHookEx(None, code, w, l)
+    }
+}
+
+pub fn target(x: i32, y: i32) -> isize {
+    unsafe { id(WindowFromPoint(POINT { x, y })) }
 }
 
 pub const WAKE: u32 = WM_APP + 1;

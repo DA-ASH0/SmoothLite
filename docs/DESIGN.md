@@ -1,5 +1,13 @@
 # How SmoothLite works
 
+## Outside clicks after 0.6.9
+
+Activation alone misses clicks in an already active window. While a transient surface or a revealed bar can be dismissed, observe mouse button presses with a temporary low-level mouse hook. Queue only the press position in memory and always forward the input. The UI thread checks the native input windows across displays, including the joined Start dock. Keep drag capture, the colour picker and tray owner menus independent. If observation fails, the existing activation and pointer rules still apply.
+
+On an outside press, cancel pending reveals and hover previews. Close menus through their normal invalidation path without restoring foreground. Use one reduced-motion update, detach outgoing visuals and hide the display surface immediately when empty. Suppress only the current pill deadlines so fresh alerts can still appear. Respect Never and the per-display Covered decision. Settings has its own window, retains the caret and drafts when parked, and does not hold a bar open. Its page selector and confirmations keep their own click handling.
+
+Detached checks on 90698f0 plus this change cover Settings and the Start join at 100% and compact 150%, including interruption of a closing join. In desktop testing, click an already active app near each edge, click Settings through an unrelated menu and reopen from the edge. Verify actual delivery, focus, IME handling, drag capture, Narrator, mixed DPI and compositor timing.
+
 ## App dock after 0.6.9
 
 Split retains the saved layout value, one glass backing and one input region. Count only visible app buttons when drawing the divider. Start and overflow do not create a group. Keep the existing per-monitor filter, running indicators and Windows process controls. The full Start join spans the pill. Balanced and legacy Quiet retain their ordering.

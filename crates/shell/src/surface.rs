@@ -616,6 +616,11 @@ impl Page {
         let effect = cx.st.cfg.look.start_effect;
         let motion = start_motion(cx.motion, effect);
         let (open, close) = (motion.start_open(), motion.start_close());
+        if close.is_zero() {
+            if let Some((old, _)) = self.closing_tab.take() {
+                self.root.Children()?.Remove(&old)?;
+            }
+        }
         let Some(menu) = menu else {
             if let Some((_, layer)) = self.tab.take() {
                 if effect == StartEffect::Grow {

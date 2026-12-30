@@ -319,6 +319,14 @@ fn verify_dock(gfx: &Rc<Gfx>, st: &State, scale: f32, compact: bool) -> Result<(
             assert_eq!(bar.page.layer_count()?, open_layers);
         }
         bar.start_tab(&cx, None, Duration::ZERO)?;
+        // An outside press can arrive midway through a normal closing animation.
+        let instant = Cx { motion: smooth_motion::Motion { reduced: true, ..motion }, ..cx };
+        bar.start_tab(&instant, None, Duration::ZERO)?;
+        assert_eq!(bar.page.layer_count()?, open_layers - 1);
+        bar.start_tab(&cx, Some(menu), Duration::ZERO)?;
+        bar.start_tab(&instant, None, Duration::ZERO)?;
+        assert!(bar.page.join().is_none());
+        assert_eq!(bar.page.layer_count()?, open_layers - 1);
         panel.glass.close_tab(start.start_close())?;
         let panels = gfx.compositor.CreateContainerVisual()?;
         panels.Children()?.InsertAtTop(&panel.glass.root)?;

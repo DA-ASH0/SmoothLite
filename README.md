@@ -4,6 +4,12 @@ A Windows 11 taskbar built on [Smooth 0.6.0](https://github.com/fursonek/smooth)
 
 > **Save your work first.** Manage process → End acts immediately and can lose unsaved work on other displays and virtual desktops.
 
+## Outside clicks · development build
+
+Click the desktop or another app to dismiss Start, Quick controls, the calendar and their menus. An auto-hidden bar disappears with them, even if you only brought the bar out at the edge. Move back to the edge to reveal it again. A bar set to stay visible remains in place.
+
+Settings stays open on its current page. You can click straight into Settings from a flyout. Switching away keeps unfinished text until you return and finish editing. A Settings confirmation still requires an explicit choice to run the action.
+
 ## App dock · development build
 
 **Split dock** uses one pill. A thin line separates pinned apps on the left from other open apps on the right when both groups are visible. Unpin an open app and it stays on the right until its last window closes. Pinning stays available on short displays. **Balanced** keeps its existing layout.

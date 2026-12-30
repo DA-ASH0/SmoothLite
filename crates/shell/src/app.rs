@@ -217,6 +217,10 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    clicks: win::ClickWatch,
+    snap: bool,
+    pub dismissed_at: Option<(i32, i32)>,
+    dismissed_news: [Option<Instant>; 4],
     pub game: bool,
     visible: bool,
     /// The player whose sound moves the bars.
@@ -333,6 +337,10 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
+            clicks: Default::default(),
+            snap: false,
+            dismissed_at: None,
+            dismissed_news: [None; 4],
             game: false,
             visible: true,
             listening: None,
@@ -461,6 +469,9 @@ impl App {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
+            if std::mem::take(&mut self.snap) {
+                for s in &mut self.screens { s.finish_dismissal(); }
+            }
             self.finish_banners();
         }
         let now = Instant::now();
@@ -475,6 +486,7 @@ impl App {
                 next = Some(now);
             }
         }
+        self.clicks.enable(!self.run.hands_off && self.visible && self.can_dismiss());
         if self.st.cfg.alerts.banners && self.dirty & (topic::VIEW | topic::NOTES) != 0 { return Some(now); }
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
@@ -491,8 +503,9 @@ impl App {
             self.st.audio_index = index;
         }
         let mut failed = false;
+        let motion = Motion { reduced: self.snap || self.motion.reduced, ..self.motion };
         for s in &mut self.screens {
-            failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
+            failed |= s.refresh(&self.st, motion, &self.shown, dirty).is_err();
         }
         // The graphics device can be taken away at any time: a driver update, a crash, sleep.
         if failed && self.gfx.recover() {
@@ -501,7 +514,7 @@ impl App {
             }
             self.restyle();
             for s in &mut self.screens {
-                let _ = s.refresh(&self.st, self.motion, &self.shown, topic::ALL);
+                let _ = s.refresh(&self.st, motion, &self.shown, topic::ALL);
             }
         }
         if let Some(screen) = self.screens.iter_mut().find(|s| s.placement_failed || s.recentered) {
@@ -585,7 +598,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = self.news_deadlines();
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -798,6 +811,7 @@ impl App {
 
     fn event(&mut self, e: Ev) {
         match e {
+            Ev::ButtonDown(x, y) => self.outside_press(x, y),
             Ev::Active(h, on, other) => {
                 if !self.screens.iter().any(|s| s.owns(h)) {
                     return;
@@ -826,7 +840,8 @@ impl App {
                         self.close_menu();
                     }
                     if panel_here && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) {
-                        // What is typed now goes elsewhere.
+                        // Park the caret without applying partially typed preferences.
+                        self.suspend_settings_field();
                         self.set_field(None);
                         if matches!(self.panel(), Some(What::Settings(_))) {
                             self.show_focus(None);
@@ -1376,6 +1391,7 @@ impl App {
         let front = wins::foreground();
         let active = self.screens.iter().any(|s| s.settings_handle() == Some(front));
         let parked = self.shown.parked_settings.is_some();
+        let pending = self.shown.settings_field;
         let hidden = self.shown.settings_hidden;
         let positions = std::mem::take(&mut self.shown.settings_positions);
         self.close_menu();
@@ -1409,6 +1425,7 @@ impl App {
             self.shown.settings_scroll = scroll;
             self.shown.settings_hidden = hidden;
             if parked {
+                self.shown.settings_field = pending;
                 self.shown.parked_settings = Some(p);
             } else {
                 self.st.monitor = p.monitor;
@@ -1615,7 +1632,7 @@ impl App {
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
             let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
-            let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None) || self.in_tray_menu();
+            let busy = self.shown.holds_bar(m) || !matches!(self.grab, crate::input::Grab::None) || self.in_tray_menu();
             if !near && !busy {
                 self.revealed = None;
             } else {
@@ -1645,28 +1662,29 @@ impl App {
             let s = &self.screens[n];
             let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
-            if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
+            if away && !full && s.side == Side::Here && self.revealed.is_none() && !self.snap && self.near(s) {
                 self.revealed = Some(id);
                 self.after(Tick::Look, 400);
             }
             let s = &self.screens[n];
-            let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| p.what != What::Start && in_the_middle(&p.what));
+            let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| &p.what);
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
-            let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
+            let prompt = self.shown.settings_menu() && self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
             // A screenshot preview can float above the pill while the other islands stay hidden.
-            let shot = panel.is_some() && self.panel() == Some(&What::Shot);
+            let shot = panel == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
-                used: panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: (!full && self.st.banners.active() && self.st.banners.monitor == id) || panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                used: self.shown.holds_bar(id),
+                middle: (!full && self.st.banners.active() && self.st.banners.monitor == id) || prompt || matches!(panel, Some(What::Switcher | What::Welcome(_))) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: !self.st.cfg.look.hide_pill && (pointed || shot || self.news(full)),
             });
             if s.side != side {
                 let from = self.along(&self.screens[n]);
-                self.screens[n].step_aside(&self.st, self.motion, side, from);
+                let motion = Motion { reduced: self.snap || self.motion.reduced, ..self.motion };
+                self.screens[n].step_aside(&self.st, motion, side, from);
                 self.dirty |= topic::CLOCK;
             }
             if pointed {
@@ -1674,14 +1692,50 @@ impl App {
             }
         }
     }
+    fn news_deadlines(&self) -> [Option<Instant>; 4] {
+        [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)]
+    }
+
+    fn can_dismiss(&self) -> bool {
+        self.shown.watches_clicks(self.revealed) || self.screens.iter().any(Overlay::dismissing)
+    }
+
+    fn outside_press(&mut self, x: i32, y: i32) {
+        if !self.can_dismiss() || !matches!(self.grab, crate::input::Grab::None) || win::captured()
+            || self.shown.cargo.is_some() || self.taking.is_some() || self.shown.picker.is_some() || self.in_tray_menu() {
+            return;
+        }
+        // The native region includes the Start join, rounded panels and edge targets
+        // on every display. Settings has its own HWND and still receives its press.
+        let h = win::target(x, y);
+        if !self.shown.dismisses(h, self.screens.iter().map(|s| (s.input, s.settings_handle()))) { return; }
+
+        self.snap = true;
+        self.passing = None;
+        self.activate_settings = false;
+        self.dismissed_at = Some((x, y));
+        self.dismissed_news = self.news_deadlines();
+        self.revealed = None;
+        self.cancel(Tick::Reveal);
+        self.clear_pointer();
+        self.cancel(Tick::Unhover);
+        if self.shown.transient().is_some() {
+            self.close(false);
+        } else {
+            self.close_menu();
+        }
+        self.dirty |= topic::VIEW;
+    }
+
     /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
     fn news(&self, full: bool) -> bool {
         let (st, now) = (&self.st, Instant::now());
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
-        let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
-        let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        let [volume, toast, code_until, shot_until] = self.dismissed_news;
+        let code = st.code.as_ref().is_some_and(|c| Some(c.until) != code_until && c.until > now && (c.copied || c.until - now + secs > CODE));
+        let shot = st.shot.is_some_and(|s| Some(s.until) != shot_until && s.until > now);
+        st.volume_until.is_some_and(|t| Some(t) != volume && t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| Some(t.until) != toast && t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -1746,6 +1800,7 @@ impl App {
         if self.shown.parked_settings.is_none() || !self.screens.iter().any(|s| s.settings_handle() == Some(h)) { return; }
         self.close(false);
         if let Some(monitor) = self.shown.resume_settings() {
+            self.st.field = self.shown.settings_field.take();
             self.st.monitor = monitor;
             self.dirty |= topic::VIEW;
         }
@@ -1807,6 +1862,7 @@ impl App {
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
         self.show_focus(None);
+        if !matches!(what, What::Settings(_)) { self.suspend_settings_field(); }
         self.shown.present(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
         self.shown.tip = None;
@@ -1850,6 +1906,7 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        self.suspend_settings_field();
         self.shown.present(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
@@ -1934,6 +1991,7 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         self.show_focus(None);
+        if !explicit { self.suspend_settings_field(); }
         let Some(p) = self.shown.dismiss(explicit) else { return };
         if p.what == What::Switcher {
             self.clear_switch();
