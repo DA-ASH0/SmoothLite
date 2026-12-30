@@ -1,6 +1,6 @@
 # How SmoothLite works
 
-## Outside clicks after 0.6.9
+## Outside clicks in 0.6.10
 
 Activation alone misses clicks in an already active window. While a transient surface or a revealed bar can be dismissed, observe mouse button presses with a temporary low-level mouse hook. Queue only the press position in memory and always forward the input. The UI thread checks the native input windows across displays, including the joined Start dock. Keep drag capture, the colour picker and tray owner menus independent. If observation fails, the existing activation and pointer rules still apply.
 
@@ -8,7 +8,7 @@ On an outside press, cancel pending reveals and hover previews. Close menus thro
 
 Detached checks on 90698f0 plus this change cover Settings and the Start join at 100% and compact 150%, including interruption of a closing join. In desktop testing, click an already active app near each edge, click Settings through an unrelated menu and reopen from the edge. Verify actual delivery, focus, IME handling, drag capture, Narrator, mixed DPI and compositor timing.
 
-## App dock after 0.6.9
+## App dock in 0.6.10
 
 Split retains the saved layout value, one glass backing and one input region. Count only visible app buttons when drawing the divider. Start and overflow do not create a group. Keep the existing per-monitor filter, running indicators and Windows process controls. The full Start join spans the pill. Balanced and legacy Quiet retain their ordering.
 
@@ -496,7 +496,7 @@ The shared store uses atomic replacement. Configuration backups and executable h
 - Updates that install themselves: a shell should not restart in the middle of something.
 - Replacing Win+Tab and virtual desktops: Windows has no public interface for them.
 
-## Belgian calendar and day details
+## Belgian calendar and day details in 0.6.10
 
 The clock shows six whole weeks, including dates outside the displayed month. The month title still switches to one week. Month arrows, Today, weekday labels and the event editor keep their positions as selection, month length or event count changes. Home shares the same layout. Where Home cannot fit the calendar it offers a shortcut to the separate calendar. One, two or three complete detail rows fit depending on the work area. Scroll over the details or activate their arrows. The adjacent Home list retains its own scroll position.
 

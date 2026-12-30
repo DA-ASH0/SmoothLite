@@ -4,15 +4,21 @@ A Windows 11 taskbar built on [Smooth 0.6.0](https://github.com/fursonek/smooth)
 
 > **Save your work first.** Manage process → End acts immediately and can lose unsaved work on other displays and virtual desktops.
 
-## Outside clicks · development build
+## 0.6.10 · Calendar
+
+Month navigation stays in place across six full weeks. Select a day and scroll through its details without moving the calendar. Home uses the same layout where space permits.
+
+The offline Belgian calendar applies current public holiday rules to 1974–9999 and lists bank branch dates for 2026–2028. It excludes employer-specific replacements. Selected Islamic observances cover 2026–2027. An outlined diamond marks a tentative date. All 2027 observances are estimates. Check local announcements for changes.
+
+## 0.6.10 · Outside clicks
 
 Click the desktop or another app to dismiss Start, Quick controls, the calendar and their menus. An auto-hidden bar disappears with them, even if you only brought the bar out at the edge. Move back to the edge to reveal it again. A bar set to stay visible remains in place.
 
 Settings stays open on its current page. You can click straight into Settings from a flyout. Switching away keeps unfinished text until you return and finish editing. A Settings confirmation still requires an explicit choice to run the action.
 
-## App dock · development build
+## 0.6.10 · App dock
 
-**Split dock** uses one pill. A thin line separates pinned apps on the left from other open apps on the right when both groups are visible. Unpin an open app and it stays on the right until its last window closes. Pinning stays available on short displays. **Balanced** keeps its existing layout.
+**Split dock** uses one pill. A thin line separates pinned apps on the left from other open apps on the right when both groups are visible. Unpin an open app and it stays on the right until its last window closes. Pinning stays available on short displays. **Balanced** keeps its existing layout. Pinning a hidden app makes it visible again and keeps its previous position if already pinned. Start search updates the action to **Unpin from the bar**.
 
 ## 0.6.9 · Settings
 
@@ -32,9 +38,9 @@ In **Settings → Features → Notifications**, turn on **SmoothLite banners** t
 
 SmoothLite banners are off by default. Live permission and delivery are unverified. Keep Windows notifications and Notification Center enabled. Test a noncritical app first. To avoid duplicates, turn off only that app’s Windows banners and sound after confirming delivery. Leave important calls and alarms on Windows. Use **Mute in SmoothLite** for those senders when listed. If access fails, SmoothLite closes or you turn off banners, restore Windows banners and sound manually. See [delivery limits and privacy](docs/DESIGN.md#desktop-notifications-in-069).
 
-## Update from 0.6.3 through 0.6.8
+## Update from 0.6.3 through 0.6.9
 
-In versions 0.6.5 through 0.6.8 open **Settings → System → About and updates**. In earlier versions open **Settings → About**. Choose **Check for updates**, then **Update and restart** when ready. The update backs up the config and checks the downloaded program against the release metadata. This Windows x64 build is unsigned.
+In versions 0.6.5 through 0.6.9 open **Settings → System → About and updates**. In earlier versions open **Settings → About**. Choose **Check for updates**, then **Update and restart** when ready. The update backs up the config and checks the downloaded program against the release metadata. This Windows x64 build is unsigned.
 
 ## Install
 
