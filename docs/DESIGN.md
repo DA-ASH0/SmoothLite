@@ -2,9 +2,9 @@
 
 SmoothLite builds on Smooth 0.6.0. The fork-specific status below takes precedence over inherited architecture notes. See the [local workflow](../tools/WORKFLOW.md) for verification and releases.
 
-## 0.6.6 in development
+## 0.6.6 release
 
-The installed version and release metadata remain at 0.6.5 during implementation. The following changes supersede the corresponding baseline rows below.
+These changes supersede the corresponding 0.6.5 baseline rows. Verification used automated tests and sample renders. Live desktop checks remain open.
 
 The Start join uses the painted curve for its input region. Reopening clears the closing panel and join before drawing replacements. Instant and Windows reduced motion apply to Petals as well as the menu. Quiet temporarily moves pinned and alert icons behind the tray arrow and preserves their settings. Frosted uses the default 62% tint. Other saved live tints outside the presets appear as Custom.
 
