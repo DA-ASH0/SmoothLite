@@ -52,6 +52,9 @@ pub fn run(args: &[String]) -> Result<()> {
         st.cfg.look.start_mark = val("mark").and_then(|v| v.parse().ok()).unwrap_or_default();
         st.cfg.look.shared_strip = has("strip");
         use smooth_core::config::{Dock, Edge, StartJoin};
+        if has("instant") {
+            st.cfg.look.start_effect = smooth_core::config::StartEffect::Instant;
+        }
         if has("small-bar") {
             st.cfg.look.compact_bar = true;
             st.cfg.bar.icon_size = 24.;
@@ -147,6 +150,7 @@ fn verify_dock(gfx: &Rc<Gfx>, st: &State, scale: f32, compact: bool) -> Result<(
     let edge = (0.5, if st.cfg.bar.edge == smooth_core::config::Edge::Bottom { 1. } else { 0. });
     for reduced in [false, true] {
         let motion = smooth_motion::Motion { reduced, ..Default::default() };
+        let start = crate::surface::start_motion(motion, st.cfg.look.start_effect);
         let cx = Cx { gfx, st, motion, ctx, scale, lens: &lens };
         let what = What::Island(Island::Apps);
         let mut bar = Surface::new(&cx, &style, size, &what, dock, edge)?;
@@ -156,10 +160,28 @@ fn verify_dock(gfx: &Rc<Gfx>, st: &State, scale: f32, compact: bool) -> Result<(
         let panel = Surface::new(&cx, &style, size, &What::Start, menu, edge)?;
         let origin = views::dock::Join::new(st, ctx, dock, menu).pivot;
         panel.glass.outline(false)?;
-        panel.glass.open_tab((origin.0 * scale, origin.1 * scale), motion.start_open(), Duration::ZERO)?;
+        panel.glass.open_tab((origin.0 * scale, origin.1 * scale), start.start_open(), Duration::ZERO)?;
         bar.page.tab(&cx, dock, Some(menu), Duration::ZERO)?;
+        let open_layers = bar.page.layer_count()?;
+        for _ in 0..3 {
+            bar.page.turn(&cx, false)?;
+            bar.page.tab(&cx, dock, None, Duration::ZERO)?;
+            assert!(bar.page.join().is_none());
+            if reduced || st.cfg.look.start_effect == smooth_core::config::StartEffect::Instant {
+                assert_eq!(bar.page.layer_count()?, open_layers - 1);
+            }
+            bar.page.tab(&cx, dock, Some(menu), Duration::ZERO)?;
+            bar.page.turn(&cx, true)?;
+            assert_eq!(bar.page.layer_count()?, open_layers);
+        }
         bar.page.tab(&cx, dock, None, Duration::ZERO)?;
-        panel.glass.close_tab(motion.start_close())?;
+        panel.glass.close_tab(start.start_close())?;
+        let panels = gfx.compositor.CreateContainerVisual()?;
+        panels.Children()?.InsertAtTop(&panel.glass.root)?;
+        let mut leaving = vec![(panel, None)];
+        crate::overlay::remove_closing_start(&panels, &mut leaving)?;
+        assert!(leaving.is_empty());
+        assert_eq!(panels.Children()?.Count()?, 0);
         bar.redo(&cx, &style)?;
     }
     Ok(())

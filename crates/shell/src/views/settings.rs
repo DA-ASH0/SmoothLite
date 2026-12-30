@@ -364,13 +364,16 @@ fn rows(l: &mut List, p: Page) {
             );
             l.pick("App indicators", "Show which apps are open or active", picks!(look.corner_badges, look.corner_badges; "Dots and bars"=>false, "Corner badges"=>true));
             let solid = look.glass == Glass::Solid;
-            let tinted = !solid && look.tint < 0.55;
+            let tinted = look.glass == Glass::Live && look.tint == 0.42;
+            let frosted = look.glass == Glass::Live && look.tint == smooth_core::config::FROSTED_TINT;
             let glass = if solid {
                 "Hide the background for contrast"
             } else if tinted {
                 "Let more background colour through"
-            } else {
+            } else if frosted {
                 "Blur what is behind the bar"
+            } else {
+                "Custom · See Themes and glass"
             };
             l.pick(
                 "Glass",
@@ -386,10 +389,10 @@ fn rows(l: &mut List, p: Page) {
                     ),
                     (
                         "Frosted",
-                        !solid && !tinted,
+                        frosted,
                         Rc::new(|c| {
                             c.look.glass = Glass::Live;
-                            c.look.tint = 0.78;
+                            c.look.tint = smooth_core::config::FROSTED_TINT;
                         }),
                     ),
                     ("Solid", solid, Rc::new(|c| c.look.glass = Glass::Solid)),
@@ -463,6 +466,9 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Tray => {
             l.section("Tray icons");
+            if cfg.look.dock == Dock::Quiet {
+                l.note("Quiet keeps all icons behind the arrow, even pins and alerts. Your choices apply again when you switch to Split dock or Balanced in Appearance → Dock and Start.");
+            }
             l.toggle("Pin new tray icons", "Show as many as fit on this display", cfg.look.auto_tray, |c| {
                 c.look.auto_tray ^= true;
                 if c.look.auto_tray {

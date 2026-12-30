@@ -18,6 +18,11 @@ use windows::core::*;
 use windows::UI::Composition::*;
 use windows_numerics::{Vector2, Vector3};
 
+pub(crate) fn start_motion(mut motion: Motion, effect: smooth_core::config::StartEffect) -> Motion {
+    motion.reduced |= effect == smooth_core::config::StartEffect::Instant;
+    motion
+}
+
 /// What painting needs to know.
 pub struct Cx<'a> {
     pub gfx: &'a Rc<Gfx>,
@@ -242,6 +247,7 @@ pub const STEP: f32 = 6.0;
 /// same chrome keeps this page and cross-fades only the list.
 pub struct Page {
     tab: Option<(views::dock::Join, Layer)>,
+    closing_tab: Option<(Visual, Instant)>,
     root: ContainerVisual,
     above: ContainerVisual,
     chrome: Layer,
@@ -278,6 +284,7 @@ impl Page {
         glass.above.Children()?.InsertAtTop(&above)?;
         Ok(Page {
             tab: None,
+            closing_tab: None,
             root,
             above,
             chrome,
@@ -588,10 +595,19 @@ impl Page {
     }
     /// One retained layer between the glass and the icons. The menu and its join
     /// animate around the same point, leaving every app hit target stationary.
+    pub fn join(&self) -> Option<&views::dock::Join> {
+        self.tab.as_ref().map(|(join, _)| join)
+    }
+
+    pub fn layer_count(&self) -> Result<i32> {
+        self.root.Children()?.Count()
+    }
+
     pub fn tab(&mut self, cx: &Cx, dock: Rect, menu: Option<Rect>, delay: Duration) -> Result<()> {
         use smooth_core::config::StartEffect;
         let effect = cx.st.cfg.look.start_effect;
-        let (open, close) = if effect == StartEffect::Instant { (Duration::ZERO, Duration::ZERO) } else { (cx.motion.start_open(), cx.motion.start_close()) };
+        let motion = start_motion(cx.motion, effect);
+        let (open, close) = (motion.start_open(), motion.start_close());
         let Some(menu) = menu else {
             if let Some((_, layer)) = self.tab.take() {
                 if effect == StartEffect::Grow {
@@ -599,10 +615,17 @@ impl Page {
                 } else {
                     fade(&layer.visual, None, 0., close, Duration::ZERO)?;
                 }
-                self.gone.push((self.root.clone(), layer.visual.cast()?, Instant::now() + close));
+                if close.is_zero() {
+                    self.root.Children()?.Remove(&layer.visual)?;
+                } else {
+                    self.closing_tab = Some((layer.visual.cast()?, Instant::now() + close));
+                }
             }
             return Ok(());
         };
+        if let Some((old, _)) = self.closing_tab.take() {
+            self.root.Children()?.Remove(&old)?;
+        }
         let join = views::dock::Join::new(cx.st, cx.ctx, dock, menu);
         if self.tab.as_ref().is_some_and(|(old, layer)| *old == join && !layer.stale()) {
             return Ok(());
@@ -636,7 +659,10 @@ impl Page {
             return Ok(());
         }
         match self.sprites.values().find(|l| matches!(l.sprite.draw, Drawn::Mark(_))).and_then(|l| l.pic.as_ref()) {
-            Some((_, l)) => go(&l.visual, h!("RotationAngleInDegrees"), None, if on { 90.0 } else { 0.0 }, cx.motion.panel(), Duration::ZERO),
+            Some((_, l)) => {
+                let spring = start_motion(cx.motion, cx.st.cfg.look.start_effect).panel();
+                go(&l.visual, h!("RotationAngleInDegrees"), None, if on { 90.0 } else { 0.0 }, spring, Duration::ZERO)
+            }
             None => Ok(()),
         }
     }
@@ -848,7 +874,12 @@ impl Page {
             }
             now < *t
         });
-        self.gone.iter().map(|g| g.2).min()
+        if self.closing_tab.as_ref().is_some_and(|(_, until)| now >= *until) {
+            if let Some((old, _)) = self.closing_tab.take() {
+                let _ = self.root.Children().and_then(|c| c.Remove(&old));
+            }
+        }
+        self.gone.iter().map(|g| g.2).chain(self.closing_tab.iter().map(|(_, until)| *until)).min()
     }
 }
 
@@ -1001,6 +1032,20 @@ impl Surface {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn instant_or_reduced_stops_the_menu_join_and_petals_together() {
+        use smooth_core::config::StartEffect;
+        for &effect in StartEffect::ALL {
+            for reduced in [false, true] {
+                let motion = start_motion(Motion { reduced, ..Default::default() }, effect);
+                let immediate = reduced || effect == StartEffect::Instant;
+                assert_eq!(motion.start_open().is_zero(), immediate);
+                assert_eq!(motion.start_close().is_zero(), immediate);
+                assert_eq!(motion.panel().is_none(), immediate);
+            }
+        }
+    }
+
     #[test]
     fn strips_meet_without_sharing_a_pixel() {
         for screen in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0] {

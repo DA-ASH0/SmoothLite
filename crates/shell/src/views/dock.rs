@@ -56,6 +56,35 @@ impl Join {
         Self { area, pill, pivot: (x, end), lip: (l, r, y), foot: (a, b, end), bend, color: tab_color(st) }
     }
 
+    /// Rasterise the same cubic sides as Painter::bridge at pixel centres.
+    /// A bounding rectangle would also catch clicks beside the narrow neck.
+    pub fn input_rows(&self, scale: f32, rows: &mut Vec<(i32, i32, i32, i32, i32)>) {
+        let (l, r, y) = self.lip;
+        let (a, b, end) = self.foot;
+        for row in (y.min(end) * scale).round() as i32..(y.max(end) * scale).round() as i32 {
+            let depth = ((row as f32 + 0.5) / scale - y) / (end - y);
+            let (mut lo, mut hi) = (0., 1.);
+            for _ in 0..16 {
+                let t = (lo + hi) * 0.5;
+                if t * t * (3. * (1. - t) * self.bend + t) < depth {
+                    lo = t;
+                } else {
+                    hi = t;
+                }
+            }
+            let weight = (1. - (lo + hi) * 0.5).powi(3);
+            let x = |lip: f32, foot: f32| ((foot + weight * (lip - foot)) * scale).round() as i32;
+            let (left, right) = (x(l, a), x(r, b));
+            if let Some(last) = rows.last_mut() {
+                if last.0 == left && last.2 == right && last.3 == row && last.4 == 0 {
+                    last.3 += 1;
+                    continue;
+                }
+            }
+            rows.push((left, row, right, row + 1, 0));
+        }
+    }
+
     pub fn paint(&self, p: &Painter) {
         p.fill(self.pill, self.pill.h / 2., self.color);
         p.bridge(self.lip, self.foot, self.bend, self.color);

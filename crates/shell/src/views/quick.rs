@@ -103,7 +103,10 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
             let (cols, lines) = grid(n);
             return (if n == 0 { 186. } else { cols as f32 * 50. + 12. }, (lines.min(8) as f32 * 50. + 12.).min(ctx.h - 24.));
         }
-        Quick::Tray => (PAD * 2.0 + 48.0 + 104. + registered(st).len().max(1) as f32 * 46.0).min(620.0),
+        Quick::Tray => {
+            let extra = if st.cfg.look.dock == smooth_core::config::Dock::Quiet { 46. } else { 0. };
+            (PAD * 2.0 + 48.0 + 104. + extra + registered(st).len().max(1) as f32 * 46.0).min(620.0)
+        }
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
@@ -127,6 +130,10 @@ pub fn draw(ui: &mut Ui, q: Quick) {
         Quick::Tray => {
             let mut a = a;
             head(ui, &mut a, tr("Show on the bar"), None);
+            if ui.st.cfg.look.dock == smooth_core::config::Dock::Quiet {
+                ui.text("Quiet keeps pins and alerts behind the arrow.", a.cut_top(23.), 12., 600, ui.c.text);
+                ui.text("Switch to Split dock or Balanced to show them.", a.cut_top(23.), 12., 400, ui.c.dim);
+            }
             let n = registered(ui.st).len();
             let mut tools = a.cut_top(40.);
             ui.button(tools.cut_left(148.).inset(2., 2.), Some(g::REFRESH), "Refresh icons", Kind::Normal, Act::RefreshTray);

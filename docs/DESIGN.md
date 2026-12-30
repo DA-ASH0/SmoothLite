@@ -6,6 +6,10 @@ SmoothLite builds on Smooth 0.6.0. The fork-specific status below takes preceden
 
 The installed version and release metadata remain at 0.6.5 during implementation. The following changes supersede the corresponding baseline rows below.
 
+The Start join uses the painted curve for its input region. Reopening clears the closing panel and join before drawing replacements. Instant and Windows reduced motion apply to Petals as well as the menu. Quiet temporarily moves pinned and alert icons behind the tray arrow and preserves their settings. Frosted uses the default 62% tint. Other saved live tints outside the presets appear as Custom.
+
+When desktop space is reserved, Comfortable uses 62 logical pixels and Compact uses 58 to accommodate the 46-pixel resting notification pill. Auto-hide leaves the desktop unreserved. Check maximised windows on both edges after changing sizes during desktop verification.
+
 | Area | Behaviour | Desktop verification still required |
 | --- | --- | --- |
 | Start | Start stays horizontally centred on the active monitor. Full pill rises from Petals and widens across the shortcuts with a continuous blue-violet join. Closing reverses the curves. Normal speed uses 225 ms in and 160 ms out. Reduced motion uses zero. | Check mouse and Win key, rapid reversals, hidden dock, left and centre layouts, search, mixed DPI and display changes. |

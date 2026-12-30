@@ -12,7 +12,9 @@ use std::cmp::Ordering;
 pub const GAP: f32 = 8.0;
 pub const MARGIN: f32 = 8.0;
 /// The strip kept free for the bar.
-pub const STRIP: f32 = bar::H + MARGIN * 2.0 - 4.0;
+pub fn strip(st: &State) -> f32 {
+    bar::PILL_H.max(bar::height(st)) + MARGIN * 2.0 - 4.0
+}
 
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
@@ -142,14 +144,15 @@ pub fn start(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
     let bottom = ctx.h - MARGIN - bar::PILL_H.max(bar::height(st));
-    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap };
+    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(ctx.h - bottom - 3.0) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let bottom = st.cfg.bar.edge == Edge::Bottom;
-    if if bottom { y > ctx.h - STRIP } else { y < STRIP } {
-        return above(st, ctx, rect(x, if bottom { ctx.h - STRIP } else { STRIP }, 0.0, 0.0), s, 4.0);
+    let depth = strip(st);
+    if if bottom { y > ctx.h - depth } else { y < depth } {
+        return above(st, ctx, rect(x, if bottom { ctx.h - depth } else { depth }, 0.0, 0.0), s, 4.0);
     }
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
@@ -197,6 +200,8 @@ mod tests {
                     assert_eq!(pins.right() + bar::SPLIT_GAP, apps.x);
                     assert_eq!(apps.right(), bar.right());
                     assert_eq!(pins.h, if compact { 40. } else { 50. });
+                    assert_eq!(strip(&st), if compact { 58. } else { 62. });
+                    assert!(strip(&st) >= MARGIN + bar::PILL_H);
                     assert!(bar.x >= MARGIN && bar.right() <= width - MARGIN);
                     assert_eq!(ctx.apps < 12, width == 380.);
                     let menu = start(&st, ctx, pins, (640., 680.));
@@ -208,6 +213,17 @@ mod tests {
                         assert!(tab.lip.0 >= menu.x && tab.lip.1 <= menu.right());
                         assert_eq!(tab.foot.1 == pins.right(), join == StartJoin::Full);
                         assert_eq!(tab.lip.2 < tab.foot.2, edge == Edge::Bottom);
+                        for k in [1., 1.25, 2.] {
+                            let mut rows = vec![];
+                            tab.input_rows(k, &mut rows);
+                            assert!(!rows.is_empty());
+                            assert!(rows.windows(2).all(|pair| pair[0].3 == pair[1].1));
+                            let foot = if edge == Edge::Bottom { rows.last() } else { rows.first() }.unwrap();
+                            assert_eq!(foot.0, (tab.foot.0 * k).round() as i32);
+                            assert_eq!(foot.2, (tab.foot.1 * k).round() as i32);
+                            assert!(foot.2 < (apps.x * k) as i32);
+                            assert!(rows.iter().all(|&(l, t, r, b, _)| l < r && t < b));
+                        }
                     }
                 }
             }

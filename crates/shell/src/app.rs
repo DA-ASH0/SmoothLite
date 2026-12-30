@@ -2253,6 +2253,8 @@ impl App {
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
+        } else if was.look.compact_bar != now.look.compact_bar {
+            self.reserve();
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();

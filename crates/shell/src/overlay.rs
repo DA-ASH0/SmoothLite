@@ -179,6 +179,15 @@ pub struct Overlay {
     reveal_at: Option<Instant>,
 }
 
+/// A second press can beat the next compositor cleanup deadline.
+pub(crate) fn remove_closing_start(panels: &ContainerVisual, leaving: &mut Vec<(Surface, Option<Carrier>)>) -> Result<()> {
+    while let Some(i) = leaving.iter().position(|(s, _)| s.what == What::Start) {
+        panels.Children()?.Remove(&leaving[i].0.glass.root)?;
+        leaving.swap_remove(i);
+    }
+    Ok(())
+}
+
 impl Overlay {
     pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor) -> Result<Overlay> {
         let (show, input) = win::pair(m.x, m.y, m.w, m.h)?;
@@ -290,7 +299,7 @@ impl Overlay {
             self.strip_at = None;
             return;
         }
-        let height = (layout::STRIP * self.scale).round() as i32;
+        let height = (layout::strip(st) * self.scale).round() as i32;
         self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, st.cfg.bar.edge == Edge::Top, height);
         self.strip_at = Some(Instant::now());
     }
@@ -299,7 +308,7 @@ impl Overlay {
         if self.strip.is_none() || self.strip_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
             return;
         }
-        let height = (layout::STRIP * self.scale).round() as i32;
+        let height = (layout::strip(st) * self.scale).round() as i32;
         let top = st.cfg.bar.edge == Edge::Top;
         if smooth_platform::taskbar::work_area(self.m.id).is_some_and(|w| smooth_platform::taskbar::strip_uncovered(w, &self.m, top, height)) {
             self.reserve(st, true);
@@ -307,7 +316,7 @@ impl Overlay {
     }
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
     pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
-        let (m, h) = (&self.m, ((layout::STRIP + 4.0 - layout::MARGIN) * self.scale).round() as i32);
+        let (m, h) = (&self.m, ((layout::strip(st) + 4.0 - layout::MARGIN) * self.scale).round() as i32);
         match st.cfg.bar.edge {
             Edge::Bottom => (m.x, m.y + m.h - h, m.x + m.w, m.y + m.h),
             Edge::Top => (m.x, m.y, m.x + m.w, m.y + h),
@@ -426,6 +435,9 @@ impl Overlay {
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
+        if panel.as_ref().is_some_and(|p| p.what == What::Start) {
+            remove_closing_start(&self.panels, &mut self.leaving)?;
+        }
         let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
         let effect = st.cfg.look.start_effect;
         let slide = if bottom { 16. } else { -16. } * self.scale;
@@ -467,7 +479,7 @@ impl Overlay {
                     let origin = (at.0 * self.scale, at.1 * self.scale);
                     if p.what == What::Start {
                         s.glass.outline(false)?;
-                        let time = if effect == StartEffect::Instant { Duration::ZERO } else { motion.start_open() };
+                        let time = crate::surface::start_motion(motion, effect).start_open();
                         if effect == StartEffect::Grow {
                             s.glass.open_tab(origin, time, delay)?;
                         } else {
@@ -484,7 +496,7 @@ impl Overlay {
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
                     if s.what == What::Start {
-                        let time = if effect == StartEffect::Instant { Duration::ZERO } else { motion.start_close() };
+                        let time = crate::surface::start_motion(motion, effect).start_close();
                         if effect == StartEffect::Slide {
                             smooth_compose::glass::slide_y(&s.glass.root, slide, false, time, Duration::ZERO)?;
                         }
@@ -650,6 +662,9 @@ impl Overlay {
             v.push((0, y, self.m.w, y + strip, 0));
         }
         for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
+            if let Some(join) = s.page.join() {
+                join.input_rows(k, &mut v);
+            }
             // The gap between pills must pass clicks through to the window underneath.
             let halves = if s.what == What::Island(Island::Apps) { views::bar::halves(st, self.ctx, s.rect) } else { None };
             for &part in halves.as_ref().map_or(std::slice::from_ref(&s.rect), |v| v.as_slice()) {

@@ -53,6 +53,7 @@ choice!(
     DiskShows { Free, Activity }
 );
 choice!(Glass { Live, Wallpaper, Solid });
+pub const FROSTED_TINT: f32 = 0.62;
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
@@ -376,7 +377,7 @@ impl Default for Look {
             lift_icons: true,
             corner_badges: false,
             compact_bar: false,
-            tint: 0.62,
+            tint: FROSTED_TINT,
             accent: String::new(),
             font: String::new(),
             preview04: false,
@@ -553,7 +554,7 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
-        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { FROSTED_TINT };
         if self.look.start_mark > 3 {
             self.look.start_mark = 0;
         }

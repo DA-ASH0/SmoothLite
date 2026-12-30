@@ -638,15 +638,15 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     }
 }
 
-fn row_height(ctx: Ctx, rows: &[Option<Item>]) -> f32 {
+fn row_height(st: &State, ctx: Ctx, rows: &[Option<Item>]) -> f32 {
     let count = rows.iter().flatten().count();
-    let space = ctx.h - crate::layout::STRIP - 26. - (rows.len() - count) as f32 * GAP;
+    let space = ctx.h - crate::layout::strip(st) - 26. - (rows.len() - count) as f32 * GAP;
     (space / count.max(1) as f32).clamp(24., ROW)
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let v = items(st, ctx.monitor, m);
-    let row = row_height(ctx, &v);
+    let row = row_height(st, ctx, &v);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(if matches!(m, Menu::EditBar(_) | Menu::Branch(..) | Menu::TraySettings(_) | Menu::Widgets(_) | Menu::SystemTools | Menu::WindowsTools) { 208. } else { 120. }, f32::max).min(320.0);
     (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { row } else { GAP }).sum::<f32>() + 14.0)
@@ -656,7 +656,7 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
     let c = ui.c;
     let mut a = ui.p.area().inset(7.0, 7.0);
     let rows = items(ui.st, ui.ctx.monitor, m);
-    let height = row_height(ui.ctx, &rows);
+    let height = row_height(ui.st, ui.ctx, &rows);
     for i in rows {
         let Some(i) = i else {
             let r = a.cut_top(GAP);
