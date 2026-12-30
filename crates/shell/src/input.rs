@@ -51,6 +51,13 @@ const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
+fn agenda_step(first: usize, last: usize, remainder: &mut i32, delta: i32) -> usize {
+    *remainder = remainder.saturating_sub(delta);
+    let step = *remainder / 120;
+    *remainder %= 120;
+    first.saturating_add_signed(step as isize).min(last)
+}
+
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
 
@@ -676,6 +683,20 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, _)) = self.screens[n].window_hit(h, &self.st, x, y) else { return };
+        if let Some(surface) = self.screens[n].surface(slot) {
+            if let (Some((lx, ly)), Some((area, first, last))) = (surface.local(x, y), surface.page.out.agenda) {
+                if area.contains(lx, ly) {
+                    let next = agenda_step(first, last, &mut self.agenda_wheel, delta);
+                    if next != first {
+                        self.show_focus(None);
+                        self.st.agenda_offset = next;
+                        self.dirty |= topic::AGENDA;
+                        self.hover = None;
+                    }
+                    return;
+                }
+            }
+        }
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar {
             // Fine wheels send many small steps.
@@ -1638,6 +1659,17 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn agenda_accumulates_fine_wheel_steps_and_stops_at_both_ends() {
+        let mut remainder = 0;
+        for delta in [-30, -30, -30] {
+            assert_eq!(super::agenda_step(0, 3, &mut remainder, delta), 0);
+        }
+        assert_eq!(super::agenda_step(0, 3, &mut remainder, -30), 1);
+        assert_eq!(super::agenda_step(1, 3, &mut remainder, -480), 3);
+        assert_eq!(super::agenda_step(3, 3, &mut remainder, 480), 0);
+    }
+
     #[test]
     fn audio_identity_survives_reordering_and_falls_back_to_sound() {
         let controls = [Act::CollapseAudio, Act::AudioStep(false), Act::AudioStep(true),

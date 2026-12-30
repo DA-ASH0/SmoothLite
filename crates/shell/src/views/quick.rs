@@ -171,7 +171,7 @@ fn audio_space(st: &State, ctx: Ctx, plan: &[Row]) -> f32 {
 
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
-        Quick::Calendar => return super::home::calendar_size(st),
+        Quick::Calendar => return super::home::calendar_size(st, ctx),
         Quick::Main => {
             let plan = controls(st, ctx);
             let base = PAD * 2. + control_height(&plan);

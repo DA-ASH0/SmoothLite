@@ -396,15 +396,25 @@ impl App {
                 }
             }
 
+            Act::AgendaOffset(offset) => {
+                self.agenda_wheel = 0;
+                self.st.agenda_offset = offset;
+                self.dirty |= topic::AGENDA;
+            }
             Act::Day(d) => {
+                self.agenda_wheel = 0;
+                self.st.agenda_offset = 0;
                 self.st.day = d;
                 self.dirty |= topic::VIEW;
             }
             Act::Month => {
+                self.agenda_wheel = 0;
+                self.st.agenda_offset = 0;
                 self.st.month ^= true;
                 self.dirty |= topic::VIEW;
             }
             Act::EventDelete(i) => {
+                self.show_focus(None);
                 if i < self.st.own.len() {
                     self.st.own.remove(i);
                 }
@@ -793,6 +803,8 @@ impl App {
                         self.st.own.push(OwnEvent { title: e.title, start: day.at(m.unwrap_or(0)) });
                         self.events_changed();
                         if f == Field::Todo {
+                            self.agenda_wheel = 0;
+                            self.st.agenda_offset = 0;
                             self.st.day = day;
                         }
                     }

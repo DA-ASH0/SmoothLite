@@ -190,6 +190,7 @@ pub struct App {
     pub switch_cursor: Option<(i32, i32)>,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
+    pub agenda_wheel: i32,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
     pub settings_return: Option<Act>,
@@ -313,6 +314,7 @@ impl App {
             switch_cursor: None,
             key_used: false,
             turned: 0,
+            agenda_wheel: 0,
             grab: crate::input::Grab::None,
             focus_tray: false,
             settings_return: None,
@@ -1871,12 +1873,16 @@ impl App {
             }
             What::Clips => self.open_clips(),
             What::Home => {
+                self.agenda_wheel = 0;
+                self.st.agenda_offset = 0;
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
             }
             What::Quick(Quick::Calendar) => {
                 self.st.month = true;
                 self.st.now = util::local_now();
+                self.agenda_wheel = 0;
+                self.st.agenda_offset = 0;
                 self.st.day = self.st.today();
             }
             What::Quick(q) => {

@@ -166,6 +166,8 @@ pub struct Out {
     pub spots: Vec<Spot>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
+    /// Independent of the Home tab list: viewport, first visible row and maximum.
+    pub agenda: Option<(Rect, usize, usize)>,
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,

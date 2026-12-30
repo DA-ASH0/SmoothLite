@@ -482,6 +482,24 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.net.name = "Studio network with a very long name".into();
             What::Quick(Quick::Main)
         }
+        "calendar-jan" | "calendar-feb" | "calendar-may" | "calendar-region" | "calendar-confirmed" | "calendar-scroll" | "calendar-week" | "calendar-gap" => {
+            st.month = name != "calendar-week";
+            st.cfg.general.week_starts_monday = name != "calendar-region";
+            st.now = Date::new(2027, 1, 14).at(720);
+            st.day = match name {
+                "calendar-feb" => Date::new(2027, 2, 8),
+                "calendar-may" => Date::new(2027, 5, 6),
+                "calendar-region" => Date::new(2027, 9, 27),
+                "calendar-confirmed" => Date::new(2026, 5, 27),
+                "calendar-gap" => Date::new(2029, 1, 1),
+                "calendar-scroll" => {
+                    st.agenda_offset = 3;
+                    Date::new(2026, 5, 14)
+                }
+                _ => Date::new(2027, 1, 1),
+            };
+            What::Quick(Quick::Calendar)
+        }
         "lite-clock" => {
             st.month = true;
             What::Quick(Quick::Calendar)
