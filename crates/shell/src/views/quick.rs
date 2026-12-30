@@ -154,7 +154,13 @@ fn shortcut_height(st: &State) -> f32 {
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
         Quick::Calendar => return super::home::calendar_size(st),
-        Quick::Main if st.mixer => ctx.h - 24.,
+        Quick::Main if st.mixer => {
+            let fixed = PAD * 2. + Row::Audio(st.cfg.look.wide.contains(&2)).height() + APPS_HEADING;
+            // Keep the master controls fixed and scroll only whole session rows.
+            let room = ctx.h - crate::layout::strip(st) - 20. - fixed;
+            let visible = (room / SESSION_ROW).floor().clamp(1., 8.);
+            fixed + session_height(st).min(visible * SESSION_ROW)
+        }
         Quick::Main => PAD * 2. + control_height(&controls(st, ctx)),
         Quick::Shortcuts => PAD * 2. + 48. + shortcut_height(st),
         Quick::Wifi | Quick::Bluetooth => 440.,
@@ -180,7 +186,12 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             let mut a = a;
             let output = ui.st.cfg.look.wide.contains(&2);
             audio(ui, a.cut_top(Row::Audio(output).height()), output);
-            ui.text(tr("Apps"), a.cut_top(32.).inset(4., 0.), 12.5, 600, ui.c.dim);
+            let heading = a.cut_top(APPS_HEADING).inset(4., 0.);
+            let mut label = tr("Apps").to_owned();
+            if session_height(ui.st) > a.h {
+                label = format!("{label} ({})", ui.st.sound.sessions.len());
+            }
+            ui.text(&label, heading, 12.5, 600, ui.c.dim);
             ui.out.body = Some((a, session_height(ui.st)));
         }
         Quick::Main => {
@@ -733,17 +744,20 @@ pub fn body(ui: &mut Ui, q: Quick) {
     }
 }
 
+const APPS_HEADING: f32 = 32.;
+const SESSION_ROW: f32 = 56.;
+
 fn session_height(st: &State) -> f32 {
-    st.sound.sessions.len().max(1) as f32 * 56.0
+    st.sound.sessions.len().max(1) as f32 * SESSION_ROW
 }
 
 fn sessions(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     if st.sound.sessions.is_empty() {
-        ui.text(tr("Nothing is playing"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.faint);
+        ui.text(tr("Nothing is playing"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.dim);
     }
     for s in &st.sound.sessions {
-        let mut r = a.cut_top(56.0).inset(4.0, 2.0);
+        let mut r = a.cut_top(SESSION_ROW).inset(4.0, 2.0);
         let name = if s.exe.is_empty() { tr("System sounds").to_string() } else { st.app_name(&s.exe) };
         let i = r.cut_left(32.0).center(30.0, 30.0);
         if s.exe.is_empty() {
@@ -816,19 +830,29 @@ mod tests {
     }
 
     #[test]
-    fn mixer_expands_to_available_height() {
+    fn mixer_fits_sessions_and_scrolls_only_the_list() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
-        let closed = size(&st, ctx, Quick::Main);
         st.mixer = true;
-        assert!(size(&st, ctx, Quick::Main).1 > closed.1);
-        assert_eq!(size(&st, ctx, Quick::Main).1, ctx.h - 24.);
-        assert_eq!(session_height(&st), 56.0);
-        st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
-        assert!(size(&st, ctx, Quick::Main).1 > closed.1);
-        assert_eq!(size(&st, ctx, Quick::Main).1, ctx.h - 24.);
-        assert_eq!(session_height(&st), 560.0);
+        let session = smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true };
+        for output in [true, false] {
+            st.cfg.look.wide.retain(|i| *i != 2);
+            if output { st.cfg.look.wide.push(2); }
+            let fixed = 2. * PAD + if output { 88. } else { 44. } + 32.;
+            for count in [0, 1, 3, 8, 16] {
+                st.sound.sessions = vec![session.clone(); count];
+                assert_eq!(size(&st, ctx, Quick::Main).1, fixed + count.clamp(1, 8) as f32 * 56.);
+                assert_eq!(session_height(&st), count.max(1) as f32 * 56.);
+            }
+            for height in [350., 450.] {
+                let small = Ctx { h: height, ..ctx };
+                let h = size(&st, small, Quick::Main).1;
+                assert!(h <= height - crate::layout::strip(&st) - 20.);
+                assert!((h - fixed) >= SESSION_ROW && (h - fixed) < session_height(&st));
+                assert_eq!((h - fixed) % SESSION_ROW, 0.);
+            }
+        }
     }
 }
 
