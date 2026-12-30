@@ -50,6 +50,14 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     ((st.cfg.look.start_width as f32).min(ctx.w - 24.), (st.cfg.look.start_height as f32).min(ctx.h - 24.))
 }
 
+fn error_status(ui: &mut Ui, r: Rect, text: &str) {
+    ui.p.circle(r.x + 5., r.cy(), 4., ui.c.bad);
+    ui.text(text, r.inset(14., 0.), 12., 600, ui.c.text);
+    let status = ui.spot(r, text, 8., Act::None);
+    status.role = Role::Text;
+    status.glow = None;
+}
+
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
@@ -67,7 +75,15 @@ pub fn draw(ui: &mut Ui) {
             _ => "New folder".into(),
         };
         ui.text(&title, a.cut_top(48.), 16., 600, c.text);
-        ui.text(if e.error.is_empty() { "Enter a unique name up to 32 characters." } else { e.error }, a.cut_top(32.), 13., 400, if e.error.is_empty() { c.dim } else { c.bad });
+        let note = a.cut_top(32.);
+        if e.error.is_empty() {
+            ui.text("Enter a unique name up to 32 characters.", note, 13., 400, c.dim);
+        } else {
+            if let Some(field) = ui.out.spots.iter_mut().find(|s| matches!(s.act, Act::Field(Field::FolderName))) {
+                field.detail = e.error.into();
+            }
+            error_status(ui, note, e.error);
+        }
         return;
     } else if e.page != Page::Grid {
         ui.button(top.cut_left(84.).inset(2., 4.), Some(g::BACK), "Back", Kind::Normal, Act::Organize(Command::Return));
@@ -129,7 +145,7 @@ pub fn draw(ui: &mut Ui) {
     ui.out.body = Some((a, height));
     if e.editing() {
         if !e.error.is_empty() {
-            ui.text(e.error, foot, 12., 600, c.bad);
+            error_status(ui, foot, e.error);
             return;
         }
         let mut actions = vec![];
@@ -332,6 +348,22 @@ pub fn body(ui: &mut Ui) {
     }
 }
 
+// Bind both the result row and its Open button to the rendered app.
+fn result_action(index: usize, act: &Act) -> Act {
+    match act {
+        Act::Launch(id) => Act::Organize(Command::SearchApp(index, id.clone())),
+        _ => Act::Result(index),
+    }
+}
+
+#[test]
+fn only_launch_results_are_organizable() {
+    assert!(matches!(result_action(2, &Act::Launch("Notes".into())), Act::Organize(Command::SearchApp(2, id)) if id == "Notes"));
+    for target in ["sample.pdf", "https://example.invalid"] {
+        assert!(matches!(result_action(2, &Act::Url(target.into())), Act::Result(2)));
+    }
+}
+
 fn results(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let mut foot = a.cut_bottom(20.0);
@@ -361,7 +393,7 @@ fn results(ui: &mut Ui, mut a: Rect) {
         if i == st.selected {
             ui.out.ring = Some((q, 13.0));
         }
-        let s = ui.spot(q, &format!("{}. {}", h.title, h.kind), 13.0, Act::Result(i));
+        let s = ui.spot(q, &format!("{}. {}", h.title, h.kind), 13.0, result_action(i, &h.act));
         s.role = Role::Radio(i == st.selected);
         s.alt = match (&h.act, &h.icon) {
             (Act::Launch(id), _) => Act::Open(What::Menu(Menu::StartApp(id.clone()))),
@@ -394,7 +426,7 @@ fn results(ui: &mut Ui, mut a: Rect) {
     ui.center(&h.title, side.cut_top(24.0), 16.0, 600, c.text);
     ui.center(if h.sub.is_empty() { h.kind } else { &h.sub }, side.cut_top(20.0), 12.0, 400, c.dim);
     side.cut_top(12.0);
-    ui.button(side.cut_top(36.0), None, tr("Open"), Kind::Primary, Act::Result(st.selected));
+    ui.button(side.cut_top(36.0), None, tr("Open"), Kind::Primary, result_action(st.selected, &h.act));
     for (gl, l, act) in &h.more {
         if side.h < LINE {
             break;

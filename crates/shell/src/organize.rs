@@ -6,11 +6,25 @@ use crate::views::{start::pinned, topic};
 use smooth_core::{config::Config, edit::TextBox};
 use std::collections::{BTreeMap, HashSet};
 
+pub const NAME_ERROR: &str = "Use a unique name of 1–32 characters.";
+pub const SAVE_ERROR: &str = "Pins changed elsewhere. Cancel and reopen Start.";
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Item {
     App(String),
     Folder(String),
 }
+impl Command {
+    pub fn live(&self, st: &State) -> bool {
+        match self {
+            Self::SearchApp(i, id) => {
+                !st.start.editing() && !st.draft(Field::Search).trim().is_empty() && matches!(st.results.get(*i).map(|h| &h.act), Some(crate::state::Act::Launch(current)) if current == id)
+            }
+            _ => true,
+        }
+    }
+}
+
 impl Item {
     pub fn label(&self, st: &State) -> String {
         match self {
@@ -22,6 +36,7 @@ impl Item {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
+    SearchApp(usize, String),
     Tile(Item, bool), // true for the duplicate in All apps
     Edit(Option<Item>),
     Back,
@@ -268,12 +283,17 @@ impl App {
         if !matches!(self.panel(), Some(What::Start)) {
             return;
         }
+        if !cmd.live(&self.st) {
+            return;
+        }
+        self.start_generation = self.start_generation.wrapping_add(1);
         self.show_focus(None);
         let mut pins = Editor::model(&self.st);
         let e = &mut self.st.start;
         e.error = "";
         let selected = e.selected.clone();
         match cmd {
+            SearchApp(_, id) => return self.launch(id, false),
             Tile(item, all) => {
                 if e.page != Page::Grid {
                     return;
@@ -394,7 +414,7 @@ impl App {
                         self.set(|c| updated.save(c))
                     }
                     Ok(None) => (),
-                    Err(()) => self.st.start.error = "Pins changed elsewhere. Cancel and reopen Start.",
+                    Err(()) => self.st.start.error = SAVE_ERROR,
                 }
             }
         }
@@ -421,6 +441,8 @@ impl App {
         if !matches!(self.panel(), Some(What::Start)) {
             return;
         }
+        self.start_generation = self.start_generation.wrapping_add(1);
+        self.show_focus(None);
         let e = &mut self.st.start;
         let (Some(mut pins), Some(item), Page::Name(other)) = (e.draft.clone(), e.selected.clone(), &e.page) else { return };
         if pins.name(&item, other.as_ref(), text) {
@@ -429,7 +451,7 @@ impl App {
             self.set_field(None);
             self.st.drafts.remove(&Field::FolderName);
         } else {
-            e.error = "Use a unique name of 1–32 characters.";
+            e.error = NAME_ERROR;
             self.set_field(Some(Field::FolderName));
         }
         self.dirty |= topic::VIEW | topic::EDIT;
@@ -451,6 +473,22 @@ mod tests {
         st.taskbar_pins = ["A", "B", "C", "D"].map(String::from).to_vec();
         st.cfg.look.folders = [("A".into(), "Old".into()), ("C".into(), "Old".into())].into();
         st
+    }
+    #[test]
+    fn changed_app_results_cannot_launch_or_edit_a_replacement() {
+        let mut st = demo();
+        st.drafts.insert(Field::Search, TextBox::new("a"));
+        st.results = vec![crate::search::app_hit(&st, "A", 1), crate::search::app_hit(&st, "B", 1)];
+        let cmd = Command::SearchApp(0, "A".into());
+        assert!(cmd.live(&st));
+        st.results.swap(0, 1);
+        assert!(!cmd.live(&st));
+        st.results.swap(0, 1);
+        st.start.begin(Pins::read(&st), None);
+        assert!(!cmd.live(&st));
+        st.start.cancel();
+        st.drafts.clear();
+        assert!(!cmd.live(&st));
     }
     #[test]
     fn old_interleaved_pins_keep_tile_and_member_order_without_materializing_the_dock() {

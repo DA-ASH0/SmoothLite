@@ -140,6 +140,27 @@ pub fn run(args: &[String]) -> Result<()> {
             }
             os::image::save_png(std::path::Path::new(&out), &Pixels { w, h, bgra: px })?;
         }
+        if has("verify-start") {
+            use crate::surface::{Cx, Surface};
+            use smooth_compose::{parts::Lens, Backdrop, GlassStyle};
+            let style = GlassStyle::new(&gfx, Backdrop::Solid, scale, 0.4)?;
+            let lens = Lens::new(&gfx)?;
+            let ctx = Ctx { apps: 10, monitor: 1, w: 1000., h: 800. };
+            let cx = Cx { gfx: &gfx, st: &st, motion: Default::default(), ctx, scale, lens: &lens };
+            let r = layout::middle(ctx, views::size(&st, &gfx.shared, ctx, &What::Start));
+            let surface = Surface::new(&cx, &style, (ctx.w * scale, ctx.h * scale), &What::Start, r, (0.5, 0.5))?;
+            let spots = &surface.page.out.spots;
+            if name == "search" {
+                assert!(spots.iter().filter(|s| matches!(&s.act, Act::Organize(c @ crate::organize::Command::SearchApp(i, _)) if *i == st.selected && c.live(&st))).count() == 2);
+                assert!(spots.iter().any(|s| matches!(s.act, Act::Result(_))));
+            } else {
+                assert!(!st.start.error.is_empty());
+                assert!(spots.iter().any(|s| s.label == st.start.error && s.role == crate::ui::Role::Text && matches!(s.act, Act::None)));
+                if name == "start-invalid" {
+                    assert!(spots.iter().any(|s| matches!(s.act, Act::Field(Field::FolderName)) && s.detail == st.start.error));
+                }
+            }
+        }
         if name == "calendar-long" && has("verify-agenda") {
             use crate::surface::{Cx, Surface};
             use smooth_compose::{parts::Lens, Backdrop, GlassStyle};
@@ -428,14 +449,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tab = Tab::Notes;
             What::Home
         }
-        "start-folder" | "start-edit" | "start-move" | "start-name" | "start-compact" | "start-grid" | "start-inside" | "start-insert" => {
+        "start-folder" | "start-edit" | "start-move" | "start-name" | "start-compact" | "start-grid" | "start-inside" | "start-insert" | "start-invalid" | "start-conflict" => {
             use crate::organize::{Item, Mark, Page as OrganizerPage, Pins};
             let ids: Vec<_> = st.apps.iter().map(|a| a.id.clone()).collect();
             st.cfg.bar.start_pins = Some(ids.clone());
             for i in [2, 4, 6, 7] {
                 st.cfg.look.folders.insert(ids[i].clone(), "Tools".into());
             }
-            if matches!(name, "start-compact" | "start-inside") {
+            if matches!(name, "start-compact" | "start-inside" | "start-invalid" | "start-conflict") {
                 st.cfg.look.start_width = 420;
                 st.cfg.look.start_height = 360;
             }
@@ -447,10 +468,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 "start-inside" | "start-folder" => st.start.inside = Some("Tools".into()),
                 "start-move" => st.start.page = OrganizerPage::Positions(None),
                 "start-insert" => st.start.mark = Some(Mark::Edge(Item::App(ids[0].clone()), false)),
-                "start-name" => {
+                "start-conflict" => st.start.error = crate::organize::SAVE_ERROR,
+                "start-name" | "start-invalid" => {
+                    if name == "start-invalid" { st.start.error = crate::organize::NAME_ERROR; }
                     st.start.page = OrganizerPage::Name(None);
                     st.field = Some(Field::FolderName);
-                    st.drafts.insert(Field::FolderName, TextBox::new("Tools"));
+                    st.drafts.insert(Field::FolderName, TextBox::new(if name == "start-invalid" { "" } else { "Tools" }));
                 }
                 _ => {}
             }

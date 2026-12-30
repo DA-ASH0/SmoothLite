@@ -198,6 +198,9 @@ pub struct App {
     pub activate_settings: bool,
     pub audio_focus: Option<AudioPane>,
     pub menu_generation: u64,
+    // Advance on state transitions, before the next queued automation event.
+    pub start_generation: u64,
+    pub start_painted: u64,
     pub task_scope: Option<wins::TaskScope>,
     pub menu_focus: Option<crate::views::menu::FileFocus>,
     pub focus: Option<(isize, Slot, Place)>,
@@ -326,6 +329,8 @@ impl App {
             activate_settings: false,
             audio_focus: None,
             menu_generation: 0,
+            start_generation: 0,
+            start_painted: 0,
             task_scope: None,
             menu_focus: None,
             focus: None,
@@ -558,6 +563,7 @@ impl App {
                 self.say("Settings unavailable", "Try opening Settings again.");
             }
         }
+        self.start_painted = self.start_generation;
         self.check_focus(quick_focus);
         self.sync_start();
         self.demand();
@@ -1198,11 +1204,13 @@ impl App {
             }
             Msg::ActionFailed(reason) => self.say("SmoothLite", reason),
             Msg::Recent(v) => {
+                self.start_generation = self.start_generation.wrapping_add(1);
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
             }
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
+                    self.start_generation = self.start_generation.wrapping_add(1);
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
                     st.results.extend(v.iter().map(crate::search::file_hit));
                     crate::search::sort(&mut st.results);
@@ -1527,6 +1535,7 @@ impl App {
         if q.trim().is_empty() {
             return;
         }
+        self.start_generation = self.start_generation.wrapping_add(1);
         self.st.results = crate::search::refresh(&self.st, &q, &self.st.results);
         self.st.selected = self.st.selected.min(self.st.results.len().saturating_sub(1));
     }
@@ -1926,6 +1935,7 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
         match w {
             What::Start => {
+                self.start_generation = self.start_generation.wrapping_add(1);
                 self.st.start = Default::default();
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
@@ -2514,6 +2524,9 @@ impl App {
         let now = self.st.cfg.clone();
         if was == now {
             return;
+        }
+        if was.bar.start_pins != now.bar.start_pins || was.look.folders != now.look.folders || was.bar.pins != now.bar.pins && now.bar.start_pins.is_none() {
+            self.start_generation = self.start_generation.wrapping_add(1);
         }
         if was.bar.locked != now.bar.locked {
             self.st.bar_undo.clear();

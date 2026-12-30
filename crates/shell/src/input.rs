@@ -452,6 +452,16 @@ impl App {
         }
         win::capture(Some(h));
         self.grab = match (&spot.act, button) {
+            (Act::Organize(cmd @ Command::SearchApp(i, id)), Button::Left) => {
+                if !cmd.live(&self.st) {
+                    win::capture(None);
+                    return;
+                }
+                self.later(Tick::StartGesture, 450);
+                let mut p = StartPress::new(h, slot, crate::organize::Item::App(id.clone()), true, touch, x, y);
+                p.result = Some(*i);
+                Grab::Start(p)
+            }
             (Act::Organize(Command::Tile(item, all)), Button::Left) => {
                 self.later(Tick::StartGesture, 450);
                 Grab::Start(StartPress::new(h, slot, item.clone(), *all, touch, x, y))
@@ -557,7 +567,7 @@ impl App {
                     Button::Left => self.act(spot.act, at),
                     Button::Right => {
                         // The menu is about this one, so the card next to the results should be too.
-                        if let Act::Result(i) = spot.act {
+                        if let Act::Result(i) | Act::Organize(Command::SearchApp(i, _)) = spot.act {
                             self.st.selected = i;
                             self.dirty |= topic::SEARCH;
                         }
@@ -937,7 +947,9 @@ impl App {
     /// The text of a field is different now.
     pub fn edited(&mut self, f: Field) {
         match f {
+            Field::FolderName => self.st.start.error = "",
             Field::Search => {
+                self.start_generation = self.start_generation.wrapping_add(1);
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
@@ -1001,6 +1013,7 @@ impl App {
                 VK_Z if ctrl && e.editing() && e.page == Page::Grid => Some(Command::Undo),
                 VK_F2 => self.focus.and_then(|(w, s, p)| match &self.screens[self.index(w)?].spot(s, p)?.0.act {
                     Act::Organize(Command::Tile(x, _)) => Some(Command::Edit(Some(x.clone()))),
+                    Act::Organize(cmd @ Command::SearchApp(_, id)) if cmd.live(&self.st) => Some(Command::Edit(Some(crate::organize::Item::App(id.clone())))),
                     _ => None,
                 }),
                 _ => None,
@@ -1064,6 +1077,7 @@ impl App {
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
                 let n = self.st.results.len().min(crate::views::start::ROWS);
                 if n > 0 {
+                    self.start_generation = self.start_generation.wrapping_add(1);
                     self.st.selected = (self.st.selected + if k == VK_UP { n - 1 } else { 1 }) % n;
                     self.dirty |= topic::SEARCH;
                 }
@@ -1619,7 +1633,11 @@ impl App {
         let Some(n) = self.index(h) else { return };
         if self.screens[n].handle(slot) != h { return; }
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
-        if !target.matches(self.menu_generation, &s) || slot == Slot::Menu && self.shown.menu.is_none() { return; }
+        let start = self.screens[n].surface(slot).is_some_and(|f| f.what == What::Start).then_some(self.start_generation);
+        if start.is_some() && (self.start_painted != self.start_generation || !self.shown.panel.as_ref().is_some_and(|p| p.what == What::Start && p.monitor == self.screens[n].m.id)) {
+            return;
+        }
+        if !target.matches_surface(self.menu_generation, start, &s) || slot == Slot::Menu && self.shown.menu.is_none() { return; }
         if slot == Slot::Settings { self.resume_settings(h); }
         match (what, &s.act) {
             (Ask::Focus, _) => self.focus_on(n, slot, place),

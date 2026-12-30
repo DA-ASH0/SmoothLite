@@ -6,7 +6,7 @@ A Windows 11 taskbar built on [Smooth 0.6.0](https://github.com/fursonek/smooth)
 
 ## Start folders in development
 
-Open a folder tile to see its apps. Use **← Pinned** to go back. Choose **Edit Start**, hold a tile for about half a second or focus it and press **F2**. Holding an unpinned app in All apps adds it to the draft.
+Open a folder tile to see its apps. Use **← Pinned** to go back. Choose **Edit Start**, hold a tile for about half a second or focus it and press **F2**. Holding an unpinned app in All apps or search adds it to the draft. On a touchscreen, hold before dragging. Swiping first scrolls or cancels the gesture.
 
 - Drag to a tile edge to reorder. Pause over the middle of another pinned app until the folder prompt appears, then release and name the folder. Drop on a folder to move into it.
 - To move out, drag an app to **← Pinned** or choose **Move out**. An empty folder disappears.

@@ -16,6 +16,7 @@ pub struct StartPress {
     slot: Slot,
     item: Item,
     all: bool,
+    pub(super) result: Option<usize>,
     touch: bool,
     origin: (f32, f32),
     at: (f32, f32),
@@ -25,20 +26,26 @@ pub struct StartPress {
 }
 impl StartPress {
     pub(super) fn new(win: isize, slot: Slot, item: Item, all: bool, touch: bool, x: f32, y: f32) -> Self {
-        Self { win, slot, item, all, touch, origin: (x, y), at: (x, y), since: Instant::now(), phase: Phase::Tap, center: None }
+        Self { win, slot, item, all, result: None, touch, origin: (x, y), at: (x, y), since: Instant::now(), phase: Phase::Tap, center: None }
     }
-    fn motion(&mut self, x: f32, y: f32, selected: bool) {
+    fn source(&self) -> Command {
+        match (&self.item, self.result) {
+            (Item::App(id), Some(i)) => Command::SearchApp(i, id.clone()),
+            _ => Command::Tile(self.item.clone(), self.all),
+        }
+    }
+    fn motion(&mut self, x: f32, y: f32, editing: bool, selected: bool) {
         self.at = (x, y);
         let (dx, dy) = (x - self.origin.0, y - self.origin.1);
         if matches!(self.phase, Phase::Tap | Phase::Hold) && dx.hypot(dy) > if self.touch { 9. } else { 5. } {
-            self.phase = if self.touch && self.phase == Phase::Tap && !selected && dy.abs() > dx.abs() { Phase::Pan } else { Phase::Drag };
+            self.phase = if self.touch && self.phase == Phase::Tap && (!editing || !selected && dy.abs() > dx.abs()) { Phase::Pan } else { Phase::Drag };
         }
     }
     fn click(&self, elapsed: Duration) -> Option<Command> {
         if self.phase != Phase::Tap {
             return None;
         }
-        Some(if elapsed >= Duration::from_millis(450) { Command::Edit(Some(self.item.clone())) } else { Command::Tile(self.item.clone(), self.all) })
+        Some(if elapsed >= Duration::from_millis(450) { Command::Edit(Some(self.item.clone())) } else { self.source() })
     }
     fn target(&mut self, hit: Option<(Command, Rect)>, root: bool, now: Instant) -> Option<Mark> {
         let prev = self.center.take();
@@ -81,6 +88,7 @@ impl App {
             win::capture(None);
             self.let_go();
         }
+        self.start_generation = self.start_generation.wrapping_add(1);
         self.st.start = Default::default();
         self.st.drafts.remove(&Field::FolderName);
         win::start_area(None);
@@ -101,7 +109,7 @@ impl App {
         }
         let (spot, r) = s.spot(slot, place?)?;
         if let Act::Organize(cmd) = &spot.act {
-            Some((cmd.clone(), r))
+            cmd.live(&self.st).then(|| (cmd.clone(), r))
         } else {
             None
         }
@@ -112,7 +120,7 @@ impl App {
             return;
         }
         let dy = p.at.1 - y;
-        p.motion(x, y, self.st.start.selected.as_ref() == Some(&p.item));
+        p.motion(x, y, self.st.start.editing(), self.st.start.selected.as_ref() == Some(&p.item));
         let slot = p.slot;
         match p.phase {
             Phase::Pan => {
@@ -132,7 +140,7 @@ impl App {
         let hit = self.start_hit(n, p);
         let Grab::Start(p) = &mut self.grab else { return };
         if p.phase == Phase::Tap {
-            if hit.as_ref().is_some_and(|(c, _)| *c == Command::Tile(p.item.clone(), p.all)) {
+            if hit.as_ref().is_some_and(|(c, _)| *c == p.source()) {
                 p.phase = Phase::Hold;
                 let x = p.item.clone();
                 self.start_command(Command::Edit(Some(x)));
@@ -177,10 +185,10 @@ impl App {
         if self.panel() != Some(&What::Start) || self.shown.menu.is_some() {
             return;
         }
-        p.motion(x, y, self.st.start.selected.as_ref() == Some(&p.item));
+        p.motion(x, y, self.st.start.editing(), self.st.start.selected.as_ref() == Some(&p.item));
         let hit = self.start_hit(n, &p);
         match p.phase {
-            Phase::Tap if hit.as_ref().is_some_and(|(c, _)| *c == Command::Tile(p.item.clone(), p.all)) => {
+            Phase::Tap if hit.as_ref().is_some_and(|(c, _)| *c == p.source()) => {
                 if let Some(cmd) = p.click(p.since.elapsed()) {
                     self.start_command(cmd)
                 }
@@ -222,19 +230,52 @@ mod tests {
         }
     }
     #[test]
+    fn search_release_guard_survives_late_timer_and_held_release() {
+        let mut p = contact(false);
+        p.result = Some(2);
+        assert_eq!(p.click(Duration::from_millis(449)), Some(Command::SearchApp(2, "A".into())));
+        assert_eq!(p.click(Duration::from_millis(450)), Some(Command::Edit(Some(p.item.clone()))));
+        p.phase = Phase::Hold;
+        assert_eq!(p.click(Duration::from_millis(600)), None);
+    }
+    #[test]
+    fn touch_needs_hold_or_edit_before_horizontal_or_diagonal_drag() {
+        for (x, y) in [(45., 10.), (45., 28.), (45., 45.), (12., 60.)] {
+            let mut p = contact(true);
+            p.motion(x, y, false, false);
+            assert_eq!(p.phase, Phase::Pan);
+            assert_eq!(p.click(Duration::from_millis(600)), None);
+            p.motion(10., 10., true, true);
+            assert_eq!(p.phase, Phase::Pan);
+            let mut held = contact(true);
+            held.phase = Phase::Hold;
+            held.motion(x, y, true, false);
+            assert_eq!(held.phase, Phase::Drag);
+            let mut selected = contact(true);
+            selected.motion(x, y, true, true);
+            assert_eq!(selected.phase, Phase::Drag);
+        }
+        let mut edit = contact(true);
+        edit.motion(35., 12., true, false);
+        assert_eq!(edit.phase, Phase::Drag);
+        let mut pan = contact(true);
+        pan.motion(11., 45., true, false);
+        assert_eq!(pan.phase, Phase::Pan);
+    }
+    #[test]
     fn touch_pan_never_becomes_a_tap_or_drop_and_hold_never_becomes_a_launch() {
         let mut p = contact(true);
-        p.motion(10., 21., false);
+        p.motion(10., 21., false, false);
         assert_eq!(p.phase, Phase::Pan);
-        p.motion(10., 10., true);
+        p.motion(10., 10., false, true);
         assert_eq!(p.phase, Phase::Pan);
         let mut p = contact(true);
         p.phase = Phase::Hold;
-        p.motion(11., 11., true);
+        p.motion(11., 11., false, true);
         assert_eq!(p.phase, Phase::Hold);
-        p.motion(11., 40., true);
+        p.motion(11., 40., false, true);
         assert_eq!(p.phase, Phase::Drag);
-        p.motion(10., 10., true);
+        p.motion(10., 10., false, true);
         assert_eq!(p.phase, Phase::Drag);
     }
     #[test]
@@ -242,24 +283,24 @@ mod tests {
         let mut p = contact(false);
         let b = Item::App("B".into());
         let t = Instant::now();
-        p.motion(105., 25., false);
+        p.motion(105., 25., false, false);
         assert_eq!(p.phase, Phase::Drag);
         assert_eq!(p.target(target(b.clone()), true, t), Some(Mark::Edge(b.clone(), false)));
-        p.motion(150., 25., false);
+        p.motion(150., 25., false, false);
         assert_eq!(p.target(target(b.clone()), true, t), Some(Mark::Wait(b.clone())));
         assert_eq!(p.target(target(b.clone()), true, t + Duration::from_millis(279)), Some(Mark::Wait(b.clone())));
         assert_eq!(p.target(target(b.clone()), true, t + Duration::from_millis(280)), Some(Mark::Group(b.clone())));
         assert_eq!(p.target(None, true, t), None);
         assert_eq!(p.target(target(b.clone()), true, t + Duration::from_secs(2)), Some(Mark::Wait(b.clone())));
         assert_eq!(p.target(target(b.clone()), false, t), Some(Mark::Edge(b.clone(), false)));
-        p.motion(186., 25., false);
+        p.motion(186., 25., false, false);
         assert_eq!(p.target(target(b.clone()), false, t), Some(Mark::Edge(b, true)));
     }
     #[test]
     fn pinned_back_target_moves_out_and_folder_tiles_cannot_nest() {
         let mut p = contact(false);
         let f = Item::Folder("Tools".into());
-        p.motion(145., 25., false);
+        p.motion(145., 25., false, false);
         assert_eq!(p.target(target(f.clone()), true, Instant::now()), Some(Mark::Group(f.clone())));
         assert_eq!(p.target(Some((Command::Back, rect(0., 0., 100., 40.))), false, Instant::now()), Some(Mark::Out));
         p.item = Item::Folder("Games".into());

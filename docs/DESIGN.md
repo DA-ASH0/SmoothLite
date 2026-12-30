@@ -8,6 +8,10 @@ The editor owns a draft, up to 64 undo steps and one reversal of the last Done w
 
 Pointer capture distinguishes a click, a 450 ms hold, a drag and vertical touch scrolling. The center of a second app needs 280 ms of continuous dwell before release can open naming. No gesture opens a document or launches the held app after the threshold. Only the Start panel takes primary pointer contacts directly. Settings keeps its separate input window. Move and position rows share the same model as drag. Stable item identity restores focus after a move.
 
+App search rows and the matching Open button carry the rendered app ID and result index. Both use the same hold guard as pins, including the elapsed-time check on release if the timer ran late. Document and web results keep their ordinary actions. Before editing, a touch swipe in any direction pans or cancels. After a hold, or on a selected tile in the editor, movement can drag. Vertical swipes on unselected tiles still scroll.
+
+Start automation targets bind the item, command and generation. Navigation, editing, search changes and reordering invalidate earlier requests before the next dispatch. Stale controls cannot follow a recycled position. Validation and save conflicts publish read-only status text and request a screen reader announcement. The name field also carries its current error. Use the synthetic renderer with verify-start on search, start-invalid and start-conflict to check the actual control tree.
+
 Synthetic review uses start-grid, start-folder, start-edit, start-name, start-move, start-insert, start-compact and start-inside. Compact samples use 420 by 360 logical units. Sample icons can use initials. Check hardware touch, real icons, screen reader announcements, cross-monitor capture, taskbar transitions and outside clicks with independent Settings on an authorized desktop.
 
 ## Maintenance after 0.6.10

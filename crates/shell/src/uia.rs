@@ -34,27 +34,41 @@ pub enum Ask {
     Text(String),
 }
 
-/// Menu places are recycled. Carry their lifetime and command through both
+/// Start and menu places are recycled. Carry their lifetime and command through both
 /// the COM provider and the event queue, even when the HWND stays the same.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
     pub id: usize,
     generation: u64,
+    start: bool,
+    command: Option<crate::organize::Command>,
     audio: Option<crate::state::AudioControl>,
     action: Option<(std::mem::Discriminant<Act>, Option<SettingsCommand>, String)>,
 }
 
 impl Target {
+    #[cfg(test)]
     fn new(id: usize, generation: u64, spot: Option<&crate::ui::Spot>) -> Self {
+        Self::surface(id, generation, None, spot)
+    }
+    fn surface(id: usize, generation: u64, start: Option<u64>, spot: Option<&crate::ui::Spot>) -> Self {
         let menu = id >> 20 == surface_no(Slot::Menu);
-        let action = spot.filter(|s| menu || s.role == Role::Text || id >> 20 == surface_no(Slot::Settings)).map(|s| {
+        let command = spot.and_then(|s| match &s.act {
+            Act::Organize(c) => Some(c.clone()),
+            _ => None,
+        });
+        let action = spot.filter(|s| start.is_some() || menu || s.role == Role::Text || id >> 20 == surface_no(Slot::Settings)).map(|s| {
             let command = match s.act { Act::ConfirmSettings(cmd) => Some(cmd), _ => None };
             (std::mem::discriminant(&s.act), command, s.label.clone())
         });
-        Self { id, audio: spot.and_then(|s| s.act.audio_control()), generation: if menu { generation } else { 0 }, action }
+        Self { id, audio: spot.and_then(|s| s.act.audio_control()), generation: start.unwrap_or(if menu { generation } else { 0 }), start: start.is_some(), command, action }
     }
-    pub fn matches(&self, generation: u64, spot: &crate::ui::Spot) -> bool {
-        *self == Self::new(self.id, generation, Some(spot))
+    pub fn matches_surface(&self, generation: u64, start: Option<u64>, spot: &crate::ui::Spot) -> bool {
+        *self == Self::surface(self.id, generation, start, Some(spot))
+    }
+    #[cfg(test)]
+    fn matches(&self, generation: u64, spot: &crate::ui::Spot) -> bool {
+        self.matches_surface(generation, None, spot)
     }
 }
 
@@ -146,9 +160,13 @@ pub fn publish(a: &App) {
             if slot == Slot::Menu && !a.shown.menu.as_ref().is_some_and(|p| p.monitor == s.m.id && p.what == f.what) {
                 continue;
             }
+            let start = (f.what == What::Start).then_some(a.start_generation);
+            if start.is_some() && (a.start_painted != a.start_generation || !a.shown.panel.as_ref().is_some_and(|p| p.what == What::Start && p.monitor == s.m.id)) {
+                continue;
+            }
             let group = surface_no(slot) << 20 | GROUP;
             let px = |r: Rect| crate::surface::px(r, s.scale);
-            let node = Node { target: Target::new(group, a.menu_generation, None), id: group, parent: 0, name: crate::views::title(&a.st, &f.what), role: None, r: px(f.rect), value: 0.0, text: None, secret: false, hidden: false };
+            let node = Node { target: Target::surface(group, a.menu_generation, start, None), id: group, parent: 0, name: crate::views::title(&a.st, &f.what), role: None, r: px(f.rect), value: 0.0, text: None, secret: false, hidden: false };
             if slot == Slot::Menu {
                 // Until a row is focused the menu group owns focus, never Start search.
                 out.focus = group;
@@ -166,7 +184,7 @@ pub fn publish(a: &App) {
                 }
                 let hidden = matches!(p, Place::Body(_)) && !f.page.in_view(r);
                 out.nodes.push(Node {
-                    target: Target::new(id, a.menu_generation, Some(spot)),
+                    target: Target::surface(id, a.menu_generation, start, Some(spot)),
                     id,
                     parent: group,
                     name: if spot.detail.is_empty() { spot.label.clone() } else { format!("{}, {}", spot.label, spot.detail) },
@@ -191,6 +209,7 @@ pub fn publish(a: &App) {
     }
     // The keyboard stays in the field while the arrows move through a list: say what is chosen.
     let chosen = match a.panel() {
+        Some(What::Start) if !a.st.start.error.is_empty() => Some(a.st.start.error.to_string()),
         Some(What::Start) => a.st.results.get(a.st.selected).map(|h| format!("{}, {}", h.title, h.kind)),
         Some(What::Clips) => a.st.clips.get(a.st.selected).and_then(|id| a.st.stash.get(*id)).map(crate::views::clips::title),
         Some(What::Switcher) => a.st.switch.get(a.st.selected).and_then(|h| a.st.wins.iter().find(|w| w.hwnd == *h)).map(|w| w.title.clone()),
@@ -422,7 +441,7 @@ impl IRawElementProviderFragment_Impl for Item_Impl {
             self.get(|_| ())?;
             let g = self.target.generation;
             let parts = [UiaAppendRuntimeId as i32, self.target.id as i32, g as i32, (g >> 32) as i32];
-            let len = if self.target.id >> 20 == surface_no(Slot::Menu) { 4 } else { 2 };
+            let len = if self.target.start || self.target.id >> 20 == surface_no(Slot::Menu) { 4 } else { 2 };
             let a = SafeArrayCreateVector(VT_I4, 0, len as u32);
             for (i, v) in parts[..len].iter().enumerate() {
                 SafeArrayPutElement(a, &(i as i32), v as *const i32 as _)?;
@@ -534,6 +553,40 @@ mod tests {
         let target = Target::new(id, 0, Some(&spot));
         spot.act = Act::Output("b".into());
         assert!(!target.matches(0, &spot));
+    }
+
+    #[test]
+    fn start_providers_and_queued_requests_expire_on_navigation_reorder_and_edit() {
+        use crate::organize::{Command, Item as Tile};
+        let win = -71;
+        let id = encode(Slot::Sheet, Place::Body(0));
+        let spot = |cmd| crate::ui::Spot {
+            act: Act::Organize(cmd), r: Rect::default(), alt: Act::None, label: "Tools".into(),
+            detail: String::new(), role: Role::Button, glow: None, value: 0., tip: None, take: None, drag: None, pic: None,
+        };
+        let open = spot(Command::Tile(Tile::Folder("Tools".into()), false));
+        let app = spot(Command::Tile(Tile::App("Tools".into()), false));
+        let publish_row = |target| {
+            let row = Node { id, target, parent: GROUP, name: "Tools".into(), role: Some(Role::Button),
+                r: Rect::default(), value: 0., text: None, secret: false, hidden: false };
+            SNAPS.with_borrow_mut(|s| s.insert(win, Rc::new(Snap { nodes: vec![row], ..Default::default() })));
+        };
+        let original = Target::surface(id, 0, Some(5), Some(&open));
+        let provider = Item { win, target: original.clone() };
+        publish_row(original.clone());
+        assert!(provider.get(|_| ()).is_ok());
+        assert!(original.matches_surface(0, Some(5), &open));
+        assert!(!original.matches_surface(0, None, &open));
+        // Identical displayed names can refer to an app, a folder or a new operation.
+        assert!(!original.matches_surface(0, Some(5), &app));
+        assert!(!original.matches_surface(0, Some(5), &spot(Command::Rename)));
+        for (generation, current) in [(6, &app), (7, &open), (8, &open)] {
+            assert!(!original.matches_surface(0, Some(generation), current));
+            publish_row(Target::surface(id, 0, Some(generation), Some(current)));
+            assert!(provider.again().request(Ask::Press).is_err());
+            assert!(provider.again().request(Ask::Focus).is_err());
+        }
+        SNAPS.with_borrow_mut(|s| s.remove(&win));
     }
 
     #[test]
