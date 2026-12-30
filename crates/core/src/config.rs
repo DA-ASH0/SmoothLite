@@ -309,6 +309,9 @@ pub struct SearchCfg {
 pub struct Alerts {
     pub do_not_disturb: bool,
     pub in_pill: bool,
+    pub banners: bool,
+    pub chime: bool,
+    pub banner_text: bool,
     pub codes: bool,
     pub seconds: u32,
     pub agents: Agents,
@@ -478,7 +481,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, banners: false, chime: false, banner_text: false, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -546,7 +549,7 @@ impl Config {
     }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
-        self.home.notifications || self.alerts.in_pill || self.alerts.codes
+        self.home.notifications || self.alerts.banners || self.alerts.in_pill || self.alerts.codes
     }
     pub fn repair(&mut self) {
         // A language this version does not have, from a newer one or a typo, follows the system.

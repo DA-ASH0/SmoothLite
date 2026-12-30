@@ -149,7 +149,7 @@ fn verify_settings(gfx: &Rc<Gfx>, st: &State, scale: f32) -> Result<()> {
         let ctx = Ctx { apps: 0, monitor: 1, w, h };
         let motion = smooth_motion::Motion { reduced: true, ..Default::default() };
         let cx = Cx { gfx, st, motion, ctx, scale, lens: &lens };
-        for page in [Page::Look, Page::Tray, Page::About, Page::Search] {
+        for page in [Page::Look, Page::Tray, Page::About, Page::Search, Page::Alerts] {
             let what = What::Settings(page);
             let r = layout::middle(ctx, views::size(st, &gfx.shared, ctx, &what));
             let mut s = Surface::new(&cx, &style, (w * scale, h * scale), &what, r, (0.5, 0.5))?;
@@ -242,7 +242,30 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
-        "bar" => return Some(vec![]),
+        "banner-quick" | "banner-calendar" | "banner-private" | "banner-wifi" => {
+                st.cfg.alerts.banners = true;
+                st.cfg.alerts.banner_text = name != "banner-private";
+                st.month = true;
+                let panel = match name {
+                    "banner-calendar" => Quick::Calendar,
+                    "banner-wifi" => Quick::Wifi,
+                    _ => Quick::Main,
+                };
+                return Some(vec![What::Quick(panel), What::Banner(1, 0, false)]);
+            }
+            "alerts-on" | "alerts-partial" | "alerts-denied" | "alerts-unavailable" | "alerts-quiet" => {
+                use os::desktop_alerts::Status;
+                st.cfg.alerts.banners = true;
+                st.listener = match name {
+                    "alerts-partial" => Status::Partial,
+                    "alerts-denied" => Status::Denied,
+                    "alerts-unavailable" => Status::Unavailable,
+                    "alerts-quiet" => Status::Quiet,
+                    _ => Status::Ready,
+                };
+                What::Settings(Page::Alerts)
+            }
+            "bar" => return Some(vec![]),
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -793,7 +816,12 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, compact: bool, sh
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     if compact || short { ctx.w = 800.; ctx.h = if short { 350. } else { 450. }; }
     let dock = matches!(list, [What::Start, What::Island(Island::Apps)]);
+    let banner = matches!(list, [What::Quick(_), What::Banner(..)]);
     let (w, h) = match list.first() {
+        Some(x) if banner => {
+            let (w, h) = views::size(st, sh, ctx, x);
+            (w.max(crate::banners::WIDTH) + 80., h + if short { 138. } else if matches!(x, What::Quick(Quick::Wifi)) { 320. } else { 212. })
+        }
         _ if dock => {
             if !compact {
                 ctx.w = 1366.;
@@ -840,6 +868,18 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, compact: bool, sh
                     let pal = crate::surface::finish(st, &What::Start);
                     p.fill_gradient(r, views::radius(&What::Start, r.h), &[(0., pal.tint.0), (1., pal.tint.1)], false);
                     view(p, st, ctx, &What::Start, r);
+                }
+            }
+            Some(x) if banner => {
+                let (pw, ph) = views::size(st, sh, ctx, x);
+                let r = rect(w - 40. - pw, h - 40. - ph, pw, ph);
+                glass(p, st, r, views::radius(x, ph));
+                view(p, st, ctx, x, r);
+                let slots = crate::banners::slots(rect(28., 0., w - 56., h), [r], st.notes.len());
+                for (i, b) in slots.iter().enumerate() {
+                    let what = What::Banner(st.notes[i].id, if i == 0 { st.notes.len() - slots.len() } else { 0 }, b.h < crate::banners::HEIGHT);
+                    glass(p, st, *b, views::radius(&what, b.h));
+                    view(p, st, ctx, &what, *b);
                 }
             }
             None => unreachable!(),

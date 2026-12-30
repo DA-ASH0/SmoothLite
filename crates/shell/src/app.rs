@@ -36,6 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    Banners,
     Sample,
     Minute,
     Second,
@@ -273,7 +274,7 @@ impl App {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net)),
-            notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
+            notes: Self::listen(&st, &link),
             light: power::brightness(link.post(Msg::Screens)),
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
@@ -444,17 +445,25 @@ impl App {
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
         if self.dirty != 0 {
+            self.guard_banners();
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
+            self.finish_banners();
         }
         let now = Instant::now();
         let mut next = None::<Instant>;
         for s in &mut self.screens {
+            let closing = s.closing();
             if let Some(t) = s.tick(now) {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
+            if closing && !s.closing() && self.st.banners.active() {
+                self.dirty |= topic::NOTES;
+                next = Some(now);
+            }
         }
+        if self.st.cfg.alerts.banners && self.dirty & (topic::VIEW | topic::NOTES) != 0 { return Some(now); }
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
@@ -603,6 +612,7 @@ impl App {
                 };
                 let _ = self.to.stats.send(ask);
             }
+            Tick::Banners => self.dirty |= topic::NOTES,
             Tick::Pill => {
                 let now = Instant::now();
                 if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
@@ -822,6 +832,7 @@ impl App {
             }
             Ev::Display => self.after(Tick::Display, 400),
             Ev::Resumed => {
+                if self.st.cfg.alerts.banners { self.reset_listener(self.visible); }
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
@@ -833,6 +844,7 @@ impl App {
             }
             Ev::Visible(on) => {
                 self.screen_time();
+                if self.st.cfg.alerts.banners && self.visible != on { self.reset_listener(on); }
                 self.visible = on;
                 self.dirty |= topic::CLOCK;
             }
@@ -1613,7 +1625,7 @@ impl App {
                 away,
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                middle: (!full && self.st.banners.active() && self.st.banners.monitor == id) || panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: !self.st.cfg.look.hide_pill && (pointed || shot || self.news(full)),
             });
             if s.side != side {
@@ -1968,12 +1980,113 @@ impl App {
 
     // Things that happen to the user.
 
+    fn listen(st: &State, link: &Link) -> Option<Sender<notify::Cmd>> {
+        if !st.cfg.reads_notifications() {
+            return None;
+        }
+        let epoch = st.generation;
+        let post_event = link.post(Msg::Notes);
+        let post: os::Post<notify::Event> = std::sync::Arc::new(move |e| post_event(notify::Event::Epoch(epoch, Box::new(e))));
+        Some(if st.cfg.alerts.banners { os::desktop_alerts::start(post) } else { notify::start(post) })
+    }
+
+    pub(crate) fn reset_listener(&mut self, resume: bool) {
+        self.to.notes(notify::Cmd::Stop);
+        self.to.notes = None;
+        self.st.generation = self.st.generation.wrapping_add(1);
+        self.st.notes.clear();
+        self.st.notes_denied = false;
+        self.st.listener = Default::default();
+        self.st.banners.clear();
+        self.st.icons.borrow_mut().retain(|k, _| !k.starts_with(FACE));
+        if resume {
+            self.to.notes = Self::listen(&self.st, &self.link);
+        }
+        self.dirty |= topic::NOTES | topic::VIEW;
+    }
+
+    fn delivery_allowed(&mut self) -> bool {
+        use os::desktop_alerts::{status, Status};
+        let current = status();
+        if current == Status::Ready {
+            return true;
+        }
+        self.st.banners.clear();
+        self.st.listener = current;
+        self.st.notes_denied = current == Status::Denied;
+        if current != Status::Quiet {
+            self.st.notes.clear();
+        }
+        self.to.notes(notify::Cmd::Resync);
+        self.dirty |= topic::NOTES | topic::VIEW;
+        false
+    }
+
+    fn guard_banners(&mut self) {
+        if !self.st.banners.active() {
+            return;
+        }
+        let monitor = self.st.banners.monitor;
+        if !self.visible || self.game || self.quiet() || self.covered.contains(&monitor) || self.screen(monitor).is_none() {
+            self.st.banners.clear();
+        } else if self.delivery_allowed() {
+            self.st.banners.retain(&self.st.notes, &self.st.cfg.alerts.muted, Instant::now());
+        }
+    }
+
+    fn finish_banners(&mut self) {
+        if !self.st.banners.active() {
+            return;
+        }
+        let ids = self.screens.iter().flat_map(|s| s.presented()).collect::<Vec<_>>();
+        let cfg = &self.st.cfg.alerts;
+        if self.st.banners.presented(&ids, Instant::now(), cfg.seconds, cfg.chime) && self.delivery_allowed() {
+            self.st.banners.sound_failed = !os::desktop_alerts::chime();
+            if self.st.banners.sound_failed {
+                self.dirty |= topic::VIEW;
+            }
+        }
+        if let Some(t) = self.st.banners.next() {
+            self.at(Tick::Banners, t.min(Instant::now() + Duration::from_secs(1)));
+        }
+    }
+
     fn notes(&mut self, e: notify::Event) {
         if self.to.notes.is_none() {
             // Read before they were switched off.
             return;
         }
         match e {
+            notify::Event::Epoch(epoch, e) => {
+                return if epoch == self.st.generation {
+                    self.notes(*e);
+                }
+            }
+            notify::Event::Desktop(status, notes, new) => {
+                use os::desktop_alerts::Status;
+                self.st.listener = status;
+                self.st.notes_denied = status == Status::Denied;
+                self.st.notes = notes;
+                let enabled = matches!(status, Status::Ready | Status::Partial);
+                if !enabled {
+                    self.st.banners.clear();
+                }
+                if enabled && !self.quiet() && self.visible && !self.game {
+                    let monitor = self.shown.menu.as_ref().or(self.shown.panel.as_ref()).map_or_else(|| self.here(), |p| p.monitor);
+                    let now = Instant::now();
+                    let utc = util::now();
+                    for n in self.st.notes.iter().rev() {
+                        if new.contains(&n.id)
+                            && !self.st.cfg.alerts.muted.contains(&n.aumid)
+                            && !(self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(n)))
+                            && (0..=5).contains(&(utc - n.at))
+                            && !self.told_by_shot(&n.aumid)
+                        {
+                            self.st.banners.push(monitor, n.id, now);
+                        }
+                    }
+                }
+            }
             notify::Event::Denied => self.st.notes_denied = true,
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
@@ -2107,7 +2220,7 @@ impl App {
             tray::Event::Balloon { hwnd, title, body } => {
                 let exe = self.st.tray.iter().find(|i| i.hwnd == hwnd).and_then(|i| util::process_path(tray::owner_pid(i))).unwrap_or_default();
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
-                if !self.st.cfg.alerts.muted.contains(&id) {
+                if !self.st.cfg.alerts.banners && !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
                     self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
                 }
@@ -2320,10 +2433,16 @@ impl App {
             self.st.events.clear();
             self.later(Tick::Calendars, 0);
         }
-        if now.reads_notifications() != self.to.notes.is_some() {
-            self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
-            self.st.notes.clear();
-            self.st.notes_denied = false;
+        if now.reads_notifications() != was.reads_notifications() || was.alerts.banners != now.alerts.banners {
+            self.reset_listener(!now.alerts.banners || self.visible);
+            if now.alerts.banners {
+                self.st.toast = None;
+                self.st.code = None;
+            }
+        }
+        if was.alerts.banner_text != now.alerts.banner_text || was.alerts.chime != now.alerts.chime {
+            self.st.banners.clear();
+            self.st.banners.sound_failed = false;
         }
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);
@@ -2405,6 +2524,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        self.to.notes(notify::Cmd::Stop);
         self.screen_time();
         self.save();
         audio::stop_listening();

@@ -353,7 +353,9 @@ impl App {
             }
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::NotesClear => {
-                self.to.notes(notify::Cmd::Clear);
+                self.to.notes(if self.st.cfg.alerts.banners {
+                    notify::Cmd::RemoveShown(self.st.notes.iter().map(|n| n.id).collect())
+                } else { notify::Cmd::Clear });
                 self.st.notes.clear();
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
@@ -490,6 +492,22 @@ impl App {
                         }));
                     }
                 });
+            }
+            Act::ListenRipple => {
+                if self.st.cfg.alerts.banners && !self.quiet() && smooth_platform::desktop_alerts::status() == smooth_platform::desktop_alerts::Status::Ready {
+                    self.st.banners.sound_failed = !smooth_platform::desktop_alerts::chime();
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::RetryAlerts => {
+                if self.st.cfg.alerts.banners { self.reset_listener(true); }
+            }
+            Act::AlertAccess => {
+                if self.st.cfg.alerts.banners {
+                    if let Some(tx) = &self.to.notes {
+                        smooth_platform::desktop_alerts::request(tx.clone());
+                    }
+                }
             }
             Act::Url(u) => {
                 self.expect();

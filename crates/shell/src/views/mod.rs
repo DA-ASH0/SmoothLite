@@ -51,6 +51,7 @@ pub mod topic {
 pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
+        What::Banner(..) => tr("Notifications").into(),
         What::Home => tr("Home").into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
@@ -115,6 +116,8 @@ pub fn topics(w: &What) -> u32 {
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW | ICONS,
+        What::Banner(..) => NOTES | VIEW,
+        What::Settings(Page::Alerts) => NOTES | TIMER | VIEW | EDIT | ICONS | UPDATE,
         What::Tip(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }
@@ -180,6 +183,7 @@ pub fn key(st: &State, w: &What) -> Key {
 /// Size in units of the interface, before scaling.
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
+        What::Banner(_, _, compact) => (crate::banners::WIDTH, if *compact { crate::banners::COMPACT } else { crate::banners::HEIGHT }),
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
         What::Start => start::size(st, ctx),
@@ -213,6 +217,7 @@ pub fn radius(w: &What, h: f32) -> f32 {
         What::Island(_) => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
+        What::Banner(..) => 21.,
         What::Tip(_) => 11.0,
         What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
         _ => 28.0,
@@ -221,6 +226,7 @@ pub fn radius(w: &What, h: f32) -> f32 {
 
 pub fn draw(ui: &mut Ui, w: &What) {
     match w {
+        What::Banner(id, more, compact) => crate::banners::draw(ui, *id, *more, *compact),
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),

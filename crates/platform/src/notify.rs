@@ -28,13 +28,18 @@ pub struct Note {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
+    Epoch(u64, Box<Event>),
+    Desktop(crate::desktop_alerts::Status, Vec<Note>, Vec<u32>),
     /// Windows does not let us read them.
     Denied,
     /// Everything there is, and which of it is new.
     All(Vec<Note>, Vec<u32>),
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Cmd {
+    Stop,
+    Resync,
+    RemoveShown(Vec<u32>),
     Look,
     Remove(u32),
     Clear,
@@ -152,6 +157,8 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                     (cleared, forced) = (true, true);
                     looks.again();
                 }
+                Ok(Cmd::Stop) => break,
+                Ok(Cmd::RemoveShown(_) | Cmd::Resync) => continue,
                 Ok(Cmd::Look) => looks.again(),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(_) => break,

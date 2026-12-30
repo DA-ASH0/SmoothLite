@@ -2,6 +2,12 @@
 
 A Windows 11 taskbar built on [Smooth 0.6.0](https://github.com/fursonek/smooth). This independent fork keeps Smooth's original glass panels and adds a desktop layout editor, compact Start menu and a separate monthly calendar.
 
+## In development · Desktop banners
+
+In **Settings → Features → Notifications**, turn on **SmoothLite banners** to display alerts above open panels. Message previews and the Ripple chime are separate choices, both off by default. This mode reads permitted notifications locally, replaces the notification pill and pauses automatic login-code suggestions. Use Home or Windows Notification Center to read and dismiss messages.
+
+Keep Windows notifications and Notification Center enabled. Test a noncritical app first. To avoid duplicates, turn off only that app’s Windows banners and sound after confirming delivery. Leave important calls and alarms on Windows. Use **Mute in SmoothLite** for those senders when listed. If access fails, SmoothLite closes or you turn off banners, restore Windows banners and sound manually. See [delivery limits and privacy](docs/DESIGN.md#desktop-notifications-in-development).
+
 ## Update from 0.6.3 through 0.6.7
 
 In versions 0.6.5 through 0.6.7 open **Settings → System → About and updates**. In earlier versions open **Settings → About**. Choose **Check for updates**, then **Update and restart** when ready. The update backs up the config and checks the downloaded program against the release metadata. This Windows x64 build is unsigned.

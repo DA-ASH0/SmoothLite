@@ -244,7 +244,7 @@ impl List<'_, '_, '_> {
         let w = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
         let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
         // Keep the controls in place when the description changes.
-        let r = if self.page == Page::Dock && self.a.w < 560. {
+        let r = if matches!(self.page, Page::Dock | Page::Alerts) && self.a.w < 560. {
             let card = self.a.cut_top(102.).inset(0., 3.);
             if self.dry {
                 return;
@@ -696,9 +696,38 @@ fn rows(l: &mut List, p: Page) {
         Page::Alerts => {
             l.section(tr("Notifications"));
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
-            l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
+            l.toggle("SmoothLite banners", "Read Windows notifications locally and show them above panels", cfg.alerts.banners, |c| c.alerts.banners ^= true);
+            if cfg.alerts.banners {
+                use smooth_platform::desktop_alerts::Status;
+                match st.listener {
+                    Status::Ready => l.note("Access allowed. Check delivery before silencing Windows. Banners replace the notification pill and code suggestions."),
+                    Status::Partial => l.note("Some senders are unreadable or unidentified. Keep Windows alerts on for them."),
+                    Status::Checking => l.note("Checking Windows notification access. Keep Windows alerts on."),
+                    Status::Quiet => l.note("Windows is limiting notifications. Banners and sound are paused, including priority alerts."),
+                    Status::Denied => {
+                        l.button("Access needed", "Request local notification access", "Allow access", Act::AlertAccess);
+                        l.button("If Windows denied access", "Check notification privacy permissions", "Open settings", Act::Url("ms-settings:privacy-notifications".into()));
+                    }
+                    Status::Unavailable => l.button("Banners unavailable", "Restore Windows banners and sound", "Retry", Act::RetryAlerts),
+                }
+                l.toggle("Show message text", "May reveal private messages and login codes", cfg.alerts.banner_text, |c| c.alerts.banner_text ^= true);
+                l.toggle("Ripple chime", "Play once for a group of new banners", cfg.alerts.chime, |c| c.alerts.chime ^= true);
+                if matches!(st.listener, Status::Ready | Status::Partial) && !cfg.alerts.do_not_disturb && !st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) {
+                    l.button("Preview Ripple", "Plays once at the current volume", "Listen", Act::ListenRipple);
+                }
+                if st.banners.sound_failed {
+                    l.note("Ripple could not play. Check audio output or restore Windows sound.");
+                }
+                l.button("Windows notifications", "Windows controls each app separately", "Open settings", Act::Url("ms-settings:notifications".into()));
+                l.note("Keep notifications and Notification Center on. After testing each app, turn off its Windows banners and sound to avoid duplicates. Restore both if SmoothLite stops or loses access. Keep critical alerts on Windows.");
+            } else {
+                l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
+                l.note("If you silenced apps in Windows, restore their banners and sound in Windows notification settings.");
+            }
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
-            l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
+            if !cfg.alerts.banners {
+                l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
+            }
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
             l.section("T3 Code");
             l.pick(
@@ -707,14 +736,36 @@ fn rows(l: &mut List, p: Page) {
                 picks!(cfg.alerts.agents, alerts.agents; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
             );
             l.section(tr("From other programs"));
+            if cfg.alerts.banners {
+                let mut seen = std::collections::HashSet::new();
+                for n in &st.notes {
+                    if n.aumid.is_empty() || cfg.alerts.muted.contains(&n.aumid) || !seen.insert(n.aumid.as_str()) {
+                        continue;
+                    }
+                    let id = n.aumid.clone();
+                    let name = if n.app.is_empty() { st.app_name(&id) } else { n.app.clone() };
+                    l.button(
+                        &name,
+                        "Use Windows alerts only",
+                        "Mute in SmoothLite",
+                        Act::Set(Rc::new(move |c| {
+                            if !c.alerts.muted.contains(&id) {
+                                c.alerts.muted.push(id.clone());
+                            }
+                        })),
+                    );
+                }
+            }
             for id in &cfg.alerts.muted {
                 let k = id.clone();
                 l.button(&st.app_name(id), tr("Muted"), tr("Unmute"), Act::Set(Rc::new(move |c| c.alerts.muted.retain(|x| *x != k))));
             }
-            if st.notes_denied {
+            if st.notes_denied && !cfg.alerts.banners {
                 l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
             }
-            l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
+            if !cfg.alerts.banners {
+                l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
+            }
         }
         Page::Keys => {
             l.section(tr("Taken over from Windows"));

@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 /// Something that can be shown in a piece of glass.
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
+    Banner(u32, usize, bool),
     Island(Island),
     Home,
     Start,
@@ -252,6 +253,9 @@ impl SettingsCommand {
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    AlertAccess,
+    ListenRipple,
+    RetryAlerts,
     MoveSettings,
     Reload,
     ConfirmSettings(SettingsCommand),
@@ -523,6 +527,9 @@ pub struct State {
 
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
+    pub banners: crate::banners::Queue,
+    pub listener: os::desktop_alerts::Status,
+    pub generation: u64,
     pub toast: Option<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
@@ -631,6 +638,9 @@ impl State {
             top: vec![],
             notes: vec![],
             notes_denied: false,
+            banners: Default::default(),
+            listener: Default::default(),
+            generation: 0,
             toast: None,
             code: None,
             shot: None,

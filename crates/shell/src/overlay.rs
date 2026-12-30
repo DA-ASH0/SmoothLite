@@ -202,6 +202,7 @@ pub struct Overlay {
     pub bar: Vec<(Island, Surface)>,
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
+    banners: Vec<Surface>,
     pop: Option<Surface>,
     sheet: Option<Surface>,
     menu: Option<Surface>,
@@ -281,6 +282,7 @@ impl Overlay {
             strip_at: None,
             bar: vec![],
             carriers: vec![],
+            banners: vec![],
             pop: None,
             sheet: None,
             menu: None,
@@ -338,6 +340,7 @@ impl Overlay {
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
         }
+        for s in &mut self.banners { s.redo(&cx, &self.style)?; }
         self.target = None;
         Ok(())
     }
@@ -611,11 +614,67 @@ impl Overlay {
             window.place(px(sheet.rect, self.scale), &self.m, (crate::surface::corners(st, &sheet.what, sheet.rect.h) * self.scale) as i32)?;
         }
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
+        if st.banners.active() || !self.banners.is_empty() { self.arrange_banners(st, motion, dirty)?; }
         if self.cargo.is_none() {
             self.pictures(motion);
         }
         self.mask(st);
         Ok(())
+    }
+
+    // Separate passive surfaces, deliberately excluded from the input mask, keyboard slots
+    // and activation logic. They share the same logical coordinates as actual flyouts.
+    fn arrange_banners(&mut self, st: &State, motion: Motion, dirty: u32) -> Result<()> {
+        let q = &st.banners;
+        let mut wanted = Vec::new();
+        if q.active() && q.monitor == self.m.id && !self.kept_off && self.cargo.is_none() {
+            let obstacles = self
+                .bar
+                .iter()
+                .filter(|(i, _)| self.side.shows(*i))
+                .map(|(_, s)| s.rect)
+                .chain([&self.pop, &self.sheet, &self.menu, &self.tip].into_iter().flatten().map(|s| s.rect))
+                .chain(self.leaving.iter().map(|(s, _)| s.rect));
+            let count = q.ids().count();
+            let slots = crate::banners::slots(self.settings_area(st), obstacles, count);
+            let extra = count - slots.len();
+            for (i, (r, id)) in slots.into_iter().zip(q.ids()).enumerate() {
+                wanted.push((What::Banner(id, if i == 0 { extra } else { 0 }, r.h < crate::banners::HEIGHT), r));
+            }
+        }
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let size = (self.m.w as f32, self.m.h as f32);
+        let children = self.panels.Children()?;
+        for i in (0..self.banners.len()).rev() {
+            if !wanted.iter().any(|(w, _)| *w == self.banners[i].what) {
+                children.Remove(&self.banners[i].glass.root)?;
+                self.banners.remove(i);
+            }
+        }
+        for (what, r) in wanted {
+            if let Some(s) = self.banners.iter_mut().find(|s| s.what == what) {
+                // Jump to safe coordinates before an expanding panel can obscure anything.
+                s.update(&cx, &what, r, dirty, None)?;
+            } else {
+                let s = Surface::new(&cx, &self.style, size, &what, r, (0.5, 0.5))?;
+                if motion.reduced {
+                    s.glass.show()?;
+                } else {
+                    s.glass.pop_in(px(r, self.scale).center_point(), motion.popover())?;
+                }
+                children.InsertAtTop(&s.glass.root)?;
+                self.banners.push(s);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn presented(&self) -> impl Iterator<Item = u32> + '_ {
+        self.banners.iter().filter_map(|s| if let What::Banner(id, _, _) = s.what { Some(id) } else { None })
+    }
+
+    pub fn closing(&self) -> bool {
+        !self.leaving.is_empty()
     }
 
     /// The picture of a carried window, if any of it is on this screen.
@@ -1071,6 +1130,7 @@ impl Overlay {
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             soon(s.tick(now));
         }
+        for s in &mut self.banners { soon(s.tick(now)); }
         self.leaving.retain_mut(|(s, c)| {
             let t = s.tick(now);
             soon(t);
