@@ -2579,9 +2579,7 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps {
             self.windows();
         }
-        if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
-            crate::search::pins_changed(&mut self.st);
-        }
+        crate::search::refresh_pin_actions(&mut self.st, &was.bar);
         if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
             self.later(Tick::Stats, 0);
         }

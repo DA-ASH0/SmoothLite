@@ -383,6 +383,21 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Start
         }
+        "search-hidden-pin" | "search-revealed-pin" => {
+            let id = "Notes".to_string();
+            st.taskbar_pins.push(id.clone());
+            st.cfg.bar.hidden_apps.push(id.clone());
+            st.drafts.insert(Field::Search, TextBox::new("notes"));
+            st.field = Some(Field::Search);
+            st.results = crate::search::results(st, "notes");
+            st.selected = 0;
+            if name == "search-revealed-pin" {
+                let was = st.cfg.bar.clone();
+                st.cfg.bar.pin_app(id, st.taskbar_pins.clone());
+                crate::search::refresh_pin_actions(st, &was);
+            }
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);

@@ -92,8 +92,12 @@ pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
     };
     [run, v, gone]
 }
-/// After something was pinned or unpinned, with the results still on the screen.
-pub fn pins_changed(st: &mut State) {
+/// Revealing a hidden pin changes the cached action even when both pin lists stay the same.
+pub fn refresh_pin_actions(st: &mut State, was: &smooth_core::config::Bar) {
+    let now = &st.cfg.bar;
+    if st.results.is_empty() || (was.pins == now.pins && was.start_pins == now.start_pins && was.hidden_apps == now.hidden_apps) {
+        return;
+    }
     let more: Vec<_> = st.results.iter().map(|h| if let Act::Launch(id) = &h.act { Some(with_app(st, id).concat()) } else { None }).collect();
     for (h, more) in st.results.iter_mut().zip(more) {
         h.more = more.unwrap_or(std::mem::take(&mut h.more));
@@ -217,10 +221,31 @@ mod tests {
         st.results = results(&st, "notep");
         let can = |st: &State, on: bool| st.results[0].more.iter().any(|m| matches!(&m.2, Act::StartPin(id, x) if id == "notepad" && *x == on));
         assert!(can(&st, true) && !can(&st, false));
+        let was = st.cfg.bar.clone();
         st.cfg.bar.start_pins = Some(vec!["notepad".into()]);
-        pins_changed(&mut st);
+        refresh_pin_actions(&mut st, &was);
         assert!(can(&st, false) && !can(&st, true));
         assert!(st.results.iter().filter(|h| !matches!(h.act, Act::Launch(_))).all(|h| h.more.is_empty()));
+    }
+    #[test]
+    fn revealing_a_hidden_pin_updates_retained_search_actions() {
+        let mut st = state();
+        st.cfg.bar.pins = Some(vec!["notepad".into()]);
+        st.cfg.bar.hidden_apps = vec!["notepad".into(), "steam".into()];
+        st.results = results(&st, "notep");
+        let actions = |st: &State| st.results[0].more.iter().filter_map(|m| match &m.2 {
+            Act::Pin(id) | Act::Unpin(id) if id == "notepad" => Some(m.1),
+            _ => None,
+        }).collect::<Vec<_>>();
+        assert_eq!(actions(&st), [tr("Pin to the bar")]);
+        let was = st.cfg.bar.clone();
+        let current = st.pins().to_vec();
+        st.cfg.bar.pin_app("notepad".into(), current);
+        assert_eq!(was.pins, st.cfg.bar.pins);
+        assert_eq!(was.start_pins, st.cfg.bar.start_pins);
+        refresh_pin_actions(&mut st, &was);
+        assert_eq!(actions(&st), [tr("Unpin from the bar")]);
+        assert!(st.results[0].more.iter().any(|m| matches!(&m.2, Act::Unpin(id) if id == "notepad")));
     }
     #[test]
     fn an_app_can_be_found_and_removed() {
