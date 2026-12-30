@@ -2,6 +2,12 @@
 
 A Windows 11 taskbar built on [Smooth 0.6.0](https://github.com/fursonek/smooth). This independent fork keeps Smooth's original glass panels and adds a desktop layout editor, compact Start menu and a separate monthly calendar.
 
+## In development · Quick controls and Start
+
+Select **Ethernet** to open Windows wired settings, including when a physical adapter is unplugged. Select the **Wi-Fi** name to choose a network or use its separate radio switch. Both links can appear together. Keyboard focus follows the same audio control when the list changes. If that item disappears, focus returns to Sound, or to Volume mixer when Sound is hidden.
+
+The dock and Start use the same glass palette as the side controls. Custom dock finishes still apply. All four Start marks use the same size and vertical alignment as app icons.
+
 ## In development · Desktop banners
 
 In **Settings → Features → Notifications**, turn on **SmoothLite banners** to display alerts above open panels. Message previews and the Ripple chime are separate choices, both off by default. This mode reads permitted notifications locally, replaces the notification pill and pauses automatic login-code suggestions. Use Home or Windows Notification Center to read and dismiss messages.

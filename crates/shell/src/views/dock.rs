@@ -2,7 +2,7 @@
 use crate::{state::State, ui::Ctx};
 use smooth_compose::Painter;
 use smooth_core::{
-    color::{rgb, Color},
+    color::Color,
     config::{Edge, StartJoin},
     rect, Rect,
 };
@@ -15,24 +15,34 @@ pub struct Join {
     pub lip: (f32, f32, f32),
     pub foot: (f32, f32, f32),
     pub color: Color,
+    panel: Color,
+    radius: f32,
     bend: f32,
 }
 
-pub fn tab_color(st: &State) -> Color {
-    if st.cfg.look.glass == smooth_core::config::Glass::Solid {
-        st.pal.solid
-    } else if st.pal.dark {
-        rgb(0x292e50)
-    } else {
-        rgb(0xe4e9fc)
-    }
+#[test]
+fn dock_inherits_glass_and_keeps_custom_opacity_at_the_join() {
+    use crate::state::What;
+    use smooth_core::config::{Finish, Island};
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+    let mut st = State::new(Default::default(), look);
+    let ctx = Ctx { apps: 8, monitor: 1, w: 1200., h: 800. };
+    let apps = What::Island(Island::Apps);
+    assert_eq!(crate::surface::finish(&st, &apps).tint, crate::surface::finish(&st, &What::Island(Island::Status)).tint);
+    assert_eq!(crate::surface::finish(&st, &What::Start).tint, st.pal.tint);
+    st.cfg.look.finish.insert(Island::Apps, Finish { color: 2, opacity: 57, ..Default::default() });
+    let join = |st: &State| Join::new(st, ctx, rect(400., 740., 300., 48.), rect(200., 100., 640., 630.));
+    assert_eq!(join(&st).color.a, 0.57);
+    assert_eq!(join(&st).color, crate::surface::finish(&st, &apps).tint.0);
+    st.look.transparency = false;
+    assert_eq!(join(&st).color, crate::surface::finish(&st, &apps).solid);
 }
 
 impl Join {
     pub fn new(st: &State, ctx: Ctx, dock: Rect, menu: Rect) -> Self {
         let bottom = st.cfg.bar.edge == Edge::Bottom;
         let x = dock.x + 5. + super::bar::slot(st) / 2.;
-        let y = if bottom { menu.bottom() - 2. } else { menu.y + 2. };
+        let y = if bottom { menu.bottom() } else { menu.y };
         let end = dock.cy();
         let w = super::bar::halves(st, ctx, dock).map_or(dock.w, |pair| pair[0].w);
         let (width, flare, bend) = match st.cfg.look.start_join {
@@ -51,9 +61,19 @@ impl Join {
         let l = (a - 14.).clamp(lo, (hi - min).max(lo));
         let r = (b + flare).clamp((l + min).min(hi), hi);
         let left = a.min(l);
-        let pill = rect(a, dock.y, width, dock.h);
+        let pill = rect(a, dock.y, w, dock.h);
         let area = rect(left, y.min(dock.y), b.max(r) - left, (end - y).abs() + dock.h / 2.);
-        Self { area, pill, pivot: (x, end), lip: (l, r, y), foot: (a, b, end), bend, color: tab_color(st) }
+        let apps = crate::state::What::Island(smooth_core::config::Island::Apps);
+        let pal = crate::surface::finish(st, &apps);
+        let radius = crate::surface::corners(st, &apps, dock.h);
+        let (panel, color) = if !st.look.transparency || st.cfg.look.glass == smooth_core::config::Glass::Solid {
+            (st.pal.solid, pal.solid)
+        } else if bottom {
+            (st.pal.tint.1, pal.tint.0)
+        } else {
+            (st.pal.tint.0, pal.tint.1)
+        };
+        Self { area, pill, pivot: (x, end), lip: (l, r, y), foot: (a, b, end), bend, color, panel, radius }
     }
 
     /// Rasterise the same cubic sides as Painter::bridge at pixel centres.
@@ -86,9 +106,9 @@ impl Join {
     }
 
     pub fn paint(&self, p: &Painter) {
-        p.fill(self.pill, self.pill.h / 2., self.color);
-        p.bridge(self.lip, self.foot, self.bend, self.color);
-        if self.pill.w > 80. {
+        // Follow the existing glass edge instead of stacking translucent fills.
+        p.bridge(self.lip, self.foot, self.bend, self.pill, self.radius, (self.panel, self.color));
+        if self.foot.1 - self.foot.0 > 80. {
             let ink = if self.color.r < 0.5 { Color::WHITE } else { Color::BLACK };
             p.fill(rect(self.pivot.0 * 2. - self.pill.x - 5., self.pivot.1 - 11., 1., 22.), 0., ink.alpha(0.2));
         }

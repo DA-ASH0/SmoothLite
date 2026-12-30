@@ -35,6 +35,7 @@ pub struct Net {
     pub name: String,
     /// Live physical links, independent of the preferred internet profile.
     pub ethernet: bool,
+    pub ethernet_present: bool,
     pub wireless: bool,
     pub links_known: bool,
     pub wifi_name: String,
@@ -77,22 +78,26 @@ fn power(kind: RadioKind, on: bool) {
     }
 }
 
-fn links(rows: &[windows::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2]) -> (bool, bool) {
+fn links(rows: &[windows::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2]) -> (bool, bool, bool) {
     use windows::Win32::NetworkManagement::{IpHelper::*, Ndis::*};
+    let mut present = false;
     let mut wired = false;
     let mut wireless = false;
     for row in rows {
         // MIB_IF_ROW2 packs HardwareInterface into bit 0 and FilterInterface into bit 1.
-        if row.InterfaceAndOperStatusFlags._bitfield & 3 != 1 || row.OperStatus != IfOperStatusUp || row.MediaConnectState != MediaConnectStateConnected {
+        if row.InterfaceAndOperStatusFlags._bitfield & 3 != 1 { continue; }
+        let ethernet = row.Type == IF_TYPE_ETHERNET_CSMACD && row.PhysicalMediumType != NdisPhysicalMediumBluetooth;
+        present |= ethernet;
+        if row.OperStatus != IfOperStatusUp || row.MediaConnectState != MediaConnectStateConnected {
             continue;
         }
-        wired |= row.Type == IF_TYPE_ETHERNET_CSMACD && row.PhysicalMediumType != NdisPhysicalMediumBluetooth;
+        wired |= ethernet;
         wireless |= row.Type == IF_TYPE_IEEE80211;
     }
-    (wired, wireless)
+    (wired, wireless, present)
 }
 
-fn physical_links() -> Option<(bool, bool)> {
+fn physical_links() -> Option<(bool, bool, bool)> {
     use windows::Win32::NetworkManagement::IpHelper::*;
     unsafe {
         let mut table = std::ptr::null_mut();
@@ -110,20 +115,25 @@ fn physical_links() -> Option<(bool, bool)> {
 fn physical_links_ignore_tunnels_and_disconnected_radios() {
     use windows::Win32::NetworkManagement::{IpHelper::*, Ndis::*};
     let mut nic = MIB_IF_ROW2 { Type: IF_TYPE_ETHERNET_CSMACD, OperStatus: IfOperStatusUp, MediaConnectState: MediaConnectStateConnected, ..Default::default() };
-    assert_eq!(links(&[nic]), (false, false));
+    assert_eq!(links(&[nic]), (false, false, false));
     nic.InterfaceAndOperStatusFlags._bitfield = 1;
     let mut wlan = MIB_IF_ROW2 { Type: IF_TYPE_IEEE80211, ..nic };
-    assert_eq!(links(&[nic, wlan]), (true, true));
+    assert_eq!(links(&[nic, wlan]), (true, true, true));
     wlan.MediaConnectState = MediaConnectStateDisconnected;
-    assert_eq!(links(&[nic, wlan]), (true, false));
+    assert_eq!(links(&[nic, wlan]), (true, false, true));
+    nic.MediaConnectState = MediaConnectStateDisconnected;
+    assert_eq!(links(&[nic]), (false, false, true));
+    nic.InterfaceAndOperStatusFlags._bitfield = 3;
+    assert_eq!(links(&[nic]), (false, false, false));
+    nic.InterfaceAndOperStatusFlags._bitfield = 1;
     nic.PhysicalMediumType = NdisPhysicalMediumBluetooth;
-    assert_eq!(links(&[nic, wlan]), (false, false));
+    assert_eq!(links(&[nic, wlan]), (false, false, false));
 }
 
 fn status(n: &mut Net) {
     let physical = physical_links();
     n.links_known = physical.is_some();
-    (n.ethernet, n.wireless) = physical.unwrap_or_default();
+    (n.ethernet, n.wireless, n.ethernet_present) = physical.unwrap_or_default();
     (n.online, n.name, n.bars) = (false, String::new(), 0);
     n.wifi_name.clear();
     let Ok(p) = NetworkInformation::GetInternetConnectionProfile() else { return };

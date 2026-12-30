@@ -474,6 +474,10 @@ impl App {
             if surface.what != What::Quick(Quick::Main) { return None; }
             Some(surface.page.spot(place)?.act.clone())
         });
+        // The compact pager must paint the focused item even after a reorder.
+        if let Some(index) = quick_focus.as_ref().and_then(|a| crate::input::audio_row(&self.st, a)) {
+            self.st.audio_index = index;
+        }
         let mut failed = false;
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();

@@ -40,6 +40,7 @@ pub enum Ask {
 pub struct Target {
     pub id: usize,
     generation: u64,
+    audio: Option<crate::state::AudioControl>,
     action: Option<(std::mem::Discriminant<Act>, Option<SettingsCommand>, String)>,
 }
 
@@ -50,7 +51,7 @@ impl Target {
             let command = match s.act { Act::ConfirmSettings(cmd) => Some(cmd), _ => None };
             (std::mem::discriminant(&s.act), command, s.label.clone())
         });
-        Self { id, generation: if menu { generation } else { 0 }, action }
+        Self { id, audio: spot.and_then(|s| s.act.audio_control()), generation: if menu { generation } else { 0 }, action }
     }
     pub fn matches(&self, generation: u64, spot: &crate::ui::Spot) -> bool {
         *self == Self::new(self.id, generation, Some(spot))
@@ -507,6 +508,18 @@ impl IValueProvider_Impl for Item_Impl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn audio_provider_cannot_follow_a_recycled_slot() {
+        let id = encode(Slot::Pop, Place::Body(1));
+        let mut spot = crate::ui::Spot {
+            act: Act::Output("a".into()), r: Rect::default(), alt: Act::None, label: "Speakers".into(),
+            detail: String::new(), role: Role::Button, glow: None, value: 0., tip: None, drag: None, take: None, pic: None,
+        };
+        let target = Target::new(id, 0, Some(&spot));
+        spot.act = Act::Output("b".into());
+        assert!(!target.matches(0, &spot));
+    }
+
     #[test]
     fn stale_reload_provider_and_queued_press_cannot_authorize_quit() {
         let win = -1;

@@ -428,16 +428,16 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
                 }
             }
         }
-        Drawn::Mark(2) => p.icon(g::HOME, r, r.h * 0.72, c.accent),
+        Drawn::Mark(2) => p.home_mark(r, c.accent),
         Drawn::Mark(3) => {
-            let d = r.h * 0.62;
+            let d = r.h;
             p.stroke(r.center(d, d), d / 2., 2., c.accent);
             p.fill(r.center(d * 0.38, d * 0.38), d, c.accent);
             p.fill(r.center(d * 0.27, d * 0.27).offset(d * 0.35, -d * 0.35), d, c.text);
         }
         Drawn::Mark(mark) => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let s = r.h * 0.285;
+                let s = r.h / 2. - 1.;
                 let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
                 if *mark == 1 {
                     p.fill(q, 0.8, c.accent);

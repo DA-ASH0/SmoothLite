@@ -160,7 +160,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Quick(Quick::Main) => (
             "quick".into(),
-            format!("{:?}", (st.audio_pane, st.audio_count(), st.sound.device.is_empty(), st.net.wifi.is_some(), st.net.ethernet, quick::wifi_toggle(&st.net).is_some(),
+            format!("{:?}", (st.audio_pane, st.audio_count(), st.sound.device.is_empty(), st.net.wifi.is_some(), st.net.ethernet_present, quick::wifi_toggle(&st.net).is_some(),
                 st.net.bluetooth.is_some(), st.battery.is_none() && !st.in_use.microphone.is_empty(), st.tray.iter().filter(|t| t.available()).count(), st.screens.len())),
         ),
         What::Home => ("home".into(), format!("{:?}", st.tab)),

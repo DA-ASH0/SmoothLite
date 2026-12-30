@@ -536,7 +536,7 @@ impl Overlay {
         let mut start_at = None;
         if let Some((_, apps)) = self.bar.iter_mut().find(|b| b.0 == Island::Apps) {
             let menu = panel.as_ref().filter(|p| p.what == What::Start).map(rect_of);
-            apps.page.tab(&cx, apps.rect, menu, delay)?;
+            apps.start_tab(&cx, menu, delay)?;
             start_at = Some((apps.rect.x + 5. + views::bar::slot(st) / 2., apps.rect.cy()));
         }
         for (slot, want, anchor) in slots {

@@ -1,5 +1,15 @@
 # How SmoothLite works
 
+## Quick controls and dock in development
+
+These changes supersede the combined network button in 0.6.8. The Network preference controls the wired and wireless group. Track hardware Ethernet presence separately from link state. Ignore filter interfaces, virtual adapters without the hardware flag and Bluetooth PAN. A disconnected physical adapter keeps its wired settings action. Wi-Fi retains its own network chooser and switch. If Windows reports WLAN connectivity without radio access, use Windows Wi-Fi settings. The status pill still summarizes both links.
+
+Audio identity includes the action and, where applicable, the endpoint ID or grouped executable. Collapse and the two pane openers are distinct. Restore the compact page before repaint and resolve keyboard focus after repaint even when the item count stays the same. A removed item returns focus to Sound or the mixer when Sound is hidden. Reject stale accessibility commands at recycled rows.
+
+Use the normal palette on both sides of the Start join. Interpolate between facing edges, exclude the rounded dock backing from the bridge and suppress the joined rim while open. Keep explicit island overrides, solid mode, active app highlights and shared hover behaviour. All Start marks fill the app icon square and share its vertical offset. Individual app artwork can include transparent padding.
+
+Detached checks use quick-both or mixer with verify-audio and start-dock with verify-dock. Review short and compact samples at 150%, including disconnected Ethernet, both radios, top and bottom joins, split and continuous docks and sizes from 16 to 32. Live network changes, audio routing, Narrator, transparency over real windows, hover motion and mixed-monitor DPI still need desktop verification.
+
 ## Right-click menus in development
 
 This section supersedes earlier release notes on app documents, process confirmation and Start shortcuts. Start places SmoothLite Settings directly above Unlock or Edit, with a sliders icon distinct from the Windows Settings gear. Both SmoothLite entry points open General. In tight layouts, group Desktop with Run before hiding the direct Lock shortcut. Edit taskbar retains Lock.

@@ -436,6 +436,9 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::Device(id));
                 self.dirty |= topic::SOUND;
             }
+            Act::CollapseAudio => {
+                if let Some(pane) = self.st.audio_pane { self.act(Act::AudioPane(pane), at); }
+            }
             Act::AudioPane(pane) => {
                 self.st.audio_index = 0;
                 self.st.audio_pane = (self.st.audio_pane != Some(pane)).then_some(pane);

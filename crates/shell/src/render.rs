@@ -51,6 +51,9 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         st.cfg.look.start_mark = val("mark").and_then(|v| v.parse().ok()).unwrap_or_default();
         st.cfg.look.shared_strip = has("strip");
+        if let Some(size) = val("icon").and_then(|v| v.parse::<f32>().ok()) {
+            st.cfg.bar.icon_size = size.clamp(16., 32.);
+        }
         use smooth_core::config::{Dock, Edge, StartJoin};
         if has("instant") {
             st.cfg.look.start_effect = smooth_core::config::StartEffect::Instant;
@@ -126,6 +129,9 @@ pub fn run(args: &[String]) -> Result<()> {
             }
             os::image::save_png(std::path::Path::new(&out), &Pixels { w, h, bgra: px })?;
         }
+        if has("verify-audio") {
+            verify_audio(&gfx, &mut st, scale)?;
+        }
         if has("verify-settings") {
             verify_settings(&gfx, &st, scale)?;
         }
@@ -137,6 +143,66 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         Ok(())
     }
+}
+
+// Exercise detached native controls with equal-length reorders, compact paging
+// and removal. Never dispatch a device command or change the Windows mixer.
+fn verify_audio(gfx: &Rc<Gfx>, st: &mut State, scale: f32) -> Result<()> {
+    use crate::surface::{Cx, Surface, px};
+    use smooth_compose::{parts::Lens, Backdrop, GlassStyle};
+    let style = GlassStyle::new(gfx, Backdrop::Solid, scale, 0.4)?;
+    let lens = Lens::new(gfx)?;
+    let what = What::Quick(Quick::Main);
+    let motion = smooth_motion::Motion { reduced: true, ..Default::default() };
+    let original = st.sound.clone();
+    for h in [768., 350.] {
+        let ctx = Ctx { apps: 0, monitor: 1, w: 800., h };
+        for pane in [AudioPane::Mixer, AudioPane::Outputs] {
+            st.sound = original.clone();
+            st.audio_pane = Some(pane);
+            st.audio_index = 0;
+            let old = match pane {
+                AudioPane::Outputs => Act::Output(st.sound.devices[0].id.clone()),
+                AudioPane::Mixer => Act::Slide(Slide::App(st.sound.sessions[0].exe.clone())),
+            };
+            let mut surface: Option<Surface> = None;
+            for step in 0..3 {
+                if step == 1 {
+                    st.sound.devices.reverse();
+                    st.sound.sessions.reverse();
+                } else if step == 2 {
+                    st.sound.devices.pop();
+                    st.sound.sessions.pop();
+                }
+                if let Some(index) = crate::input::audio_row(st, &old) { st.audio_index = index; }
+                let cx = Cx { gfx, st, motion, ctx, scale, lens: &lens };
+                let r = layout::middle(ctx, views::size(st, &gfx.shared, ctx, &what));
+                if let Some(s) = &mut surface {
+                    s.update(&cx, &what, r, views::topic::SOUND, None)?;
+                } else {
+                    surface = Some(Surface::new(&cx, &style, (ctx.w * scale, h * scale), &what, r, (0.5, 0.5))?);
+                }
+                let page = &mut surface.as_mut().unwrap().page;
+                let order = page.order();
+                let mut ids = Vec::new();
+                for &p in &order {
+                    if let Some(id) = page.spot(p).unwrap().act.audio_control() {
+                        assert!(!ids.contains(&id));
+                        ids.push(id);
+                    }
+                }
+                let target = crate::input::quick_target(&old, order.into_iter().map(|p| (p, &page.spot(p).unwrap().act))).unwrap();
+                let expected = if step == 2 { Some(AudioControl::Pane(AudioPane::Outputs)) } else { old.audio_control() };
+                assert_eq!(page.spot(target).unwrap().act.audio_control(), expected);
+                page.focus(&cx, &what, Some(target))?;
+                assert_eq!(page.focus_frame(target), Some(px(page.spot(target).unwrap().r, scale)));
+                if matches!(target, crate::surface::Place::Body(_)) {
+                    assert!(page.in_view(page.place(target).unwrap()));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Exercise focus, containment, successful reload and rollback on detached visuals.
@@ -206,26 +272,31 @@ fn verify_dock(gfx: &Rc<Gfx>, st: &State, scale: f32, compact: bool) -> Result<(
         let what = What::Island(Island::Apps);
         let mut bar = Surface::new(&cx, &style, size, &what, dock, edge)?;
         bar.dock(&cx, &style, size)?;
+        let icons: Vec<_> = bar.page.out.sprites.iter().filter(|s| s.magnify).collect();
+        assert!(icons.len() > 1);
+        assert!(matches!(icons[0].draw, Drawn::Mark(_)));
+        assert!(icons.iter().all(|s| s.r.h == st.cfg.bar.icon_size && s.r.cy() == icons[0].r.cy()));
+        bar.page.hover(&cx, Some(Place::Chrome(0)))?;
         bar.page.hover(&cx, Some(Place::Chrome(1)))?;
         bar.page.focus(&cx, &what, Some(Place::Chrome(0)))?;
         let panel = Surface::new(&cx, &style, size, &What::Start, menu, edge)?;
         let origin = views::dock::Join::new(st, ctx, dock, menu).pivot;
         panel.glass.outline(false)?;
         panel.glass.open_tab((origin.0 * scale, origin.1 * scale), start.start_open(), Duration::ZERO)?;
-        bar.page.tab(&cx, dock, Some(menu), Duration::ZERO)?;
+        bar.start_tab(&cx, Some(menu), Duration::ZERO)?;
         let open_layers = bar.page.layer_count()?;
         for _ in 0..3 {
             bar.page.turn(&cx, false)?;
-            bar.page.tab(&cx, dock, None, Duration::ZERO)?;
+            bar.start_tab(&cx, None, Duration::ZERO)?;
             assert!(bar.page.join().is_none());
             if reduced || st.cfg.look.start_effect == smooth_core::config::StartEffect::Instant {
                 assert_eq!(bar.page.layer_count()?, open_layers - 1);
             }
-            bar.page.tab(&cx, dock, Some(menu), Duration::ZERO)?;
+            bar.start_tab(&cx, Some(menu), Duration::ZERO)?;
             bar.page.turn(&cx, true)?;
             assert_eq!(bar.page.layer_count()?, open_layers);
         }
-        bar.page.tab(&cx, dock, None, Duration::ZERO)?;
+        bar.start_tab(&cx, None, Duration::ZERO)?;
         panel.glass.close_tab(start.start_close())?;
         let panels = gfx.compositor.CreateContainerVisual()?;
         panels.Children()?.InsertAtTop(&panel.glass.root)?;
@@ -359,9 +430,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "settings-save-error" => What::Menu(Menu::SettingsPrompt(SettingsCommand::Quit, true)),
         "settings-pages" => What::Menu(Menu::SettingsPages(Page::Tray)),
         "settings-background" => What::Settings(Page::Tray),
-        "quick-unknown" | "quick-offline" | "quick-wired" | "quick-both" => {
+        "quick-unplugged" | "quick-unknown" | "quick-offline" | "quick-wired" | "quick-both" => {
             st.net.ethernet = matches!(name, "quick-wired" | "quick-both");
-            st.net.wireless = name == "quick-both";
+            st.net.ethernet_present = st.net.ethernet || name == "quick-unplugged";
+            st.net.wifi = (name != "quick-wired").then_some(true);
+            st.net.wireless = matches!(name, "quick-both" | "quick-unplugged");
             st.net.online = name != "quick-offline";
             st.net.name.clear();
             What::Quick(Quick::Main)
@@ -421,6 +494,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.cfg.look.auto_tray = false;
                 let count = st.tray.len();
                 st.net.ethernet = true;
+                st.net.ethernet_present = true;
                 st.net.wireless = false;
                 st.cfg.look.hide_background = true;
                 st.battery = None;
@@ -856,7 +930,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, compact: bool, sh
                         for a in halves.as_ref().map_or(std::slice::from_ref(&r), |v| v.as_slice()) {
                             let radius = crate::surface::corners(st, &what, a.h);
                             p.fill_gradient(*a, radius, &[(0., pal.tint.0), (1., pal.tint.1)], false);
-                            p.stroke(*a, radius, 1., pal.rim);
+                            if start.is_none() || a.x != r.x { p.stroke(*a, radius, 1., pal.rim); }
                         }
                         if let Some(menu) = start {
                             views::dock::Join::new(st, ctx, r, menu).paint(p);
@@ -1009,6 +1083,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         name: "Lighthouse".into(),
         wireless: true,
         ethernet: false,
+        ethernet_present: false,
         links_known: true,
         wifi_name: "Lighthouse".into(),
         bars: 3,

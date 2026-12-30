@@ -474,7 +474,13 @@ impl Page {
         let first = self.sprites.is_empty();
         let mut old = std::mem::take(&mut self.sprites);
         for s in &list {
-            let r = px(s.r, k);
+            let mut r = px(s.r, k);
+            // Fractional scaling can round the two axes differently. A rotated
+            // Start square must retain the exact height of its neighbours.
+            if s.magnify && s.r.w == s.r.h {
+                r.x = (s.r.cx() * k - r.h / 2.).round();
+                r.w = r.h;
+            }
             let was = old.remove(&s.key);
             let fresh = was.is_none();
             let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None });
@@ -501,7 +507,7 @@ impl Page {
                         live.pic = Some((holder, l));
                     }
                     let (holder, l) = live.pic.as_ref().unwrap();
-                    if fresh || changed || l.stale() {
+                    if fresh || changed || l.stale() || s.magnify && l.visual.Size()?.Y != r.h {
                         // Twice the pixels where the picture may grow.
                         let more = if s.magnify { 2.0 } else { 1.0 };
                         l.paint(s.r.w, s.r.h, k * more, |p| {
@@ -511,14 +517,14 @@ impl Page {
                         l.stretch()?;
                         l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
                         holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
-                    }
-                    if fresh {
-                        // It stands on the edge of the screen; the mark turns around its middle.
+                        // Refresh both pivots when the configured icon size changes.
                         let ground = if matches!(s.draw, Drawn::Mark(_)) { r.h / 2.0 } else { self.ground(cx, r.h) };
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
+                        if s.magnify {
+                            holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
+                        }
                     }
                     if fresh && s.magnify {
-                        holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
                         if cx.st.cfg.bar.magnify && !cx.motion.reduced {
                             cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
                         }
@@ -816,6 +822,13 @@ impl Page {
     }
 
     /// The frame that shows where the keyboard is.
+    pub fn focus_frame(&self, p: Place) -> Option<Rect> {
+        match p {
+            Place::Chrome(_) => self.focus.as_ref()?.at(),
+            Place::Body(_) => self.body.as_ref()?.focus.as_ref()?.at(),
+        }
+    }
+
     pub fn focus(&mut self, cx: &Cx, w: &What, p: Option<Place>) -> Result<()> {
         if let Some(f) = &self.focus {
             f.hide(Duration::ZERO)?;
@@ -958,6 +971,12 @@ impl Surface {
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
         Shape { rect: px(r, cx.scale), radius: corners(cx.st, &self.what, r.h) * cx.scale }
+    }
+
+    pub fn start_tab(&mut self, cx: &Cx, menu: Option<Rect>, delay: Duration) -> Result<()> {
+        self.page.tab(cx, self.rect, menu, delay)?;
+        // The rim and its shadow would otherwise run straight through the join.
+        self.split.as_ref().map_or(&self.glass, |pair| &pair[0]).outline(menu.is_none())
     }
 
     pub fn dock(&mut self, cx: &Cx, style: &GlassStyle, overlay: (f32, f32)) -> Result<()> {
@@ -1118,18 +1137,6 @@ pub fn corners(st: &State, w: &What, h: f32) -> f32 {
 }
 pub fn finish(st: &State, w: &What) -> smooth_core::color::Palette {
     let mut p = st.pal;
-    if matches!(w, What::Start | What::Island(smooth_core::config::Island::Apps)) {
-        let tab = views::dock::tab_color(st);
-        if matches!(w, What::Start) {
-            if st.cfg.bar.edge == Edge::Bottom {
-                p.tint.1 = tab;
-            } else {
-                p.tint.0 = tab;
-            }
-        } else {
-            p.tint = (tab.alpha(p.tint.0.a), tab.mix(p.tint.1, 0.3).alpha(p.tint.1.a));
-        }
-    }
     if let What::Island(i) = w {
         if let Some(f) = st.cfg.look.finish.get(i) {
             let col = match f.color {

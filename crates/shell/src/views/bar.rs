@@ -545,6 +545,10 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
+fn dock_icon(slot: Rect, size: f32) -> Rect {
+    slot.center(size, size).offset(0., -2.)
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
@@ -554,7 +558,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
     f.add(step, |ui, r| {
         let a = r.inset(2., 3.);
-        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark(st.cfg.look.start_mark), magnify: true });
+        ui.out.sprites.push(Sprite { key: START.into(), r: dock_icon(r, icon), draw: Drawn::Mark(st.cfg.look.start_mark), magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
         s.alt = Act::Open(What::Menu(Menu::SystemTools));
         s.pic = Some(START.into());
@@ -589,7 +593,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.tip = Some(format!("{name}{open} · {status}"));
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
-            let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 2.0, icon, icon);
+            let icon = dock_icon(r, icon);
             let key = st
                 .cfg
                 .bar

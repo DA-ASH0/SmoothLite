@@ -65,6 +65,34 @@ pub enum AudioPane {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub enum AudioControl {
+    Pane(AudioPane),
+    Collapse,
+    Step(bool),
+    Output(String),
+    MasterMute,
+    MasterVolume,
+    AppMute(String),
+    AppVolume(String),
+}
+
+impl Act {
+    pub fn audio_control(&self) -> Option<AudioControl> {
+        Some(match self {
+            Self::AudioPane(pane) => AudioControl::Pane(*pane),
+            Self::CollapseAudio => AudioControl::Collapse,
+            Self::AudioStep(forward) => AudioControl::Step(*forward),
+            Self::Output(id) => AudioControl::Output(id.clone()),
+            Self::Mute => AudioControl::MasterMute,
+            Self::Slide(Slide::Volume) => AudioControl::MasterVolume,
+            Self::MuteApp(exe, _) => AudioControl::AppMute(exe.clone()),
+            Self::Slide(Slide::App(exe)) => AudioControl::AppVolume(exe.clone()),
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
     SettingsPages(Page),
     SettingsPrompt(SettingsCommand, bool),
@@ -323,6 +351,7 @@ pub enum Act {
     Disconnect,
     Output(String),
     AudioPane(AudioPane),
+    CollapseAudio,
     AudioStep(bool),
     Mute,
     MuteApp(String, bool),

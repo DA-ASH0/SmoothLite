@@ -277,21 +277,57 @@ impl<'a> Painter<'a> {
             Some(g)
         }
     }
+    /// Draw the Home mark in the same square as the other Start marks.
+    /// Font side bearings and baseline rounding would vary with DPI.
+    pub fn home_mark(&self, a: Rect, color: Color) {
+        let w = a.h / 14.;
+        let left = a.x + w / 2.;
+        let right = a.right() - w / 2.;
+        let base = a.bottom() - w / 2.;
+        let shoulder = a.y + a.h * 0.43;
+        let door = a.h * 0.14;
+        let g = self.path(|s| unsafe {
+            s.BeginFigure(v2(left, shoulder), D2D1_FIGURE_BEGIN_HOLLOW);
+            for (x, y) in [(a.cx(), a.y + w * 0.66), (right, shoulder), (right, base),
+                (a.cx() + door, base), (a.cx() + door, a.cy() + w), (a.cx() - door, a.cy() + w),
+                (a.cx() - door, base), (left, base)] {
+                s.AddLine(v2(x, y));
+            }
+            s.EndFigure(D2D1_FIGURE_END_CLOSED);
+        });
+        if let (Some(g), Some(brush)) = (g, self.brush(color)) {
+            unsafe { self.dc.DrawGeometry(&g, &brush, w, None) }
+        }
+    }
+
     /// Smoothly join two horizontal edges. Reversing their heights mirrors the shape.
-    pub fn bridge(&self, panel: (f32, f32, f32), foot: (f32, f32, f32), bend: f32, color: Color) {
-        let (l, r, y) = panel;
+    pub fn bridge(&self, panel: (f32, f32, f32), foot: (f32, f32, f32), bend: f32, pill: Rect, radius: f32, colors: (Color, Color)) {
+        let (l, right, y) = panel;
         let (a, b, end) = foot;
         let mid = y + (end - y) * bend;
+        let edge = if y < end { pill.y } else { pill.bottom() };
         let g = self.path(|s| unsafe {
             s.BeginFigure(v2(l, y), D2D1_FIGURE_BEGIN_FILLED);
-            s.AddLine(v2(r, y));
+            s.AddLine(v2(right, y));
             s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(b, y), point2: v2(b, mid), point3: v2(b, end) });
             s.AddLine(v2(a, end));
             s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(a, mid), point2: v2(a, y), point3: v2(l, y) });
             s.EndFigure(D2D1_FIGURE_END_CLOSED);
         });
-        if let (Some(g), Some(brush)) = (g, self.brush(color)) {
-            unsafe { self.dc.FillGeometry(&g, &brush, None) }
+        if let (Some(g), Some(brush)) = (g, self.gradient(&[(0., colors.0), (1., colors.1)], (0., y), (0., edge))) {
+            // Narrow joins can end partway along a continuous dock. Exclude
+            // the actual rounded backing, including the area under the flare.
+            unsafe {
+                let Ok(back) = self.gfx.factory.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
+                    // Cover the antialiased edge by a fraction of a device pixel.
+                    rect: r(pill.inset(0.35 / self.scale, 0.35 / self.scale)), radiusX: radius, radiusY: radius,
+                }) else { return };
+                let Ok(neck) = self.gfx.factory.CreatePathGeometry() else { return };
+                let Ok(sink) = neck.Open() else { return };
+                if g.CombineWithGeometry(&back, D2D1_COMBINE_MODE_EXCLUDE, None, 0.05, &sink).is_ok() && sink.Close().is_ok() {
+                    self.dc.FillGeometry(&neck, &brush, None);
+                }
+            }
         }
     }
 

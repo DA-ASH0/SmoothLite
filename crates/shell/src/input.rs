@@ -1179,12 +1179,15 @@ impl App {
     pub fn check_focus(&mut self, quick_focus: Option<Act>) {
         // A list changed under its chrome: a place kept by number would be another control.
         let swapped: Vec<(isize, Slot)> = self.screens.iter_mut().flat_map(|s| s.swapped().into_iter().map(move |slot| (s.handle(slot), slot))).collect();
-        if let Some((w, slot, p)) = self.focus.filter(|f| swapped.contains(&(f.0, f.1))) {
+        let restoring_quick = quick_focus.is_some();
+        let remap = self.focus.filter(|f| quick_focus.as_ref().is_some_and(|a| a.audio_control().is_some()) || swapped.contains(&(f.0, f.1)));
+        if let Some((w, slot, p)) = remap {
             let surface = self.index(w).and_then(|n| self.screens[n].surface(slot));
             if let Some(old) = quick_focus {
                 let target = surface.filter(|s| s.what == What::Quick(Quick::Main)).and_then(|s| {
-                    s.page.order().into_iter().find(|&p| s.page.spot(p).is_some_and(|spot| {
-                        same_quick_action(&old, &spot.act) && (!matches!(old, Act::Tray(_)) || spot.label == self.focus_name)
+                    quick_target(&old, s.page.order().into_iter().filter_map(|p| {
+                        let spot = s.page.spot(p)?;
+                        (!matches!(old, Act::Tray(_)) || spot.label == self.focus_name).then_some((p, &spot.act))
                     }))
                 });
                 self.show_focus(target.map(|p| (w, slot, p)));
@@ -1239,7 +1242,7 @@ impl App {
                     self.focus_on(n, slot, p);
                 }
             }
-        } else if let Some((w, slot, p)) = self.focus {
+        } else if let Some((w, slot, p)) = self.focus.filter(|_| remap.is_none() || !restoring_quick) {
             let there = self.index(w).is_some_and(|n| self.screens[n].spot(slot, p).is_some());
             self.show_focus(there.then_some((w, slot, p)));
         }
@@ -1574,17 +1577,38 @@ fn context_key_respects_start_selection_and_text_entry() {
     assert!(!start_menu_key(&What::Quick(Quick::Main), false, None, false));
 }
 
-// Radio state and network names can change without changing the intended control.
+pub(crate) fn audio_row(st: &State, action: &Act) -> Option<usize> {
+    match (st.audio_pane, action) {
+        (Some(AudioPane::Outputs), Act::Output(id)) => st.sound.devices.iter().position(|d| d.id == *id),
+        (Some(AudioPane::Mixer), Act::MuteApp(exe, _) | Act::Slide(Slide::App(exe))) =>
+            st.sound.sessions.iter().position(|s| s.exe == *exe),
+        _ => None,
+    }
+}
+
+// Reordering does not necessarily change the layout key. Match the command,
+// including the device or session, even on an in-place repaint.
+pub(crate) fn quick_target<'a, T>(old: &Act, controls: impl Iterator<Item = (T, &'a Act)>) -> Option<T> {
+    let audio = old.audio_control().is_some();
+    let mut fallback = None;
+    for (place, act) in controls {
+        if same_quick_action(old, act) { return Some(place); }
+        if audio && (matches!(act, Act::AudioPane(AudioPane::Outputs)) ||
+            fallback.is_none() && matches!(act, Act::AudioPane(AudioPane::Mixer))) {
+            fallback = Some(place);
+        }
+    }
+    fallback
+}
+
 fn same_quick_action(old: &Act, new: &Act) -> bool {
     match (old, new) {
-        (Act::Wifi(_), Act::Wifi(_)) | (Act::Bluetooth(_), Act::Bluetooth(_)) | (Act::Mute, Act::Mute) => true,
+        (Act::Wifi(_), Act::Wifi(_)) | (Act::Bluetooth(_), Act::Bluetooth(_)) => true,
         (Act::Open(a), Act::Open(b)) => a == b,
-        (Act::Url(a), Act::Url(b)) | (Act::Output(a), Act::Output(b)) | (Act::MuteApp(a, _), Act::MuteApp(b, _)) => a == b,
+        (Act::Url(a), Act::Url(b)) => a == b,
         (Act::Slide(a), Act::Slide(b)) => a == b,
-        (Act::AudioPane(a), Act::AudioPane(b)) => a == b,
-        (Act::AudioStep(a), Act::AudioStep(b)) => a == b,
         (Act::Tray(a), Act::Tray(b)) => a == b,
-        _ => false,
+        _ => old.audio_control().is_some_and(|id| Some(id) == new.audio_control()),
     }
 }
 
@@ -1639,6 +1663,22 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn audio_identity_survives_reordering_and_falls_back_to_sound() {
+        let controls = [Act::CollapseAudio, Act::AudioStep(false), Act::AudioStep(true),
+            Act::MuteApp("a".into(), false), Act::Slide(Slide::App("a".into())), Act::Output("a".into()),
+            Act::AudioPane(AudioPane::Outputs), Act::AudioPane(AudioPane::Mixer), Act::Mute, Act::Slide(Slide::Volume)];
+        for (i, old) in controls.iter().enumerate() {
+            assert_eq!(quick_target(old, controls.iter().rev().enumerate()), Some(controls.len() - 1 - i));
+            assert_eq!(quick_target(old, controls.iter().enumerate()), Some(i));
+        }
+        assert_eq!(quick_target(&Act::MuteApp("a".into(), true), controls.iter().enumerate()), Some(3));
+        for gone in [Act::Output("b".into()), Act::Slide(Slide::App("b".into()))] {
+            assert_eq!(quick_target(&gone, controls.iter().enumerate()), Some(6));
+            assert_eq!(quick_target(&gone, controls[7..].iter().enumerate()), Some(0));
+        }
+    }
+
     #[test]
     fn quick_focus_follows_the_action_when_a_radio_appears_or_disappears() {
         let wifi = Act::Open(What::Quick(Quick::Wifi));

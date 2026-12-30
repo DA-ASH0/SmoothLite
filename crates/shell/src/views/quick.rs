@@ -1,5 +1,5 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{battery_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
@@ -75,6 +75,10 @@ fn controls(st: &State, ctx: Ctx) -> Vec<Row> {
     let mut devices = Vec::new();
     for &id in &st.cfg.look.wide {
         if id < 3 && !devices.contains(&id) {
+            if id == 0 && st.net.ethernet_present {
+                devices.push(3);
+                if st.net.wifi.is_none() && !st.net.wireless { continue; }
+            }
             devices.push(id);
         }
     }
@@ -189,7 +193,7 @@ fn detail(ui: &mut Ui, mut a: Rect, paged: bool) {
     let Some(pane) = ui.st.audio_pane else { return };
     let mut head = a.cut_top(APPS_HEADING).inset(4., 0.);
     let title = tr(if pane == AudioPane::Mixer { "Volume mixer" } else { "Play through" });
-    ui.icon_button(head.cut_right(32.), g::DOWN, "Collapse audio", Act::AudioPane(pane));
+    ui.icon_button(head.cut_right(32.), g::DOWN, "Collapse audio", Act::CollapseAudio);
     let count = ui.st.audio_count();
     let index = ui.st.audio_index.min(count.saturating_sub(1));
     if paged && count > 1 {
@@ -263,7 +267,7 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
 }
 
 pub(super) fn wifi_toggle(n: &smooth_platform::net::Net) -> Option<bool> {
-    n.wifi.filter(|_| !n.ethernet && (n.wireless || n.links_known && !n.online && n.name.is_empty()))
+    n.wifi.filter(|_| n.ethernet_present || n.wireless || n.links_known && !n.online && n.name.is_empty())
 }
 
 pub(super) fn network(n: &smooth_platform::net::Net) -> (&'static str, &str) {
@@ -292,11 +296,20 @@ fn device(ui: &mut Ui, mut r: Rect, id: usize) {
     let more = |q| Act::Open(What::Quick(q));
     let (glyph, title, sub, switch, open) = match id {
         0 => {
-            let (title, sub) = network(n);
+            let (title, sub) = if n.ethernet_present {
+                ("Wi-Fi", if n.wireless {
+                    if n.wifi_name.is_empty() { tr("Connected") } else { &n.wifi_name }
+                } else if n.wifi == Some(false) { tr("Off") } else { tr("Not connected") })
+            } else { network(n) };
             let toggle = wifi_toggle(n).map(|on| (on, Act::Wifi(!on)));
-            let open = if n.wifi.is_some() { more(Quick::Wifi) } else { Act::Url("ms-settings:network".into()) };
-            (net_glyph(st), title, sub, toggle, open)
+            let open = if n.wifi.is_some() { more(Quick::Wifi) }
+                else if n.wireless { Act::Url("ms-settings:network-wifi".into()) }
+                else { Act::Url("ms-settings:network".into()) };
+            let glyph = if title == "Wi-Fi" { g::WIFI[if n.wireless { n.bars.clamp(1, 4) as usize } else { 0 }] } else { super::bar::net_glyph(st) };
+            (glyph, title, sub, toggle, open)
         }
+        3 => (g::ETHERNET, "Ethernet", if n.ethernet { tr("Connected") } else { tr("Not connected") },
+            None, Act::Url("ms-settings:network-ethernet".into())),
         1 => {
             let on = n.bluetooth.unwrap_or(false);
             let name = match n.devices.iter().find(|d| d.connected) {
@@ -320,13 +333,14 @@ fn device(ui: &mut Ui, mut r: Rect, id: usize) {
         ui.spot(icon, &label, 16., act).role = Role::Toggle(on);
         r
     } else {
-        let connected = id == 0 && (n.ethernet || n.wireless);
+        let connected = id == 0 && n.wireless || id == 3 && n.ethernet;
         if connected { ui.p.fill(circle, 18., c.accent); }
         ui.p.icon(glyph, circle, 17., if connected { c.on_accent } else { c.text });
         whole
     };
     let destination = match open {
         Act::Open(What::Quick(Quick::Wifi)) => "Wi-Fi networks",
+        Act::Url(_) if id == 3 => "Ethernet settings",
         Act::Url(_) if id == 0 => tr("Network settings"),
         _ => tr("more"),
     };
@@ -680,6 +694,24 @@ mod tests {
             assert_eq!(before.bottom(), after.bottom());
             assert_eq!(before.y - after.y, APPS_HEADING + SESSION_ROW);
         }
+    }
+
+    #[test]
+    fn independent_wired_and_wireless_controls_respect_visibility() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let ctx = Ctx { apps: 10, monitor: 1, w: 1920., h: 1080. };
+        st.cfg.look.wide = vec![0, 1];
+        st.net.ethernet_present = true;
+        assert!(controls(&st, ctx).contains(&Row::Devices(3, Some(1))));
+        st.net.wifi = Some(true);
+        for connected in [true, false] {
+            st.net.ethernet = connected;
+            assert!(controls(&st, ctx).contains(&Row::Devices(3, Some(0))));
+            assert_eq!(wifi_toggle(&st.net), Some(true));
+        }
+        st.cfg.look.wide.clear();
+        assert!(!controls(&st, ctx).iter().any(|r| matches!(r, Row::Devices(..))));
     }
 
     #[test]
