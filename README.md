@@ -2,9 +2,9 @@
 
 A Windows 11 taskbar built on [Smooth 0.6.0](https://github.com/fursonek/smooth). This independent fork keeps Smooth's original glass panels and adds a desktop layout editor, compact Start menu and a separate monthly calendar.
 
-## Update from 0.6.3 through 0.6.6
+## Update from 0.6.3 through 0.6.7
 
-In 0.6.5 and 0.6.6 open **Settings → System → About and updates**. In earlier versions open **Settings → About**. Choose **Check for updates**, then **Update and restart** when ready. The update backs up the config and checks the downloaded program against the release metadata. This Windows x64 build is unsigned.
+In versions 0.6.5 through 0.6.7 open **Settings → System → About and updates**. In earlier versions open **Settings → About**. Choose **Check for updates**, then **Update and restart** when ready. The update backs up the config and checks the downloaded program against the release metadata. This Windows x64 build is unsigned.
 
 ## Install
 
@@ -12,13 +12,13 @@ Download the ZIP from [Releases](https://github.com/DA-ASH0/SmoothLite/releases)
 
 The installer targets `%USERPROFILE%/Tools/Apps/SmoothLite` and backs up configuration files in `%LOCALAPPDATA%/SmoothLite`. The app hides the Explorer taskbar while replacement is active. To switch back, turn off **General → Replace the taskbar** or quit Smooth Lite. If needed, run `Restore-Windows-Taskbar.cmd` after quitting.
 
-## Settings in 0.6.8 development
+## Settings in 0.6.8
 
-Drag the title bar to move Settings. To change displays, release it on another screen running the SmoothLite bar. With keyboard focus on the title bar, use the arrows to move, Shift with an arrow for a smaller step, or Home to center. Escape cancels a drag. On short screens, choose a group and use the selector underneath to see its pages.
+Drag the title bar to move Settings. Its position lasts for the current session. To change displays, release it on another screen running the SmoothLite bar. With keyboard focus on the title bar, use the arrows to move, Shift with an arrow for a smaller step, or Home to center. Escape cancels a drag. On short screens, choose a group and use the selector underneath to see its pages.
 
 **Close** dismisses Settings. **Reload** redraws the taskbar and Settings in memory without restarting the program or reading preferences from disk. **Quit SmoothLite** exits and returns control to Windows. Both footer actions ask first. If saving fails, SmoothLite stays open so you can retry.
 
-## Quick controls in 0.6.8 development
+## Quick controls in 0.6.8
 
 Click network or volume, or press **Win+A** when enabled. Choose the output name to switch speakers, or **Volume mixer** to adjust apps. Both expand above the controls on a bottom taskbar. Escape collapses the audio list. On short screens use the previous and next buttons to change audio rows. Scroll below Sound for more controls.
 

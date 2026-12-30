@@ -1,6 +1,6 @@
 # How SmoothLite works
 
-## 0.6.8 development
+## 0.6.8 release
 
 ### Automation and keyboard focus
 
