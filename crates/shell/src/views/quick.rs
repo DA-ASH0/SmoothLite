@@ -18,7 +18,11 @@ fn icon_count(st: &State) -> usize {
 }
 
 fn tray_label(st: &State, i: usize) -> String {
-    let tip = &st.tray[i].tip;
+    let icon = &st.tray[i];
+    let tip = icon.tip.trim();
+    if tip.is_empty() && icon.image.is_none() {
+        return format!("{} {}", tr("App in the background"), icon.ordinal);
+    }
     if tip.is_empty() {
         st.tray[i].pin_key.strip_prefix("app:").and_then(|key| key.rsplit_once(':')).map(|(name, _)| name.to_string()).unwrap_or_else(|| tr("App in the background").to_string())
     } else {
@@ -686,6 +690,24 @@ fn sessions(ui: &mut Ui, mut a: Rect, start: usize, count: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unnamed_fallback_labels_survive_reordering_without_private_keys() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        for ordinal in [4, 8] {
+            let mut icon = smooth_platform::tray::Icon::default();
+            icon.ordinal = ordinal;
+            icon.tip = "  ".into();
+            icon.pin_key = "app:example:3".into();
+            st.tray.push(icon);
+        }
+        let label = tray_label(&st, 1);
+        assert!(!label.contains("example"));
+        assert_ne!(tray_label(&st, 0), label);
+        st.tray.remove(0);
+        assert_eq!(tray_label(&st, 0), label);
+    }
 
     #[test]
     fn all_available_icons_ignore_legacy_visibility_and_keep_their_indices() {

@@ -110,11 +110,12 @@ pub struct TrayKey {
     uid: u32,
     pin_key: String,
     registration: (u32, u32, u128),
+    ordinal: u32,
 }
 
 impl From<&smooth_platform::tray::Icon> for TrayKey {
     fn from(icon: &smooth_platform::tray::Icon) -> Self {
-        Self { hwnd: icon.hwnd, uid: icon.uid, pin_key: icon.pin_key.clone(), registration: icon.registration() }
+        Self { hwnd: icon.hwnd, uid: icon.uid, pin_key: icon.pin_key.clone(), registration: icon.registration(), ordinal: icon.ordinal }
     }
 }
 

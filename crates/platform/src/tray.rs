@@ -5,7 +5,7 @@ use crate::util::{hwnd, id, text};
 use crate::Post;
 use std::cell::RefCell;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -26,6 +26,8 @@ pub struct Icon {
     pub tip: String,
     pub image: Option<std::sync::Arc<Pixels>>,
     pub hidden: bool,
+    /// Session-local sequence, independent of the icon's current grid position.
+    pub ordinal: u32,
     pid: u32,
     callback: u32,
     version: u32,
@@ -193,7 +195,9 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             let pid = owner(window);
             if pid == 0 { return None; }
             // A recycled handle must never inherit an old callback or artwork.
-            let fresh = || Icon { hwnd: window, uid: r.uid, guid, pid, pin_key: pin_key(r, by_guid), ..Default::default() };
+            static NEXT: AtomicU32 = AtomicU32::new(1);
+            let fresh = || Icon { hwnd: window, uid: r.uid, guid, pid, ordinal: NEXT.fetch_add(1, Relaxed),
+                pin_key: pin_key(r, by_guid), ..Default::default() };
             let i = at.unwrap_or_else(|| { list.push(fresh()); list.len() - 1 });
             let before = list[i].clone();
             let o = &mut list[i];
@@ -298,11 +302,14 @@ impl Recovery {
         self.pending = Some(now + Duration::from_secs(4));
     }
 
-    fn ready(&mut self, now: Instant, front: bool) -> bool {
-        if !front || self.pending.is_none_or(|due| now < due)
+    fn ready(&mut self, now: Instant, front: bool, targeted: &[isize], queue: impl FnOnce() -> bool) -> bool {
+        // A targeted request may reach a message-only owner. Defer the wider
+        // retry until the next quiet tick, including after a manual refresh.
+        if !front || !targeted.is_empty() || self.pending.is_none_or(|due| now < due)
             || self.last.is_some_and(|last| now.duration_since(last) < Duration::from_secs(60)) {
             return false;
         }
+        if !queue() { return false; }
         self.pending = None;
         self.last = Some(now);
         true
@@ -515,7 +522,6 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
                 }
                 let mut ask = vec![];
-                let mut recover = false;
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
                     let n = host.icons.len();
@@ -526,15 +532,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         host.recovery.schedule(now);
                     }
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
-                    recover = host.recovery.ready(now, first == Some(h) && bar != 0);
+                    host.recovery.ready(now, first == Some(h) && bar != 0, &ask, refresh);
                     (std::mem::take(&mut host.pending_counts) || n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone(), host.diagnostics))
                 });
                 if let Some((p, i, counts)) = dead {
                     p(Event::Icons(i, counts));
                 }
-                // A known missing owner may use a message-only window, which
-                // cannot receive a broadcast. Retain the targeted recovery.
-                if recover && ask.is_empty() { refresh(); }
                 for owner in ask {
                     let _ = PostMessageW(Some(hwnd(owner)), RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
                 }
@@ -723,15 +726,34 @@ mod tests {
         let start = Instant::now();
         let at = |s| start + Duration::from_secs(s);
         recovery.schedule(start);
-        assert!(!recovery.ready(at(3), true));
-        assert!(!recovery.ready(at(4), false));
-        assert!(recovery.ready(at(5), true));
-        assert!(!recovery.ready(at(6), true));
+        assert!(!recovery.ready(at(3), true, &[], || true));
+        assert!(!recovery.ready(at(4), false, &[], || true));
+        assert!(recovery.ready(at(5), true, &[], || true));
+        assert!(!recovery.ready(at(6), true, &[], || true));
         recovery.schedule(at(10));
         recovery.schedule(at(12));
-        assert!(!recovery.ready(at(64), true));
-        assert!(recovery.ready(at(65), true));
-        assert!(!recovery.ready(at(600), true));
+        assert!(!recovery.ready(at(64), true, &[], || true));
+        assert!(recovery.ready(at(65), true, &[], || true));
+        assert!(!recovery.ready(at(600), true, &[], || true));
+    }
+
+    #[test]
+    fn targeted_restart_does_not_consume_the_coincident_wider_retry() {
+        let mut recovery = Recovery::default();
+        let mut restart = Restart::default();
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        recovery.schedule(start);
+        let owner = |_: isize| 7;
+        assert!(restart.tick(10, true, &[], owner).is_empty());
+        restart.removed.push(Removed { hwnd: 42, uid: 3, guid: 0, pid: 7 });
+        assert!(restart.tick(10, true, &[], owner).is_empty());
+        let ask = restart.tick(10, true, &[], owner);
+        assert_eq!(ask, [42]);
+        assert!(!recovery.ready(at(4), true, &ask, || panic!("duplicate request")));
+        assert!(!recovery.ready(at(6), true, &[], || false), "manual cooldown");
+        assert!(recovery.ready(at(8), true, &[], || true));
+        assert!(!recovery.ready(at(10), true, &[], || true));
     }
 
     #[test]
@@ -772,6 +794,7 @@ mod tests {
             apply(&mut icons, &r, |_| None, drop, |_| 1);
         }
         assert_eq!(icons.len(), 4);
+        assert_ne!(icons[0].ordinal, icons[1].ordinal);
         assert_eq!(icons.iter().filter(|i| i.available()).count(), 3);
         r.what = DELETE;
         r.guid = 0;
