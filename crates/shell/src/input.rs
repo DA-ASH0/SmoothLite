@@ -4,7 +4,7 @@ use crate::app::{App, Tick};
 mod start;
 use start::StartPress;
 use crate::organize::{Command, Page};
-use crate::overlay::{Cargo, Panel, Side, Slot};
+use crate::overlay::{Cargo, Panel, Side, Slot, Tooltip};
 use crate::state::*;
 use crate::surface::{Place, Poke};
 use crate::ui::Role;
@@ -424,7 +424,11 @@ impl App {
             if self.soft {
                 self.close(false);
             }
-            self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r });
+            self.shown.tip = Some(if slot == Slot::Bar(Island::Status) && matches!(s.act, Act::Toggle(What::Quick(Quick::Main))) {
+                Tooltip::Status { monitor: mon }
+            } else {
+                Tooltip::Fixed(Panel { what: What::Tip(t), monitor: mon, from: r })
+            });
             self.dirty |= topic::VIEW;
         }
     }
@@ -1309,7 +1313,7 @@ impl App {
         // In the compact layout the grid heading can scroll offscreen.
         if self.st.focused_tray.is_some() && matches!(p, Place::Body(_)) {
             if let Some((spot, from)) = self.screens[n].spot(slot, p) {
-                self.shown.tip = Some(Panel { what: What::Tip(spot.label.clone()), monitor: self.screens[n].m.id, from });
+                self.shown.tip = Some(Tooltip::Fixed(Panel { what: What::Tip(spot.label.clone()), monitor: self.screens[n].m.id, from }));
                 self.dirty |= topic::VIEW;
             }
         }

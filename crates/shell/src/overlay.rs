@@ -114,6 +114,29 @@ impl Side {
     }
 }
 
+#[derive(Clone)]
+pub enum Tooltip {
+    Fixed(Panel),
+    Status { monitor: isize },
+}
+
+impl Tooltip {
+    /// Resolve after the bar has repainted. Do not replay hover or request a
+    /// network refresh. A missing control or a different display gets no tip.
+    pub fn resolve(&self, monitor: isize, status: Option<&Surface>) -> Option<Panel> {
+        match self {
+            Self::Fixed(p) if p.monitor == monitor => Some(p.clone()),
+            Self::Status { monitor: owner } if *owner == monitor => {
+                let bar = status.filter(|s| s.what == What::Island(Island::Status))?;
+                let spot = bar.page.out.spots.iter().find(|s| matches!(s.act, Act::Toggle(What::Quick(Quick::Main))))?;
+                let text = spot.tip.as_ref().filter(|t| !t.is_empty())?;
+                Some(Panel { what: What::Tip(text.clone()), monitor, from: spot.r.offset(bar.rect.x, bar.rect.y) })
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Default, Clone)]
 pub struct Shown {
     pub panel: Option<Panel>,
@@ -126,7 +149,7 @@ pub struct Shown {
     /// Logical offsets relative to each display. Never persisted as desktop pixels.
     pub settings_positions: std::collections::HashMap<isize, (f32, f32)>,
     pub menu: Option<Panel>,
-    pub tip: Option<Panel>,
+    pub tip: Option<Tooltip>,
     /// The colour preview outlives hover and the bar itself.
     pub picker: Option<Panel>,
     /// An island under the pointer while it is being dragged, and the pointer's place.
@@ -510,7 +533,7 @@ impl Overlay {
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
-        let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
+        let (panel, menu) = (mine(&shown.panel), mine(&shown.menu));
         let panel = panel.filter(|p| !matches!(p.what, What::Settings(_)));
         let prefs = shown.settings().filter(|p| !shown.settings_hidden && p.monitor == self.m.id).cloned();
         let settings = prefs.is_some();
@@ -620,6 +643,9 @@ impl Overlay {
         if panel.as_ref().is_some_and(|p| p.what == What::Start) {
             remove_closing_start(&self.panels, &mut self.leaving)?;
         }
+        let tip = mine(&shown.picker).or_else(|| {
+            shown.tip.as_ref()?.resolve(self.m.id, self.surface(Slot::Bar(Island::Status)))
+        });
         let slots = [(&mut self.preferences, prefs, (0.5, 0.5)), (&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
         let effect = st.cfg.look.start_effect;
         let slide = if bottom { 16. } else { -16. } * self.scale;

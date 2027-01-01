@@ -236,6 +236,9 @@ pub fn run(args: &[String]) -> Result<()> {
         if name == "more-apps" && has("verify-overflow") {
             verify_overflow(&gfx, &st, scale)?;
         }
+        if has("verify-network") {
+            verify_network(&gfx, &mut st, scale)?;
+        }
         if has("verify-audio") {
             verify_audio(&gfx, &mut st, scale)?;
         }
@@ -395,6 +398,47 @@ fn verify_settings(gfx: &Rc<Gfx>, st: &State, scale: f32) -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// Keep the same tooltip owner while the status surface is repainted.
+fn verify_network(gfx: &Rc<Gfx>, st: &mut State, scale: f32) -> Result<()> {
+    use crate::overlay::Tooltip;
+    use crate::surface::{Cx, Surface};
+    use os::net::{Access, Route};
+    use smooth_compose::{parts::Lens, Backdrop, GlassStyle};
+    let style = GlassStyle::new(gfx, Backdrop::Solid, scale, 0.4)?;
+    let lens = Lens::new(gfx)?;
+    let ctx = Ctx { apps: 0, monitor: 1, w: 800., h: 350. };
+    let motion = smooth_motion::Motion { reduced: true, ..Default::default() };
+    let what = What::Island(Island::Status);
+    let r = layout::middle(ctx, views::size(st, &gfx.shared, ctx, &what));
+    let cx = Cx { gfx, st, motion, ctx, scale, lens: &lens };
+    let mut bar = Surface::new(&cx, &style, (ctx.w * scale, ctx.h * scale), &what, r, (0.5, 0.5))?;
+    let owner = Tooltip::Status { monitor: ctx.monitor };
+    assert!(owner.resolve(2, Some(&bar)).is_none());
+    assert!(owner.resolve(ctx.monitor, None).is_none());
+    let original = st.net.clone();
+    let mut previous = owner.resolve(ctx.monitor, Some(&bar)).unwrap();
+    let bounds = |st: &State, tip: &crate::overlay::Panel| {
+        layout::above(st, ctx, tip.from, views::size(st, &gfx.shared, ctx, &tip.what), 9.)
+    };
+    let mut popup = Surface::new(&cx, &style, (ctx.w * scale, ctx.h * scale), &previous.what, bounds(st, &previous), (0.5, 1.))?;
+    for access in [Access::Local, Access::Offline, Access::Unknown, Access::Internet(Route::Ethernet)] {
+        st.net.access = access;
+        st.net.ethernet = matches!(access, Access::Local | Access::Internet(Route::Ethernet));
+        st.net.wireless = false;
+        let cx = Cx { gfx, st, motion, ctx, scale, lens: &lens };
+        bar.update(&cx, &what, r, views::topic::NET, None)?;
+        let tip = owner.resolve(ctx.monitor, Some(&bar)).unwrap();
+        assert_eq!(tip.from, previous.from);
+        assert_eq!(tip.what, What::Tip(views::bar::status_detail(st)));
+        if access != Access::Local { assert_ne!(tip.what, previous.what); }
+        popup.update(&cx, &tip.what, bounds(st, &tip), views::topic::NET, None)?;
+        assert_eq!(popup.what, tip.what);
+        previous = tip;
+    }
+    st.net = original;
     Ok(())
 }
 
@@ -682,7 +726,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "quick-unplugged" | "quick-unknown" | "quick-offline" | "quick-wired" | "quick-both"
         | "quick-local" | "quick-no-signal" | "quick-other" | "quick-both-wired"
         | "status-wired" | "status-both" | "status-unknown" | "status-offline" | "status-local"
-        | "status-other" | "status-no-signal" => {
+        | "status-other" | "status-no-signal" | "tip-local" | "tip-offline" | "tip-unknown" | "tip-both" => {
             use os::net::{Access, Route};
             let (_, case) = name.split_once('-').unwrap();
             st.net.ethernet = matches!(case, "wired" | "both" | "local" | "both-wired");
@@ -702,7 +746,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.net.wifi_name.clear();
             }
             st.net.name.clear();
-            if name.starts_with("status-") { What::Island(Island::Status) } else { What::Quick(Quick::Main) }
+            if name.starts_with("tip-") { What::Tip(views::bar::status_detail(st)) }
+            else if name.starts_with("status-") { What::Island(Island::Status) }
+            else { What::Quick(Quick::Main) }
         }
         "quick-hidden" => {
             st.cfg.look.wide.clear();

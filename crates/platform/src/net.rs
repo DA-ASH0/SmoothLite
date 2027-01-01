@@ -152,25 +152,32 @@ fn physical_links_ignore_tunnels_and_disconnected_radios() {
     assert_eq!(links(&[nic, wlan], None), (false, false, false, Route::Other));
 }
 
-fn access(level: Option<NetworkConnectivityLevel>, route: Route, linked: bool) -> Access {
+fn access(level: Option<NetworkConnectivityLevel>, route: Route, linked: Option<bool>) -> Access {
     match level {
         Some(NetworkConnectivityLevel::InternetAccess) => Access::Internet(route),
         Some(NetworkConnectivityLevel::LocalAccess | NetworkConnectivityLevel::ConstrainedInternetAccess) => Access::Local,
-        Some(NetworkConnectivityLevel::None) if linked => Access::Local,
-        Some(NetworkConnectivityLevel::None) => Access::Offline,
+        Some(NetworkConnectivityLevel::None) => match linked {
+            Some(true) => Access::Local,
+            Some(false) => Access::Offline,
+            None => Access::Unknown,
+        },
         _ => Access::Unknown,
+    }
+}
+
+fn profile_level(result: &Result<ConnectionProfile>) -> Option<NetworkConnectivityLevel> {
+    // windows-rs represents a successful null profile as Error::empty(). Keep
+    // real API failures distinct from Windows reporting no active profile.
+    match result {
+        Ok(p) => p.GetNetworkConnectivityLevel().ok(),
+        Err(e) if e.code() == S_OK => Some(NetworkConnectivityLevel::None),
+        Err(_) => None,
     }
 }
 
 fn status(n: &mut Net) {
     let result = NetworkInformation::GetInternetConnectionProfile();
-    // windows-rs represents a successful null profile as Error::empty(). Keep
-    // real API failures distinct from Windows reporting no active profile.
-    let level = match &result {
-        Ok(p) => p.GetNetworkConnectivityLevel().ok(),
-        Err(e) if e.code() == S_OK => Some(NetworkConnectivityLevel::None),
-        Err(_) => None,
-    };
+    let level = profile_level(&result);
     let profile = result.ok();
     let adapter = profile.as_ref().and_then(|p| p.NetworkAdapter().ok())
         .and_then(|a| a.NetworkAdapterId().ok());
@@ -190,18 +197,23 @@ fn status(n: &mut Net) {
             n.bars = p.GetSignalBars().and_then(|b| b.Value()).ok().filter(|v| *v <= 4);
         }
     }
-    n.access = access(level, route, n.ethernet || n.wireless);
+    n.access = access(level, route, n.links_known.then_some(n.ethernet || n.wireless));
 }
 
 #[test]
 fn connectivity_is_independent_of_link_and_lookup_failure() {
     use NetworkConnectivityLevel as Level;
-    assert_eq!(access(None, Route::Ethernet, true), Access::Unknown);
-    assert_eq!(access(Some(Level::None), Route::Other, false), Access::Offline);
-    assert_eq!(access(Some(Level::None), Route::Other, true), Access::Local);
-    assert_eq!(access(Some(Level::ConstrainedInternetAccess), Route::Wifi, true), Access::Local);
-    assert_eq!(access(Some(Level::LocalAccess), Route::Ethernet, true), Access::Local);
-    assert_eq!(access(Some(Level::InternetAccess), Route::Other, false), Access::Internet(Route::Other));
+    // A null profile (Level::None) alone cannot establish disconnection.
+    let absent = profile_level(&Err(windows::core::Error::empty()));
+    assert_eq!(absent, Some(Level::None));
+    assert_eq!(access(absent, Route::Other, None), Access::Unknown);
+    assert_eq!(access(Some(Level::InternetAccess), Route::Other, None), Access::Internet(Route::Other));
+    assert_eq!(access(None, Route::Ethernet, Some(true)), Access::Unknown);
+    assert_eq!(access(Some(Level::None), Route::Other, Some(false)), Access::Offline);
+    assert_eq!(access(Some(Level::None), Route::Other, Some(true)), Access::Local);
+    assert_eq!(access(Some(Level::ConstrainedInternetAccess), Route::Wifi, Some(true)), Access::Local);
+    assert_eq!(access(Some(Level::LocalAccess), Route::Ethernet, Some(true)), Access::Local);
+    assert_eq!(access(Some(Level::InternetAccess), Route::Other, Some(false)), Access::Internet(Route::Other));
 }
 
 struct Entry {
@@ -377,14 +389,6 @@ impl Scan {
             (WlanScan(w.handle, &w.interface, None, None, None) == 0).then_some(scan)
         }
     }
-    fn next(rx: &Receiver<Cmd>, until: Option<Instant>) -> Option<Cmd> {
-        let Some(until) = until else { return rx.recv().ok() };
-        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
-            Ok(c) => Some(c),
-            Err(RecvTimeoutError::Timeout) => Some(Cmd::Scanned(until)),
-            Err(RecvTimeoutError::Disconnected) => None,
-        }
-    }
 }
 
 fn profile_for(ssid: &str, password: &str, auth: DOT11_AUTH_ALGORITHM, cipher: DOT11_CIPHER_ALGORITHM) -> Option<String> {
@@ -453,32 +457,49 @@ fn paired() -> Vec<Bluetooth> {
 
 #[derive(Default)]
 struct Recovery {
-    pending: bool,
+    recheck: Option<Instant>,
 }
 
 impl Recovery {
-    fn schedule(&mut self, cmd: &Cmd) -> bool {
-        if matches!(cmd, Cmd::Recheck) {
-            self.pending = false;
-            return false;
+    fn observe(&mut self, cmd: &Cmd, now: Instant) {
+        if matches!(cmd, Cmd::Refresh | Cmd::Subscribe | Cmd::WifiPower(_) | Cmd::Disconnect) {
+            // Profile and adapter events can arrive out of order. Keep a single
+            // trailing deadline even when notifications arrive in a burst.
+            self.recheck = Some(now + Duration::from_millis(1800));
         }
-        if self.pending || !matches!(cmd, Cmd::Refresh | Cmd::Subscribe | Cmd::WifiPower(_) | Cmd::Disconnect) {
-            return false;
+    }
+
+    fn next(&mut self, rx: &Receiver<Cmd>, scan: Option<Instant>) -> Option<Cmd> {
+        let Some(until) = scan.into_iter().chain(self.recheck).min() else { return rx.recv().ok() };
+        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(c) => Some(c),
+            Err(RecvTimeoutError::Disconnected) => None,
+            Err(RecvTimeoutError::Timeout) if scan == Some(until) => Some(Cmd::Scanned(until)),
+            Err(RecvTimeoutError::Timeout) => {
+                self.recheck = None;
+                Some(Cmd::Recheck)
+            }
         }
-        self.pending = true;
-        true
     }
 }
 
 #[test]
-fn refresh_bursts_schedule_one_follow_up_without_polling() {
+fn refresh_bursts_settle_after_the_last_event_without_delaying_scans() {
+    let (_tx, rx) = channel();
     let mut recovery = Recovery::default();
-    assert!(recovery.schedule(&Cmd::Subscribe));
-    assert!(!recovery.schedule(&Cmd::Refresh));
-    assert!(!recovery.schedule(&Cmd::Recheck));
-    assert!(!recovery.schedule(&Cmd::Devices));
-    assert!(recovery.schedule(&Cmd::Refresh));
-    assert!(!recovery.schedule(&Cmd::Disconnect));
+    let start = Instant::now() - Duration::from_secs(5);
+    recovery.observe(&Cmd::Subscribe, start);
+    recovery.observe(&Cmd::Refresh, start + Duration::from_millis(1750));
+    recovery.observe(&Cmd::Devices, start + Duration::from_secs(2));
+    let end = start + Duration::from_millis(3550);
+    assert_eq!(recovery.recheck, Some(end));
+    let scan = start + Duration::from_secs(3);
+    assert!(matches!(recovery.next(&rx, Some(scan)), Some(Cmd::Scanned(t)) if t == scan));
+    assert_eq!(recovery.recheck, Some(end));
+    let cmd = recovery.next(&rx, Some(Instant::now())).unwrap();
+    assert!(matches!(cmd, Cmd::Recheck));
+    recovery.observe(&cmd, Instant::now());
+    assert_eq!(recovery.recheck, None);
 }
 
 pub fn start(post: Post<Net>) -> Sender<Cmd> {
@@ -504,10 +525,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         loop {
             let scan = matches!(cmd, Cmd::Scan);
             let devices = matches!(cmd, Cmd::Devices);
-            // Profile and adapter changes can arrive out of order.
-            if recovery.schedule(&cmd) {
-                later(&own, 1800, Cmd::Recheck);
-            }
+            recovery.observe(&cmd, Instant::now());
             match cmd {
                 Cmd::Subscribe => {
                     let send = own.clone();
@@ -580,7 +598,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 last = Some(net.clone());
                 post(net.clone());
             }
-            let Some(c) = Scan::next(&rx, pending.as_ref().map(|s| s.notice.until)) else { break };
+            let Some(c) = recovery.next(&rx, pending.as_ref().map(|s| s.notice.until)) else { break };
             cmd = c;
         }
     });
@@ -619,9 +637,9 @@ mod tests {
     fn a_missing_notification_leaves_other_requests_free_and_still_updates_the_list() {
         let (tx, rx) = channel();
         tx.send(Cmd::Disconnect).unwrap();
-        assert!(matches!(Scan::next(&rx, Some(Instant::now() + Duration::from_secs(4))), Some(Cmd::Disconnect)));
+        assert!(matches!(Recovery::default().next(&rx, Some(Instant::now() + Duration::from_secs(4))), Some(Cmd::Disconnect)));
         let until = Instant::now();
-        assert!(matches!(Scan::next(&rx, Some(until)), Some(Cmd::Scanned(t)) if t == until));
+        assert!(matches!(Recovery::default().next(&rx, Some(until)), Some(Cmd::Scanned(t)) if t == until));
     }
     #[test]
     fn open_profile() {
