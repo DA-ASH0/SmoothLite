@@ -587,15 +587,11 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
         }
         Menu::Process(id, _, target) => {
             if target.is_empty() || id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) { return vec![]; }
-            let windows = target.len();
-            let displays = target.iter().map(|w| w.2).collect::<std::collections::HashSet<_>>().len();
-            let scope = format!("{windows} window{} {}", if windows == 1 { "" } else { "s" },
-                if displays == 1 { "on 1 display".into() } else { format!("across {displays} displays") });
             let mut rows = vec![];
             if !id.starts_with("steam:") && target.iter().all(|w| w.1 == target[0].1) {
-                rows.push(i(g::RESTART, &format!("Restart · {scope}"), Act::RestartTask(id.clone(), target.clone())));
+                rows.push(i(g::RESTART, "Restart", Act::RestartTask(id.clone(), target.clone())));
             }
-            rows.push(bad(g::STOP, &format!("End · {scope}"), Act::EndTask(id.clone(), target.clone())));
+            rows.push(bad(g::STOP, "End", Act::EndTask(id.clone(), target.clone())));
             rows
         }
         Menu::ConfirmTray(pid, key) => vec![
@@ -1294,7 +1290,7 @@ mod editor_tests {
         let menu = Menu::Process("Notes".into(), Box::new(Menu::App("Notes".into())), expanded.clone());
         let rows = items(&st, 1, &menu);
         let end = rows.last().unwrap().as_ref().unwrap();
-        assert_eq!(end.label, "End · 2 windows on 1 display");
+        assert_eq!(end.label, "End");
         assert!(matches!(&end.act, Act::EndTask(_, target) if target == &expanded));
     }
 
@@ -1318,7 +1314,8 @@ mod editor_tests {
         assert_eq!(rows.len(), 2);
         assert!(matches!(&rows[0].as_ref().unwrap().act, Act::RestartTask(_, target) if target == &snapshot));
         assert!(matches!(&rows[1].as_ref().unwrap().act, Act::EndTask(_, target) if target == &snapshot));
-        assert_eq!(rows[1].as_ref().unwrap().label, "End · 2 windows across 2 displays");
+        assert_eq!(rows[0].as_ref().unwrap().label, "Restart");
+        assert_eq!(rows[1].as_ref().unwrap().label, "End");
         assert!(!st.owns_scope(smooth_core::tasks::EXPLORER, &snapshot));
         assert!(!st.owns_scope("Notes", &[(7, std::process::id(), 1)]));
         st.wins[1].monitor = 7;
@@ -1328,6 +1325,7 @@ mod editor_tests {
         let changed = Menu::Process("Notes".into(), Box::new(app), st.process_windows("Notes"));
         let rows = items(&st, 1, &changed);
         assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].as_ref().unwrap().label, "End");
         assert!(matches!(&rows[0].as_ref().unwrap().act, Act::EndTask(..)));
         for m in [Menu::ConfirmExplorer(Island::Apps), Menu::ConfirmTray(42, "Demo".into())] {
             let rows = items(&st, 1, &m);

@@ -107,7 +107,7 @@ Right-click Start and choose **SmoothLite Settings** above the taskbar lock cont
 
 With recent files enabled, app menus show up to three supported documents from Windows Recent and Frequent. **More files** starts with the fourth. Select **Show latest files** if results arrive while you are navigating. Previous SmoothLite file pins remain stored but hidden. Steam provides Library, Store and Settings shortcuts. Windows pin state and private Jump Lists remain unavailable.
 
-**Manage process** shows affected windows and displays. Both commands act immediately. **End can lose unsaved work** and terminates the targeted processes across displays and virtual desktops. Restart requests normal closure and waits up to 15 seconds for exit before relaunching. Use Escape or Left to go back without choosing either command.
+**Manage process** shows **End** and, when available, **Restart**. Both commands act immediately. **End can lose unsaved work** and terminates the targeted processes across displays and virtual desktops. Restart requests normal closure and waits up to 15 seconds for exit before relaunching. Use Escape or Left to go back without choosing either command.
 
 ## Earlier changes in 0.6.6
 
