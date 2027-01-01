@@ -1,5 +1,9 @@
 # How SmoothLite works
 
+## Release checks for 0.6.15
+
+Compare wired internet with secondary Wi-Fi, unknown and off radio states, and password recovery for secured versus open networks. Verify that delayed actions reject replacement targets. Inspect background app diagnostics and process commands at normal and constrained sizes. Treat live adapter transitions, registration recovery and process commands as separate desktop checks.
+
 ## Release checks for 0.6.14
 
 Compare Background apps with an empty grid and a crowded grid at both taskbar edges. Verify that Refresh remains reachable. In Start, check search selection, F2 and editor focus. Synthetic checks cannot establish whether a third-party app responds to a registration request.

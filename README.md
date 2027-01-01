@@ -4,6 +4,14 @@ A Windows 11 taskbar built on [Smooth 0.6.0](https://github.com/fursonek/smooth)
 
 > **Save your work first.** Manage process → End acts immediately and can lose unsaved work on other displays and virtual desktops.
 
+## 0.6.15 · Wi-Fi, background apps and process controls
+
+Quick controls can show the connected Wi-Fi signal even when Ethernet provides internet. If Windows cannot identify the right radio, use Network settings. Windows may save a mistyped password. Forget the affected network in Windows settings before trying a new password.
+
+Settings → Features → Background apps separates recovered icons, stale removals and rejected requests. One app may send several requests. Apps that never register or hide their icons can still be absent.
+
+Manage process now shows **Restart** and **End** when available, without window counts. Both commands still act immediately on the verified targets.
+
 ## 0.6.14 · Background app recovery and Start editing
 
 If a tray icon is missing, open **Background apps** and choose **Refresh**. SmoothLite asks apps to register again. Apps that hide their icons or ignore the request can remain absent. See local counts in **Settings → Features → Background apps**.
