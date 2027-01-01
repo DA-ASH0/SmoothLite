@@ -62,8 +62,8 @@ pub struct Net {
     pub scanning: bool,
     /// Windows wants the location permission before it lists networks.
     pub blocked: bool,
-    /// The network that could not be joined last time.
-    pub failed: Option<String>,
+    /// The failed target and whether the attempt used a newly entered password.
+    pub failed: Option<(Network, bool)>,
     pub devices: Vec<Bluetooth>,
 }
 /// Identity of a displayed network. Signal strength can change without replacing it.
@@ -88,11 +88,38 @@ impl Network {
 }
 
 impl Net {
+    pub fn join_failed(&self, w: &Wifi) -> bool {
+        self.failed.as_ref().is_some_and(|(target, _)| target.matches(self.wifi_adapter, w))
+    }
+
+    pub fn password_help(&self, entry: Option<&str>) -> bool {
+        !self.blocked && self.networks.iter().any(|w| w.secure && !w.connected &&
+            ((!w.known && entry == Some(w.ssid.as_str())) || (self.join_failed(w) && matches!(self.failed, Some((_, true))))))
+    }
+
     pub fn network(&self, ssid: &str, connected: bool) -> Option<Network> {
         if self.wifi != Some(true) { return None; }
         let w = unique(self.networks.iter().filter(|w| w.ssid == ssid && w.connected == connected))?;
         Some(Network::new(self.wifi_adapter?, w))
     }
+}
+
+#[test]
+fn password_help_requires_entry_or_the_same_failed_password_attempt() {
+    let mut net = Net { wifi: Some(true), wifi_adapter: Some(GUID::from_u128(1)),
+        networks: vec![Wifi { ssid: "Sample".into(), ..Default::default() }], ..Default::default() };
+    net.failed = Some((net.network("Sample", false).unwrap(), false));
+    assert!(!net.password_help(None));
+    net.networks[0].secure = true;
+    assert!(net.password_help(Some("Sample")));
+    net.networks[0].known = true;
+    let target = net.network("Sample", false).unwrap();
+    net.failed = Some((target.clone(), false));
+    assert!(!net.password_help(None));
+    net.failed = Some((target, true));
+    assert!(net.password_help(None));
+    net.networks[0].profile = "Different".into();
+    assert!(!net.password_help(None));
 }
 
 #[derive(Clone, Debug)]
@@ -108,7 +135,7 @@ pub enum Cmd {
     WifiPower(Option<GUID>, bool),
     BluetoothPower(bool),
     Connect(Network, Option<String>),
-    Check(u64, Network, u8),
+    Check(u64, Network, u8, bool),
     Disconnect(Network),
 }
 
@@ -726,21 +753,21 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                                     target.known = true;
                                     target.profile.clone_from(&target.ssid);
                                 }
-                                later(&own, 1500, Cmd::Check(attempts.0, target, 10));
+                                later(&own, 1500, Cmd::Check(attempts.0, target, 10, pw.is_some()));
                             }
-                            Some(false) => net.failed = Some(target.ssid),
+                            Some(false) => net.failed = Some((target, pw.is_some())),
                             None => w.read(&mut net),
                         }
                     }
                 }
-                Cmd::Check(token, target, left) if attempts.current(token, target.adapter, &net) => {
+                Cmd::Check(token, target, left, entered) if attempts.current(token, target.adapter, &net) => {
                     if let Some(w) = selected(target.adapter, &net) {
                         w.read(&mut net);
                         if attempts.pending(token, &target, &net) {
                             if left > 0 {
-                                later(&own, 1500, Cmd::Check(token, target, left - 1));
+                                later(&own, 1500, Cmd::Check(token, target, left - 1, entered));
                             } else if !net.networks.iter().any(|w| w.connected) {
-                                net.failed = Some(target.ssid);
+                                net.failed = Some((target, entered));
                             }
                         }
                     }

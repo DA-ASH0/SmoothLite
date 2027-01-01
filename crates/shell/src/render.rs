@@ -920,8 +920,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Quick(Quick::Main),
             }
         }
-        "wifi" | "wifi-refreshing" | "wifi-failed" => {
-            if name == "wifi-failed" { st.wifi_ask = None; }
+        "wifi" | "wifi-refreshing" | "wifi-failed" | "wifi-password-failed" => {
+            if name.ends_with("-failed") { st.wifi_ask = None; }
+            if name == "wifi-password-failed" {
+                st.net.networks[2].known = true;
+                st.net.failed = st.net.network("Library", false).map(|target| (target, true));
+            } else if name == "wifi-failed" {
+                st.net.failed = st.net.network("Harbour Guest", false).map(|target| (target, false));
+            }
             st.net.scanning = name == "wifi-refreshing";
             What::Quick(Quick::Wifi)
         }
@@ -1524,7 +1530,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         bluetooth: Some(true),
         networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],
         blocked: false,
-        failed: Some("Harbour Guest".into()),
+        failed: None,
         devices: vec![bt("Headphones", true, Some(80)), bt("Keyboard", false, None)],
     };
     st.wifi_ask = Some("Library".into());

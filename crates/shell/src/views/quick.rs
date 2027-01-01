@@ -545,8 +545,8 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
         }
     }
     let settings = ui.button(foot, None, tr("Network settings"), Kind::Normal, Act::Url("ms-settings:network-wifi".into()));
-    if on && (st.wifi_ask.is_some() || st.net.failed.is_some()) {
-        let help = "Windows may save an incorrect password.\nForget the network in Network settings, then retry.";
+    if on && st.net.password_help(st.wifi_ask.as_deref()) {
+        let help = "If Windows saved an incorrect password,\nforget that network in Network settings and retry.";
         settings.detail = help.replace('\n', " ");
         ui.para(help, a.cut_bottom(42.0), 11.5, ui.c.text);
     }
@@ -614,7 +614,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 if w.connected {
                     ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
                     ui.text(tr("Connected"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
-                } else if st.net.failed.as_deref() == Some(&w.ssid) {
+                } else if st.net.join_failed(w) {
                     ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 400, c.text);
                     ui.text(tr("Could not connect"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.warn);
                 } else {
