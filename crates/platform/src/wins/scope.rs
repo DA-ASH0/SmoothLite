@@ -9,6 +9,7 @@ type Target = (isize, u32, isize);
 #[derive(Debug, PartialEq, Clone)]
 struct Member {
     helper: bool,
+    helper_owner: Option<isize>,
     kind: String,
     target: Target,
     desktop: GUID,
@@ -110,6 +111,42 @@ fn classify(dock: bool, visible: bool, cloak: u32, kind: &str, desktop: GUID) ->
     Ok(helper)
 }
 
+// Windows returns TYPE_E_ELEMENTNOTFOUND for these zero-area service
+// popups. Neither a generic lookup failure nor a null desktop is enough.
+const NO_DESKTOP_ENTRY: HRESULT = HRESULT(0x8002802B_u32 as i32);
+
+fn service_popup(kind: &str, style: u32, ex: u32, empty: bool, owned: bool) -> bool {
+    if !empty || ex != 0 { return false; }
+    let popup = WS_POPUP.0 | WS_CLIPSIBLINGS.0;
+    match kind {
+        "IME" | "MSCTFIME UI" => owned && style == (popup | WS_DISABLED.0),
+        "OleDdeWndClass" => !owned && style == popup,
+        _ => false,
+    }
+}
+
+fn service_candidate(dock: bool, visible: bool, cloak: u32, failure: Option<HRESULT>) -> bool {
+    dock && !visible && cloak == 0 && failure == Some(NO_DESKTOP_ENTRY)
+}
+
+fn service_owner(h: HWND, kind: &str, process: u32) -> Option<isize> {
+    unsafe {
+        let mut r = RECT::default();
+        GetWindowRect(h, &mut r).ok()?;
+        let style = GetWindowLongW(h, GWL_STYLE) as u32;
+        SetLastError(ERROR_SUCCESS);
+        let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+        if ex == 0 && GetLastError() != ERROR_SUCCESS { return None; }
+        SetLastError(ERROR_SUCCESS);
+        let owner = match GetWindow(h, GW_OWNER) {
+            Ok(parent) if pid(parent) == process => id(parent),
+            Err(_) if GetLastError() == ERROR_SUCCESS => 0,
+            _ => return None,
+        };
+        service_popup(kind, style, ex, r.left == r.right && r.top == r.bottom, owner != 0).then_some(owner)
+    }
+}
+
 fn inspect(processes: &HashMap<u32, Process>, dock: bool) -> std::result::Result<Vec<Member>, ScopeError> {
     use ScopeError::*;
     let mut members = vec![];
@@ -131,26 +168,52 @@ fn inspect(processes: &HashMap<u32, Process>, dock: bool) -> std::result::Result
             let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST).0 as isize;
             let kind = class(h);
             if monitor == 0 || kind.is_empty() || kind == "ApplicationFrameWindow" { return Err(Identity); }
-            let desktop = desktops.GetWindowDesktopId(h).unwrap_or_default();
-            let helper = classify(dock, visible, cloak, &kind, desktop)?;
+            let lookup = desktops.GetWindowDesktopId(h);
+            let helper_owner = if service_candidate(dock, visible, cloak, lookup.as_ref().err().map(|e| e.code())) {
+                service_owner(h, &kind, owner)
+            } else { None };
+            let desktop = lookup.unwrap_or_default();
+            let helper = helper_owner.is_some() || classify(dock, visible, cloak, &kind, desktop)?;
             let props: IPropertyStore = SHGetPropertyStoreForWindow(h).map_err(|_| Identity)?;
             let mut app = props.GetValue(&PKEY_AppUserModel_ID).map_err(|_| Identity)?.to_string();
             if app.is_empty() { app.clone_from(&process.app); }
             if pid(h) != owner { return Err(Changed); }
-            members.push(Member { helper, kind, target: (id(h), owner, monitor), desktop, thread, visible, cloak, app });
+            members.push(Member { helper, helper_owner, kind, target: (id(h), owner, monitor), desktop, thread, visible, cloak, app });
         }
         if enumerate(processes).ok_or(Inspection)? != initial { return Err(Changed); }
     }
     Ok(members)
 }
 
+// An input service can have no AppUserModelID even when its owning
+// window has one. Resolve only through inspected same-thread owners.
+// Preserve raw IDs and owner links in the snapshot for reinspection.
+fn member_app<'a>(mut m: &'a Member, members: &'a [Member]) -> Option<&'a str> {
+    let original = m;
+    for depth in 0..members.len() {
+        if !m.helper {
+            return (original.app.is_empty() || original.app.eq_ignore_ascii_case(&m.app)).then_some(&m.app);
+        }
+        if !matches!(m.kind.as_str(), "IME" | "MSCTFIME UI") {
+            // A standalone message sink cannot establish another helper's identity.
+            return (depth == 0).then_some(&m.app);
+        }
+        let owner = m.helper_owner.filter(|&h| h != 0)?;
+        m = members.iter().find(|w| w.target.0 == owner && w.target.1 == m.target.1 && w.thread == m.thread)?;
+    }
+    None // Cyclic ownership.
+}
+
 // A shared process cannot silently add another app to the command. Do not
 // infer the identity of an off-list window from its title or filename.
 fn consistent(listed: &[Target], members: &[Member], wins: &[Win]) -> bool {
     !listed.is_empty() && listed.iter().all(|w| members.iter().any(|m| !m.helper && m.target == *w))
-        && members.iter().all(|m| listed.iter().filter(|w| w.1 == m.target.1).all(|w| {
-            wins.iter().any(|v| (v.hwnd, v.pid, v.monitor) == *w && v.aumid.eq_ignore_ascii_case(&m.app))
-        }) && listed.iter().any(|w| w.1 == m.target.1))
+        && members.iter().all(|m| {
+            let Some(app) = member_app(m, members) else { return false };
+            listed.iter().any(|w| w.1 == m.target.1) && listed.iter().filter(|w| w.1 == m.target.1).all(|w| {
+                wins.iter().any(|v| (v.hwnd, v.pid, v.monitor) == *w && v.aumid.eq_ignore_ascii_case(app))
+            })
+        })
 }
 
 // Inspect every owner before acting on the first. Execution receives only the
@@ -226,7 +289,69 @@ mod tests {
     use super::*;
 
     fn window(h: isize, desktop: u128, cloak: u32) -> Member {
-        Member { helper: false, kind: "Chrome_WidgetWin_1".into(), target: (h, 42, 1), desktop: GUID::from_u128(desktop), thread: 7, visible: true, cloak, app: "Demo".into() }
+        Member { helper: false, helper_owner: None, kind: "Chrome_WidgetWin_1".into(), target: (h, 42, 1), desktop: GUID::from_u128(desktop), thread: 7, visible: true, cloak, app: "Demo".into() }
+    }
+
+    #[test]
+    fn only_exact_hidden_service_popups_can_use_the_missing_desktop_entry_path() {
+        let missing = Some(NO_DESKTOP_ENTRY);
+        assert!(service_candidate(true, false, 0, missing));
+        assert!(!service_candidate(false, false, 0, missing));
+        assert!(!service_candidate(true, true, 0, missing));
+        assert!(!service_candidate(true, false, 2, missing));
+        assert!(!service_candidate(true, false, 0, None));
+        assert!(!service_candidate(true, false, 0, Some(E_ACCESSDENIED)));
+        for (kind, style, owned) in [("IME", 0x8c000000, true), ("MSCTFIME UI", 0x8c000000, true),
+                                      ("OleDdeWndClass", 0x84000000, false)] {
+            assert!(service_popup(kind, style, 0, true, owned));
+            assert!(!service_popup(kind, style, 0, false, owned));
+            assert!(!service_popup(kind, style, 0, true, !owned));
+            assert!(!service_popup(kind, style | WS_CAPTION.0, 0, true, owned));
+            assert!(!service_popup(kind, style, WS_EX_APPWINDOW.0, true, owned));
+            assert!(!service_popup("Chrome_WidgetWin_1", style, 0, true, owned));
+            assert_eq!(classify(true, false, 0, kind, GUID::zeroed()), Err(ScopeError::Desktop));
+            assert_eq!(classify(true, true, 0, kind, GUID::from_u128(1)), Ok(false));
+        }
+    }
+
+    #[test]
+    fn input_helpers_need_an_unambiguous_chain_and_stable_membership() {
+        let wins = [Win { hwnd: 1, title: String::new(), exe: String::new(), aumid: "Demo".into(), pid: 42, minimized: false, monitor: 1 }];
+        let listed = vec![(1, 42, 1)];
+        let service = |h, owner, kind: &str, app: &str| Member {
+            helper: true, helper_owner: Some(owner), kind: kind.into(), app: app.into(), visible: false, ..window(h, 0, 0)
+        };
+        let members = vec![window(1, 10, 0), service(2, 1, "IME", ""), service(3, 2, "MSCTFIME UI", "")];
+        assert!(consistent(&listed, &members, &wins));
+        let mut packaged = members.clone();
+        packaged.push(service(4, 0, "OleDdeWndClass", "Demo"));
+        assert!(consistent(&listed, &packaged, &wins));
+        let scope = TaskScope { processes: HashMap::new(), listed: listed.clone(), members: packaged.clone(), tray: None };
+        assert_eq!(scope.targets(), listed);
+        packaged[3].app.clear();
+        assert!(!consistent(&listed, &packaged, &wins));
+        let mut named = members.clone();
+        named[1].app = "Demo".into();
+        assert!(consistent(&listed, &named, &wins));
+        named[1].helper_owner = Some(3);
+        assert!(!consistent(&listed, &named, &wins));
+        for change in 0..7 {
+            let mut altered = members.clone();
+            match change {
+                0 => altered[1].helper_owner = Some(3),
+                1 => altered[1].helper_owner = Some(99),
+                2 => altered[1].thread += 1,
+                3 => altered[1].target.1 += 1,
+                4 => altered[1].app = "Other".into(),
+                5 => altered[1].helper = false,
+                _ => altered[1].helper_owner = None,
+            }
+            assert!(!consistent(&listed, &altered, &wins));
+        }
+        let mut relinked = members.clone();
+        relinked[2].helper_owner = Some(1);
+        assert!(consistent(&listed, &relinked, &wins));
+        assert!(!checked_batch(&HashMap::from([(42, ())]), &members, Some(relinked), |_, _| true, |_| panic!("owner changed")));
     }
 
     #[test]
