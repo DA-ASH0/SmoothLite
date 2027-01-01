@@ -30,6 +30,8 @@ Synthetic samples `menu-retry` and `menu-changed` check detached focus, order an
 
 ## Start input and constrained search
 
+Start routes each primary contact by input window and pointer ID through release or cancellation. Mouse events cannot finish a touch gesture. A queued movement or release checks the hold deadline before pan classification. Drag samples update insertion targets immediately while a 40 ms timer alone advances edge scrolling. With search focused, F2 edits the selected app only if its rendered ID still matches the live result. Editor Tab order follows Undo (when available), Cancel, Done from left to right.
+
 Start uses the original Windows message times for holds and folder dwell, including across clock wrap. While Start is the front panel, keep delivered movement samples through queued dispatch so a swipe back to the origin stays cancelled and a centre exit resets dwell. Windows may combine motion before delivery.
 
 Wheel and touch scroll overflowing search results by complete rows. Keep the selection in view and clamp it to the nearest visible row when scrolling past it. Arrow navigation still wraps from the search field. Short details cards omit artwork to preserve Open. Use the synthetic `search-last` sample with `verify-start`, including `short` and `compact`, to check visible row and Open hit targets and focus frames.

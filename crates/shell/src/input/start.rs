@@ -27,10 +27,20 @@ pub struct StartPress {
     since: u32,
     phase: Phase,
     center: Option<(Item, u32)>,
+    edge_armed: bool,
 }
 impl StartPress {
     pub(super) fn new(win: isize, slot: Slot, item: Item, all: bool, touch: bool, x: f32, y: f32, since: u32) -> Self {
-        Self { win, slot, item, all, result: None, touch, origin: (x, y), at: (x, y), since, phase: Phase::Tap, center: None }
+        Self { win, slot, item, all, result: None, touch, origin: (x, y), at: (x, y), since, phase: Phase::Tap, center: None, edge_armed: false }
+    }
+    fn hold_due(&self, time: u32) -> bool {
+        self.phase == Phase::Tap && hold_delay(self.since, time) == 0
+    }
+    // A movement may arm a scroll but only a timer may advance it. The
+    // pending deadline must survive every intervening movement sample.
+    fn edge_step(&mut self, at_edge: bool, timer: bool) -> bool {
+        let armed = std::mem::replace(&mut self.edge_armed, at_edge);
+        armed && at_edge && timer
     }
     fn source(&self) -> Command {
         match (&self.item, self.result) {
@@ -126,7 +136,7 @@ impl App {
         }
     }
     pub(crate) fn discard_start(&mut self) {
-        if matches!(self.grab, Grab::Start(_) | Grab::StartPan(..)) {
+        if self.start_contact.is_some() || matches!(self.grab, Grab::Start(_) | Grab::StartPan(..)) {
             win::capture(None);
             self.let_go();
         }
@@ -169,14 +179,21 @@ impl App {
                 self.cancel(Tick::StartGesture);
                 self.pan_start(n, slot, dy);
             }
-            Phase::Drag => self.start_tick_at(time),
+            Phase::Drag => self.start_tick_at(time, false),
             _ => (),
         }
     }
-    pub(crate) fn start_tick(&mut self) {
-        self.start_tick_at(win::input_time());
+    pub(super) fn catch_up_hold(&mut self, h: isize, time: u32) {
+        // Queued pointer messages are drained before timers. Check the last
+        // in-slop position before a delayed move could turn a hold into a pan.
+        if matches!(&self.grab, Grab::Start(p) if p.win == h && p.hold_due(time)) {
+            self.start_tick_at(time, false);
+        }
     }
-    fn start_tick_at(&mut self, time: u32) {
+    pub(crate) fn start_tick(&mut self) {
+        self.start_tick_at(win::input_time(), true);
+    }
+    fn start_tick_at(&mut self, time: u32, timer: bool) {
         let Grab::Start(p) = &self.grab else { return };
         let Some(n) = self.index(p.win) else { return };
         if self.panel() != Some(&What::Start) || self.shown.menu.is_some() {
@@ -212,9 +229,15 @@ impl App {
                     None
                 }
             });
+            let armed = p.edge_armed;
+            let step = p.edge_step(scroll.is_some(), timer);
             if let Some(by) = scroll {
-                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.scroll(cx, &s.what, by));
-                self.later(Tick::StartGesture, 40);
+                if step {
+                    let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.scroll(cx, &s.what, by));
+                }
+                if !armed || step {
+                    self.later(Tick::StartGesture, 40);
+                }
             } else if matches!(mark, Some(Mark::Wait(_))) {
                 self.later(Tick::StartGesture, 30);
             } else {
@@ -268,6 +291,31 @@ mod tests {
     }
     fn target(item: Item) -> Option<(Command, Rect)> {
         Some((Command::Tile(item, false), rect(100., 0., 100., 80.)))
+    }
+    #[test]
+    fn movement_frequency_does_not_drive_or_cancel_edge_steps() {
+        for samples in [1, 10, 1000] {
+            let mut p = contact(true);
+            for _ in 0..3 {
+                for _ in 0..samples {
+                    assert!(!p.edge_step(true, false));
+                }
+                assert!(p.edge_step(true, true));
+            }
+            assert!(!p.edge_step(false, false));
+            assert!(!p.edge_step(true, true)); // stale dwell tick only arms
+        }
+    }
+    #[test]
+    fn expired_touch_hold_precedes_pan_classification() {
+        for (elapsed, expected) in [(449, Phase::Pan), (450, Phase::Drag), (2000, Phase::Drag)] {
+            let mut p = contact(true);
+            if p.hold_due(elapsed) { p.phase = Phase::Hold; }
+            p.motion(10., 50., false, false);
+            assert_eq!(p.phase, expected);
+            assert!(!p.hold_due(3000));
+            assert_eq!(p.click(3000), None);
+        }
     }
     #[test]
     fn delayed_batch_and_clock_wrap_preserve_hold_and_swipe() {

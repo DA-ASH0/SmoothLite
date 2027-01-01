@@ -45,8 +45,10 @@ pub enum Ev {
     Move(isize, i32, i32, u32),
     Leave(isize),
     Press(isize, Button, i32, i32, u32, Click),
-    StartTouch(isize, i32, i32, u32),
-    TouchCancel,
+    StartTouch(isize, u16, i32, i32, u32),
+    TouchMove(isize, u16, i32, i32, u32),
+    TouchUp(isize, u16, i32, i32, u32),
+    TouchCancel(isize, u16),
     Release(isize, Button, i32, i32, u32),
     /// The mouse was taken away in the middle of a drag.
     Lost,
@@ -202,25 +204,26 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             // Consume only primary contacts beginning over Start. Let Windows
             // promote every other pointer normally (notably independent Settings).
             WM_POINTERDOWN if w.0 & (0x2000 << 16) != 0 && START.get().is_some_and(|(win, r)| win == me && r.contains(x as f32, y as f32)) => {
-                if CONTACT.replace(Some((me, w.0 as u16))).is_some() {
-                    push(Ev::TouchCancel);
+                if let Some((old, id)) = CONTACT.replace(Some((me, w.0 as u16))) {
+                    push(Ev::TouchCancel(old, id));
                 }
-                push(Ev::StartTouch(me, x, y, GetMessageTime() as u32));
+                push(Ev::StartTouch(me, w.0 as u16, x, y, GetMessageTime() as u32));
             }
             WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERCAPTURECHANGED if CONTACT.get() == Some((me, w.0 as u16)) => {
                 if m == WM_POINTERCAPTURECHANGED || w.0 & (0x8000 << 16) != 0 {
                     CONTACT.set(None);
-                    push(Ev::TouchCancel);
+                    push(Ev::TouchCancel(me, w.0 as u16));
                 } else if m == WM_POINTERUP {
                     CONTACT.set(None);
-                    push(Ev::Release(me, Button::Left, x, y, GetMessageTime() as u32));
+                    push(Ev::TouchUp(me, w.0 as u16, x, y, GetMessageTime() as u32));
                 } else {
-                    push(Ev::Move(me, x, y, GetMessageTime() as u32));
+                    push(Ev::TouchMove(me, w.0 as u16, x, y, GetMessageTime() as u32));
                 }
             }
             WM_CANCELMODE if CONTACT.get().is_some_and(|(win, _)| win == me) => {
-                CONTACT.set(None);
-                push(Ev::TouchCancel);
+                if let Some((win, id)) = CONTACT.take() {
+                    push(Ev::TouchCancel(win, id));
+                }
             }
             WM_MOUSEMOVE => {
                 if WATCHED.replace(me) != me {

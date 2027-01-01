@@ -185,6 +185,19 @@ pub fn run(args: &[String]) -> Result<()> {
             let spots = &surface.page.out.spots;
             if matches!(name, "start-edit" | "start-compact" | "start-inside") {
                 let mut page = surface.page;
+                use crate::organize::Command;
+                let controls: Vec<_> = page.order().into_iter().filter(|p| matches!(
+                    page.spot(*p).unwrap().act, Act::Organize(Command::Undo | Command::Cancel | Command::Done)
+                )).collect();
+                assert_eq!(controls.len(), if name == "start-compact" { 3 } else { 2 });
+                let mut right = 0.;
+                for control in controls {
+                    let b = page.place(control).unwrap();
+                    assert!(b.x >= right && b.right() <= r.w);
+                    right = b.right();
+                    page.focus(&cx, &What::Start, Some(control))?;
+                    assert!(page.focus_frame(control).is_some());
+                }
                 let target = crate::organize::Command::Tile(st.start.selected.clone().unwrap(), false);
                 let p = page.order().into_iter().find(|p| matches!(&page.spot(*p).unwrap().act, Act::Organize(c) if *c == target)).unwrap();
                 page.focus(&cx, &What::Start, Some(p))?;
@@ -207,6 +220,7 @@ pub fn run(args: &[String]) -> Result<()> {
                     assert!(page.focus_frame(p).is_some());
                 }
             } else if name == "search" {
+                assert!(spots.iter().any(|s| matches!(&s.act, Act::Organize(c) if c.edit_selected_result(&st).is_some())));
                 assert!(spots.iter().filter(|s| matches!(&s.act, Act::Organize(c @ crate::organize::Command::SearchApp(i, _)) if *i == st.selected && c.live(&st))).count() == 2);
                 assert!(spots.iter().any(|s| matches!(s.act, Act::Result(_))));
             } else {
@@ -613,7 +627,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             if name != "start-grid" && name != "start-folder" {
                 let item = if name == "start-inside" { Item::App(ids[2].clone()) } else { Item::Folder("Tools".into()) };
-                st.start.begin(Pins::read(st), Some(item));
+                st.start.begin(Pins::read(st), Some(item.clone()));
+                if name == "start-compact" {
+                    let mut reordered = Pins::read(st);
+                    reordered.ids.swap(0, 2);
+                    st.start.apply(reordered, item);
+                }
             }
             match name {
                 "start-inside" | "start-folder" => st.start.inside = Some("Tools".into()),

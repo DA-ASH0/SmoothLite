@@ -21,6 +21,31 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
+// The native contact may already have ended by the time the queue drains.
+// Dispatch against the owner of the current grab, never the latest OS contact.
+fn accept_contact(owner: Option<(isize, u16)>, e: &Ev) -> bool {
+    match e {
+        Ev::TouchMove(h, id, ..) | Ev::TouchUp(h, id, ..) | Ev::TouchCancel(h, id) => owner == Some((*h, *id)),
+        Ev::Move(..) | Ev::Release(..) | Ev::Press(..) => owner.is_none(),
+        _ => true,
+    }
+}
+
+#[test]
+fn captured_start_contact_ignores_mouse_and_foreign_pointer_events() {
+    let owner = Some((5, 42));
+    for e in [Ev::Move(5, 3, 4, 10), Ev::Release(5, Button::Left, 3, 4, 20), Ev::Press(5, Button::Left, 3, 4, 8, Click::Mouse)] {
+        assert!(!accept_contact(owner, &e));
+        assert!(accept_contact(None, &e));
+    }
+    for e in [Ev::TouchMove(5, 42, 3, 4, 10), Ev::TouchUp(5, 42, 3, 4, 20), Ev::TouchCancel(5, 42)] {
+        assert!(accept_contact(owner, &e));
+        for other in [None, Some((4, 42)), Some((5, 43))] {
+            assert!(!accept_contact(other, &e));
+        }
+    }
+}
+
 // Protect both sides of process navigation. Back can put Close directly
 // under the pointer. Use queued event times even if inspection was slow.
 #[derive(Clone, Copy)]
@@ -106,6 +131,13 @@ impl App {
     }
 
     pub fn input(&mut self, e: Ev) {
+        if !accept_contact(self.start_contact, &e) {
+            return;
+        }
+        if let Ev::Move(h, _, _, time) | Ev::Release(h, Button::Left, _, _, time)
+            | Ev::TouchMove(h, _, _, _, time) | Ev::TouchUp(h, _, _, _, time) = &e {
+            self.catch_up_hold(*h, *time);
+        }
         match e {
             Ev::Move(h, x, y, time) => self.moved(h, x, y, time),
             Ev::Leave(h) => {
@@ -118,12 +150,24 @@ impl App {
                 }
             }
             Ev::Press(h, b, x, y, time, click) => self.press(h, b, x, y, false, time, click),
-            Ev::StartTouch(h, x, y, time) => self.press(h, Button::Left, x, y, true, time, Click::Contact),
-            Ev::TouchCancel => {
-                if matches!(self.grab, Grab::Start(_) | Grab::StartPan(..) | Grab::Press { .. } | Grab::Text(Field::Search | Field::FolderName, _)) {
+            Ev::StartTouch(h, id, x, y, time) => {
+                if !matches!(self.grab, Grab::None) {
                     win::capture(None);
-                    self.let_go();
+                    return self.let_go();
                 }
+                self.press(h, Button::Left, x, y, true, time, Click::Contact);
+                if !matches!(self.grab, Grab::None) {
+                    self.start_contact = Some((h, id));
+                }
+            }
+            Ev::TouchMove(h, _, x, y, time) => self.moved(h, x, y, time),
+            Ev::TouchUp(h, _, x, y, time) => {
+                self.start_contact = None;
+                self.release(h, Button::Left, x, y, time);
+            }
+            Ev::TouchCancel(..) => {
+                win::capture(None);
+                self.let_go();
             }
             Ev::Release(h, b, x, y, time) => self.release(h, b, x, y, time),
             // Letting go ourselves also reports this, perhaps after the next press.
@@ -684,6 +728,7 @@ impl App {
     }
     /// The button was released where we could not see it.
     pub fn let_go(&mut self) {
+        self.start_contact = None;
         match std::mem::replace(&mut self.grab, Grab::None) {
             Grab::None => {}
             Grab::Start(_) | Grab::StartPan(..) => self.clear_start_gesture(),
@@ -1094,6 +1139,14 @@ impl App {
                 VK_ESCAPE if e.inside.is_some() && self.st.draft(Field::Search).is_empty() => Some(Command::Back),
                 VK_ESCAPE if e.editing() => Some(Command::Cancel),
                 VK_Z if ctrl && e.editing() && e.page == Page::Grid => Some(Command::Undo),
+                VK_F2 if self.focus.is_none() && self.st.field == Some(Field::Search) => {
+                    self.front().and_then(|(n, slot)| {
+                        self.screens[n].surface(slot)?.page.out.spots.iter().find_map(|s| match &s.act {
+                            Act::Organize(c) => c.edit_selected_result(&self.st),
+                            _ => None,
+                        })
+                    })
+                }
                 VK_F2 => self.focus.and_then(|(w, s, p)| match &self.screens[self.index(w)?].spot(s, p)?.0.act {
                     Act::Organize(Command::Tile(x, _)) => Some(Command::Edit(Some(x.clone()))),
                     Act::Organize(cmd @ Command::SearchApp(_, id)) if cmd.live(&self.st) => Some(Command::Edit(Some(crate::organize::Item::App(id.clone())))),

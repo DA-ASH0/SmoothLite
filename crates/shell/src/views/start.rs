@@ -98,12 +98,13 @@ pub fn draw(ui: &mut Ui) {
         ui.out.body = Some((a, choices(st, &pins).len() as f32 * 46.));
         return;
     } else if e.editing() {
-        for (text, cmd, w) in [("Done", Command::Done, 68.), ("Cancel", Command::Cancel, 76.), ("Undo", Command::Undo, 64.)] {
-            if cmd == Command::Undo && !e.can_undo() {
-                continue;
-            }
-            ui.button(top.cut_right(w).inset(2., 4.), None, text, if cmd == Command::Done { Kind::Primary } else { Kind::Normal }, Act::Organize(cmd));
+        let done = top.cut_right(68.);
+        let cancel = top.cut_right(76.);
+        if e.can_undo() {
+            ui.button(top.cut_right(64.).inset(2., 4.), None, "Undo", Kind::Normal, Act::Organize(Command::Undo));
         }
+        ui.button(cancel.inset(2., 4.), None, "Cancel", Kind::Normal, Act::Organize(Command::Cancel));
+        ui.button(done.inset(2., 4.), None, "Done", Kind::Primary, Act::Organize(Command::Done));
         let title = e.selected.as_ref().map(|x| x.label(st)).unwrap_or_else(|| "Edit Start".into());
         ui.text(&title, top.inset(4., 0.), 14., 600, c.text);
     } else {

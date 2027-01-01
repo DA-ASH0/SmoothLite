@@ -15,6 +15,12 @@ pub enum Item {
     Folder(String),
 }
 impl Command {
+    pub fn edit_selected_result(&self, st: &State) -> Option<Self> {
+        match self {
+            Self::SearchApp(i, id) if *i == st.selected && self.live(st) => Some(Self::Edit(Some(Item::App(id.clone())))),
+            _ => None,
+        }
+    }
     pub fn live(&self, st: &State) -> bool {
         match self {
             Self::SearchApp(i, id) => {
@@ -264,7 +270,7 @@ impl Editor {
         }
         self.selected = selected;
     }
-    fn apply(&mut self, next: Pins, item: Item) {
+    pub(crate) fn apply(&mut self, next: Pins, item: Item) {
         if let Some(old) = self.draft.replace(next.clone()).filter(|p| *p != next) {
             if self.undo.len() >= 64 {
                 self.undo.remove(0);
@@ -502,7 +508,12 @@ mod tests {
         st.results = vec![crate::search::app_hit(&st, "A", 1), crate::search::app_hit(&st, "B", 1)];
         let cmd = Command::SearchApp(0, "A".into());
         assert!(cmd.live(&st));
+        st.selected = 1;
+        assert_eq!(cmd.edit_selected_result(&st), None);
+        assert_eq!(Command::SearchApp(1, "B".into()).edit_selected_result(&st), Some(Command::Edit(Some(app("B")))));
+        st.selected = 0;
         st.results.swap(0, 1);
+        assert_eq!(cmd.edit_selected_result(&st), None);
         assert!(!cmd.live(&st));
         st.results.swap(0, 1);
         st.start.begin(Pins::read(&st), None);

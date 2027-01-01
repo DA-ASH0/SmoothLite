@@ -193,6 +193,7 @@ pub struct App {
     pub turned: i32,
     pub agenda_wheel: i32,
     pub grab: crate::input::Grab,
+    pub start_contact: Option<(isize, u16)>,
     pub focus_tray: bool,
     pub settings_return: Option<Act>,
     pub activate_settings: bool,
@@ -325,6 +326,7 @@ impl App {
             turned: 0,
             agenda_wheel: 0,
             grab: crate::input::Grab::None,
+            start_contact: None,
             focus_tray: false,
             settings_return: None,
             activate_settings: false,
@@ -1420,6 +1422,7 @@ impl App {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.shown.settings_positions = positions;
         self.grab = crate::input::Grab::None;
+        self.start_contact = None;
         self.gfx.recover();
         if self.build().is_ok() {
             if self.failed >= GIVE_BACK {
