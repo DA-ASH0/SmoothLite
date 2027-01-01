@@ -67,6 +67,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::AppFiles(_, page)) => format!("More files, page {}", page + 1),
+        What::Menu(Menu::ProcessUnavailable(_, reason)) => menu::process_error(*reason).into(),
         What::Menu(Menu::AppEdits(_)) => "Taskbar edits".into(),
         What::Menu(Menu::AppActions(_)) => "App actions".into(),
         What::Menu(Menu::SettingsPages(p)) => p.section().label().into(),

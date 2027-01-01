@@ -39,23 +39,49 @@ fn unlock_requires_the_start_context_menu() {
     assert!(!can_unlock(Slot::Menu, None, Island::Apps));
 }
 
+fn process_origin(current: &Menu, requested: &Menu) -> bool {
+    let Menu::Process(_, from, _) = requested else { return false };
+    current == from.as_ref() || matches!(current, Menu::ProcessUnavailable(original, _) if original.as_ref() == requested)
+}
+
+#[test]
+fn retry_cannot_substitute_another_app_window_or_parent() {
+    let root = Menu::App("Demo".into());
+    let original = Menu::Process("Demo".into(), Box::new(root.clone()), vec![(1, 42, 1)]);
+    let error = Menu::ProcessUnavailable(Box::new(original.clone()), wins::ScopeError::Desktop);
+    assert!(process_origin(&root, &original));
+    assert!(process_origin(&error, &original));
+    for changed in [
+        Menu::Process("Other".into(), Box::new(root.clone()), vec![(1, 42, 1)]),
+        Menu::Process("Demo".into(), Box::new(root.clone()), vec![(2, 42, 1)]),
+        Menu::Process("Demo".into(), Box::new(Menu::AppActions(Box::new(root))), vec![(1, 42, 1)]),
+    ] { assert!(!process_origin(&error, &changed)); }
+}
+
 impl App {
     pub fn switch_tree(&mut self, mut m: Menu) {
+        if matches!(m, Menu::Process(..)) && !matches!(&self.shown.menu,
+            Some(p) if matches!(&p.what, What::Menu(current) if process_origin(current, &m))) {
+            return;
+        }
         self.task_scope = None;
-        if let Menu::Process(id, from, target) = &mut m {
-            if !matches!(&self.shown.menu, Some(p) if matches!(&p.what, What::Menu(current) if current == from.as_ref())) {
-                return;
-            }
+        if let Menu::Process(id, _, target) = &mut m {
             self.windows();
-            let scope = (self.st.owns_scope(id, target) && self.st.process_windows(id) == *target)
-                .then(|| wins::TaskScope::capture(target, &self.st.wins)).flatten();
-            let Some(scope) = scope else {
-                self.close_menu();
-                self.say("Action cancelled", "Could not verify every window and process for this app.");
-                return;
+            let result = if self.st.owns_scope(id, target) && self.st.process_windows(id) == *target {
+                wins::TaskScope::capture(target, &self.st.wins)
+            } else {
+                Err(wins::ScopeError::Changed)
             };
-            *target = scope.targets();
-            self.task_scope = Some(scope);
+            match result {
+                Ok(scope) => {
+                    *target = scope.targets();
+                    self.task_scope = Some(scope);
+                }
+                Err(reason) => {
+                    crate::uia::announce(self, crate::views::menu::process_error(reason));
+                    m = Menu::ProcessUnavailable(Box::new(m), reason);
+                }
+            }
         } else if let Menu::ConfirmTray(owner, key) = &m {
             self.task_scope = self.st.tray.iter().find(|i| i.pin_key == *key && tray::owner_pid(i) == *owner)
                 .and_then(|i| wins::TaskScope::capture_tray(*owner, i.hwnd));

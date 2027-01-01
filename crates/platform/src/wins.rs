@@ -355,7 +355,7 @@ pub fn is_shell(pid: u32) -> bool {
     pid == 0 || pid == p
 }
 mod scope;
-pub use scope::TaskScope;
+pub use scope::{ScopeError, TaskScope};
 
 /// Reserved for the separate, explicitly confirmed Explorer restart.
 pub fn end(pid: u32) -> bool {

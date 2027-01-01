@@ -8,6 +8,8 @@ type Target = (isize, u32, isize);
 
 #[derive(Debug, PartialEq, Clone)]
 struct Member {
+    helper: bool,
+    kind: String,
     target: Target,
     desktop: GUID,
     thread: u32,
@@ -53,6 +55,15 @@ impl Process {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopeError {
+    Changed,
+    Access,
+    Identity,
+    Desktop,
+    Inspection,
+}
+
 pub struct TaskScope {
     processes: HashMap<u32, Process>,
     listed: Vec<Target>,
@@ -86,40 +97,57 @@ fn enumerate(processes: &HashMap<u32, Process>) -> Option<Vec<(isize, u32, u32)>
     Some(targets)
 }
 
-fn inspect(processes: &HashMap<u32, Process>) -> Option<Vec<Member>> {
+// Chromium and Electron use hidden top-level message sinks with nonempty
+// titles. Never infer a helper from a browser executable, title or widget
+// class. Keep its ownership, app identity and thread in the comparison.
+fn message_sink(visible: bool, cloak: u32, kind: &str) -> bool {
+    !visible && cloak == 0 && matches!(kind, "Chrome_MessageWindow" | "Chrome_SystemMessageWindow" | "Base_PowerMessageWindow")
+}
+
+fn classify(dock: bool, visible: bool, cloak: u32, kind: &str, desktop: GUID) -> std::result::Result<bool, ScopeError> {
+    let helper = dock && message_sink(visible, cloak, kind);
+    if !helper && desktop == GUID::zeroed() { return Err(ScopeError::Desktop); }
+    Ok(helper)
+}
+
+fn inspect(processes: &HashMap<u32, Process>, dock: bool) -> std::result::Result<Vec<Member>, ScopeError> {
+    use ScopeError::*;
     let mut members = vec![];
     unsafe {
-        let desktops: IVirtualDesktopManager = CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL).ok()?;
-        let initial = enumerate(processes)?;
+        let desktops: IVirtualDesktopManager = CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL).map_err(|_| Desktop)?;
+        // A destroyed, unrelated HWND can invalidate the first enumeration.
+        // Restart the whole pass once. Never accept a partial list or retry the closing fence.
+        let initial = enumerate(processes).or_else(|| enumerate(processes)).ok_or(Inspection)?;
         for &(window, owner, thread) in &initial {
             let process = &processes[&owner];
             let h = hwnd(window);
             let visible = IsWindowVisible(h).as_bool();
             let mut cloak = 0u32;
-            DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloak as *mut _ as _, 4).ok()?;
+            DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloak as *mut _ as _, 4).map_err(|_| Inspection)?;
             SetLastError(ERROR_SUCCESS);
             let length = GetWindowTextLengthW(h);
-            if length == 0 && GetLastError() != ERROR_SUCCESS { return None; }
+            if length == 0 && GetLastError() != ERROR_SUCCESS { return Err(Inspection); }
             if !user_window(visible, cloak, length > 0) { continue; }
             let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST).0 as isize;
-            let desktop = desktops.GetWindowDesktopId(h).ok()?;
             let kind = class(h);
-            if monitor == 0 || desktop == GUID::zeroed() || kind.is_empty() || kind == "ApplicationFrameWindow" { return None; }
-            let props: IPropertyStore = SHGetPropertyStoreForWindow(h).ok()?;
-            let mut app = props.GetValue(&PKEY_AppUserModel_ID).ok()?.to_string();
+            if monitor == 0 || kind.is_empty() || kind == "ApplicationFrameWindow" { return Err(Identity); }
+            let desktop = desktops.GetWindowDesktopId(h).unwrap_or_default();
+            let helper = classify(dock, visible, cloak, &kind, desktop)?;
+            let props: IPropertyStore = SHGetPropertyStoreForWindow(h).map_err(|_| Identity)?;
+            let mut app = props.GetValue(&PKEY_AppUserModel_ID).map_err(|_| Identity)?.to_string();
             if app.is_empty() { app.clone_from(&process.app); }
-            if pid(h) != owner { return None; }
-            members.push(Member { target: (id(h), owner, monitor), desktop, thread, visible, cloak, app });
+            if pid(h) != owner { return Err(Changed); }
+            members.push(Member { helper, kind, target: (id(h), owner, monitor), desktop, thread, visible, cloak, app });
         }
-        if enumerate(processes)? != initial { return None; }
+        if enumerate(processes).ok_or(Inspection)? != initial { return Err(Changed); }
     }
-    Some(members)
+    Ok(members)
 }
 
 // A shared process cannot silently add another app to the command. Do not
 // infer the identity of an off-list window from its title or filename.
 fn consistent(listed: &[Target], members: &[Member], wins: &[Win]) -> bool {
-    !listed.is_empty() && listed.iter().all(|w| members.iter().any(|m| m.target == *w))
+    !listed.is_empty() && listed.iter().all(|w| members.iter().any(|m| !m.helper && m.target == *w))
         && members.iter().all(|m| listed.iter().filter(|w| w.1 == m.target.1).all(|w| {
             wins.iter().any(|v| (v.hwnd, v.pid, v.monitor) == *w && v.aumid.eq_ignore_ascii_case(&m.app))
         }) && listed.iter().any(|w| w.1 == m.target.1))
@@ -136,25 +164,26 @@ fn checked_batch<H>(
 }
 
 impl TaskScope {
-    pub fn capture(listed: &[Target], wins: &[Win]) -> Option<Self> {
+    pub fn capture(listed: &[Target], wins: &[Win]) -> std::result::Result<Self, ScopeError> {
         let mut processes = HashMap::new();
         for &(h, owner, _) in listed {
             if let std::collections::hash_map::Entry::Vacant(slot) = processes.entry(owner) {
-                slot.insert(Process::open(owner)?);
+                slot.insert(Process::open(owner).ok_or(ScopeError::Access)?);
             }
-            let w = wins.iter().find(|w| w.hwnd == h && w.pid == owner)?;
-            if !processes[&owner].exe.eq_ignore_ascii_case(&w.exe) { return None; }
+            let w = wins.iter().find(|w| w.hwnd == h && w.pid == owner).ok_or(ScopeError::Changed)?;
+            if !processes[&owner].exe.eq_ignore_ascii_case(&w.exe) { return Err(ScopeError::Identity); }
         }
-        let members = inspect(&processes)?;
-        if !consistent(listed, &members, wins) || !processes.iter().all(|(&pid, p)| p.live(pid)) { return None; }
-        Some(Self { processes, listed: listed.to_vec(), members, tray: None })
+        let members = inspect(&processes, true)?;
+        if !consistent(listed, &members, wins) { return Err(ScopeError::Identity); }
+        if !processes.iter().all(|(&pid, p)| p.live(pid)) { return Err(ScopeError::Changed); }
+        Ok(Self { processes, listed: listed.to_vec(), members, tray: None })
     }
 
     // The tray retains its separate confirmation and may have no user windows.
     pub fn capture_tray(owner: u32, icon: isize) -> Option<Self> {
         let process = Process::open(owner)?;
         let processes = HashMap::from([(owner, process)]);
-        let members = inspect(&processes)?;
+        let members = inspect(&processes, false).ok()?;
         if members.iter().any(|m| m.app != members[0].app) { return None; }
         if pid(hwnd(icon)) != owner || !processes[&owner].live(owner) { return None; }
         Some(Self { processes, listed: vec![], members, tray: Some(icon) })
@@ -165,10 +194,10 @@ impl TaskScope {
     }
 
     pub fn listed(&self) -> &[Target] { &self.listed }
-    pub fn targets(&self) -> Vec<Target> { self.members.iter().map(|m| m.target).collect() }
+    pub fn targets(&self) -> Vec<Target> { self.members.iter().filter(|m| !m.helper).map(|m| m.target).collect() }
 
     fn checked(&self, apply: impl FnOnce(&HashMap<u32, Process>) -> bool) -> bool {
-        checked_batch(&self.processes, &self.members, inspect(&self.processes),
+        checked_batch(&self.processes, &self.members, inspect(&self.processes, self.tray.is_none()).ok(),
             |owner, p| p.live(owner) && self.tray.is_none_or(|icon| pid(hwnd(icon)) == owner), apply)
     }
 
@@ -179,7 +208,7 @@ impl TaskScope {
     pub fn request_close(&self) -> bool {
         self.checked(|held| {
             if held.len() != 1 || self.tray.is_some() { return false; }
-            for m in &self.members {
+            for m in self.members.iter().filter(|m| !m.helper) {
                 if pid(hwnd(m.target.0)) != m.target.1 { return false; }
                 close(m.target.0);
             }
@@ -197,7 +226,37 @@ mod tests {
     use super::*;
 
     fn window(h: isize, desktop: u128, cloak: u32) -> Member {
-        Member { target: (h, 42, 1), desktop: GUID::from_u128(desktop), thread: 7, visible: true, cloak, app: "Demo".into() }
+        Member { helper: false, kind: "Chrome_WidgetWin_1".into(), target: (h, 42, 1), desktop: GUID::from_u128(desktop), thread: 7, visible: true, cloak, app: "Demo".into() }
+    }
+
+    #[test]
+    fn hidden_message_sinks_remain_in_the_fence_but_not_in_the_command() {
+        for kind in ["Chrome_MessageWindow", "Chrome_SystemMessageWindow", "Base_PowerMessageWindow"] {
+            let missing = GUID::zeroed();
+            assert_eq!(classify(true, false, 0, kind, missing), Ok(true));
+            for (dock, visible, cloak) in [(true, true, 0), (true, false, 2), (false, false, 0)] {
+                assert_eq!(classify(dock, visible, cloak, kind, missing), Err(ScopeError::Desktop));
+                assert_eq!(classify(dock, visible, cloak, kind, GUID::from_u128(1)), Ok(false));
+            }
+        }
+        for kind in ["Chrome_WidgetWin_0", "Chrome_WidgetWin_1", "#32770", "Document"] {
+            assert_eq!(classify(true, false, 0, kind, GUID::zeroed()), Err(ScopeError::Desktop));
+        }
+        let wins = [Win { hwnd: 1, title: String::new(), exe: String::new(), aumid: "Demo".into(), pid: 42, minimized: false, monitor: 1 }];
+        let listed = vec![(1, 42, 1)];
+        let helper = Member { helper: true, visible: false, kind: "Chrome_MessageWindow".into(), ..window(2, 0, 0) };
+        let mut members = vec![window(1, 10, 0), helper];
+        assert!(consistent(&listed, &members, &wins));
+        let scope = TaskScope { processes: HashMap::new(), listed: listed.clone(), members: members.clone(), tray: None };
+        assert_eq!(scope.targets(), listed);
+        members[1].app = "Other".into();
+        assert!(!consistent(&listed, &members, &wins));
+        members[1].app = "Demo".into();
+        members[1].target.1 = 43;
+        assert!(!consistent(&listed, &members, &wins));
+        members[1].target.1 = 42;
+        members[1].helper = false;
+        assert!(!checked_batch(&HashMap::from([(42, ())]), &scope.members, Some(members), |_, _| true, |_| panic!("changed helper")));
     }
 
     #[test]

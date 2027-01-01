@@ -41,7 +41,8 @@ impl FileFocus {
         match (old, new) {
             (Menu::WindowsTools, Menu::SystemTools) => Some(Self::Tools),
             (Menu::Management, Menu::WindowsTools) => Some(Self::Management),
-            (Menu::Process(..), Menu::AppActions(_) | Menu::App(_)) => Some(Self::Process),
+            (_, Menu::ProcessUnavailable(..)) => Some(Self::Process),
+            (Menu::Process(..) | Menu::ProcessUnavailable(..), Menu::AppActions(_) | Menu::App(_)) => Some(Self::Process),
             (Menu::AppEdits(_), Menu::AppActions(_)) => Some(Self::Edits),
             (Menu::AppActions(_), Menu::App(_) | Menu::StartApp(_)) => Some(Self::Actions),
             (_, Menu::AppEdits(_)) => Some(Self::FirstAction),
@@ -67,6 +68,17 @@ impl FileFocus {
     }
 }
 
+pub fn process_error(reason: smooth_platform::wins::ScopeError) -> &'static str {
+    use smooth_platform::wins::ScopeError::*;
+    match reason {
+        Changed => "Windows changed. Reopen the app menu.",
+        Access => "Couldn’t access the process.",
+        Identity => "Couldn’t verify the app’s windows.",
+        Desktop => "Couldn’t verify the virtual desktop.",
+        Inspection => "Couldn’t check all windows. Try again.",
+    }
+}
+
 const UNLOCK: char = '\u{E785}';
 const UNDO: char = '\u{E7A7}';
 pub fn parent(m: &Menu) -> Option<Menu> {
@@ -76,6 +88,7 @@ pub fn parent(m: &Menu) -> Option<Menu> {
         Menu::WindowsTools => Some(Menu::SystemTools),
         Menu::Management => Some(Menu::WindowsTools),
         Menu::AppActions(root) | Menu::AppFiles(root, _) => Some(*root.clone()),
+        Menu::ProcessUnavailable(request, _) => parent(request),
         Menu::Process(_, from, _) | Menu::AppEdits(from) => Some(*from.clone()),
         Menu::ConfirmExplorer(k) => Some(Menu::Branch(*k, Section::System)),
         Menu::ConfirmTray(pid, key) => Some(Menu::Tray(Some(*pid), key.clone())),
@@ -558,6 +571,14 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
             if page < last { rows.push(i(g::DOWN, &format!("Next page ({}/{})", page + 2, last + 1), go(page + 1))); }
             rows
         }
+        Menu::ProcessUnavailable(request, reason) => {
+            let Menu::Process(_, from, _) = request.as_ref() else { return vec![] };
+            vec![
+                i(QUESTION, process_error(*reason), Act::None),
+                i(g::REFRESH, "Retry", Act::Tree(*request.clone())),
+                i(g::BACK, "Back", Act::Tree(*from.clone())),
+            ]
+        }
         Menu::Process(id, _, target) => {
             if target.is_empty() || id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) { return vec![]; }
             let windows = target.len();
@@ -840,9 +861,9 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.text(&i.label, title, 13.0, 600, c.text);
             continue;
         }
-        let branch = matches!(i.act, Act::Tree(_)) && !matches!(i.glyph, g::BACK | g::UP | g::DOWN);
+        let branch = !matches!(m, Menu::ProcessUnavailable(..)) && matches!(i.act, Act::Tree(_)) && !matches!(i.glyph, g::BACK | g::UP | g::DOWN);
         let editing = matches!(i.act, Act::Adjust(_));
-        let header = i.glyph == g::BACK && matches!(i.act, Act::Tree(_));
+        let header = !matches!(m, Menu::ProcessUnavailable(..)) && i.glyph == g::BACK && matches!(i.act, Act::Tree(_));
         let lock = matches!(i.act, Act::BarLock(..));
         if header || lock {
             ui.p.fill(r, 10., c.card);
@@ -1228,6 +1249,33 @@ mod editor_tests {
         assert!(rows.iter().flatten().any(|i| matches!(i.act, Act::Pin(_))));
         assert!(!items(&st, 1, &Menu::StartApp("steam:1".into())).iter().flatten().any(|i| matches!(i.act, Act::Admin(_) | Act::Tree(Menu::AppFiles(..)))));
     }
+    #[test]
+    fn process_failure_only_offers_retry_and_back_on_both_paths() {
+        use smooth_platform::wins::ScopeError::*;
+        let st = state();
+        let root = Menu::App("Demo".into());
+        for from in [root.clone(), Menu::AppActions(Box::new(root))] {
+            let request = Menu::Process("Demo".into(), Box::new(from.clone()), vec![(1, 42, 1)]);
+            for reason in [Access, Changed, Desktop, Inspection, Identity] {
+                let error = Menu::ProcessUnavailable(Box::new(request.clone()), reason);
+                assert_eq!(parent(&error), Some(from.clone()));
+                let rows = items(&st, 1, &error);
+                assert_eq!(rows.len(), 3);
+                let mut rows = rows.iter().flatten();
+                assert!(matches!(rows.next().unwrap().act, Act::None));
+                let retry = rows.next().unwrap();
+                assert_eq!(retry.label, "Retry");
+                assert!(matches!(&retry.act, Act::Tree(m) if m == &request));
+                assert!(matches!(&rows.next().unwrap().act, Act::Tree(m) if m == &from));
+                for old in [&from, &error] {
+                    assert!(FileFocus::transition(old, &error).unwrap().matches(&retry.act));
+                }
+                assert_eq!(FileFocus::transition(&error, &from), Some(FileFocus::Process));
+                assert_eq!(FileFocus::transition(&error, &request), None);
+            }
+        }
+    }
+
     #[test]
     fn process_rows_use_the_expanded_scope_even_when_only_one_window_is_listed() {
         let mut st = state();

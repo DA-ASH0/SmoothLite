@@ -1,5 +1,13 @@
 # How SmoothLite works
 
+## Manage process recovery
+
+If process verification fails, the dock keeps the menu open and announces the reason. Retry rechecks the original group. Back, Escape and Left return to the invoking app menu or App actions. Reopen Manage process to select a changed group. A successful check leaves Restart and End unselected and retains the immediate commands and affected counts.
+
+Only hidden, uncloaked message sinks with the exact classes listed in `wins/scope.rs` can lack a desktop ID in the dock snapshot. Keep these in the identity and membership checks, outside the counts and normal close requests. Visible, cloaked and other titled windows still require a verified virtual desktop. Never infer a helper from a browser name or a generic widget class. The tray keeps its separate confirmation and desktop requirements.
+
+Synthetic samples `menu-retry` and `menu-changed` check detached focus, order and hit targets. Compare with `menu-process`, `menu-end` and short `menu-actions-edit`. Live app compatibility, screen reader announcements and popup transitions still need owner review.
+
 ## Compact Start folders in 0.6.11
 
 A folder uses the first member’s slot and previews up to four apps. The existing ordered Start IDs and app-to-folder map are enough to rebuild both levels. Reading a legacy layout leaves its interleaved pins intact. Moving an item rebuilds top-level units in visual order, including each folder’s ordered members. Shortcut resolution carries the folder mapping to the replacement ID. Windows import prepends only new IDs, using the effective dock list when Start is still implicit.

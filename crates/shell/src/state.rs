@@ -103,6 +103,7 @@ pub enum Menu {
     AppFiles(Box<Menu>, usize),
     // Freeze the displayed scope until dismissal, including each window's display.
     Process(String, Box<Menu>, Vec<(isize, u32, isize)>),
+    ProcessUnavailable(Box<Menu>, os::wins::ScopeError),
     ConfirmExplorer(Island),
     ConfirmTray(u32, String),
     SystemTools,

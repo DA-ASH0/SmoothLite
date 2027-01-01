@@ -140,6 +140,28 @@ pub fn run(args: &[String]) -> Result<()> {
             }
             os::image::save_png(std::path::Path::new(&out), &Pixels { w, h, bgra: px })?;
         }
+        if matches!(name, "menu-retry" | "menu-changed") {
+            use crate::surface::{Cx, Surface};
+            use smooth_compose::{parts::Lens, Backdrop, GlassStyle};
+            let style = GlassStyle::new(&gfx, Backdrop::Solid, scale, 0.4)?;
+            let lens = Lens::new(&gfx)?;
+            let ctx = Ctx { apps: 0, monitor: 1, w: 800., h: if has("short") { 350. } else { 768. } };
+            let motion = smooth_motion::Motion { reduced: true, ..Default::default() };
+            let cx = Cx { gfx: &gfx, st: &st, motion, ctx, scale, lens: &lens };
+            let what = &list[0];
+            let r = layout::middle(ctx, views::size(&st, &gfx.shared, ctx, what));
+            let mut s = Surface::new(&cx, &style, (ctx.w * scale, ctx.h * scale), what, r, (0.5, 0.5))?;
+            let order = s.page.order();
+            assert_eq!(order.len(), 2);
+            for (p, label) in order.into_iter().zip(["Retry", "Back"]) {
+                let b = s.page.place(p).unwrap();
+                assert_eq!(s.page.spot(p).unwrap().label, label);
+                assert!(b.x >= 0. && b.y >= 0. && b.right() <= r.w && b.bottom() <= r.h);
+                assert_eq!(s.page.hit(b.cx(), b.cy()), Some(p));
+                s.page.focus(&cx, what, Some(p))?;
+                assert!(s.page.focus_frame(p).is_some());
+            }
+        }
         if has("verify-start") {
             use crate::surface::{Cx, Surface};
             use smooth_compose::{parts::Lens, Backdrop, GlassStyle};
@@ -805,6 +827,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             })
         }
         "menu-powershell" => What::Menu(Menu::StartApp(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe".into())),
+        "menu-retry" | "menu-changed" => {
+            use smooth_platform::wins::ScopeError;
+            let request = Menu::Process("Notes".into(), Box::new(Menu::App("Notes".into())), vec![(1, 42, 1)]);
+            let reason = if name == "menu-retry" { ScopeError::Desktop } else { ScopeError::Changed };
+            What::Menu(Menu::ProcessUnavailable(Box::new(request), reason))
+        }
         "menu-process" | "menu-end" => {
             let scope = if name == "menu-end" { vec![(1, 42, 1), (2, 43, 1)] } else { vec![(1, 42, 1), (2, 42, 2), (3, 42, 2)] };
             What::Menu(Menu::Process("Notes".into(), Box::new(Menu::App("Notes".into())), scope))
@@ -1039,6 +1067,13 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         let mut ui = Ui::new(p, st, ctx);
         views::draw(&mut ui, w);
         out = ui.out;
+        // The static painter has no live focus layer. Mirror the detached
+        // menu's initial Retry frame, checked separately above.
+        if matches!(w, What::Menu(Menu::ProcessUnavailable(..))) {
+            if let Some(s) = out.spots.iter().find(|s| views::menu::FileFocus::Process.matches(&s.act)) {
+                p.stroke(s.r.inset(1., 1.), s.glow.unwrap_or(10.), 2., st.pal.text);
+            }
+        }
         if let Some((r, q)) = out.ring {
             p.stroke(r, q, 2.0, st.pal.accent);
         }
