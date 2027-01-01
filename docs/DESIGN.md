@@ -1,5 +1,9 @@
 # How SmoothLite works
 
+## Start recovery in 0.6.12
+
+Undo restores the draft selection and folder metadata. An unchanged Windows import preserves implicit dock inheritance. Check both the visible layout and the effect of a subsequent dock edit.
+
 ## Calendar year boundaries
 
 Timed events that cross into another year use day, month and year at both ends of the tooltip and Windows UI Automation description. Same-year ranges retain weekdays. The agenda row still shows the start time. Compare `calendar-year` and `calendar-long` with `verify-agenda` at normal scale and with `short scale=1.5`.

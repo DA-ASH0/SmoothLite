@@ -4,6 +4,14 @@ A Windows 11 taskbar built on [Smooth 0.6.0](https://github.com/fursonek/smooth)
 
 > **Save your work first.** Manage process → End acts immediately and can lose unsaved work on other displays and virtual desktops.
 
+## 0.6.12 · Manage process, Start and calendar
+
+If **Manage process** cannot verify the app, the menu stays open. Choose **Retry** to check again. If the windows changed, choose **Back** and reopen **Manage process** to review the new group. SmoothLite checks recognized hidden message windows separately and guards against repeated clicks, taps and held keys. A fresh **End** command still acts immediately.
+
+Start keeps the original timing of holds and folder drops. Scroll long search results with the wheel or touch on short displays. **Undo** restores focus and folder details. Importing an unchanged pin list keeps Start linked to the dock if it was already linked.
+
+Calendar tooltips and accessible descriptions show both years when a timed event crosses New Year.
+
 ## 0.6.11 · Start folders
 
 Open a folder tile to see its apps. Use **← Pinned** to go back. Choose **Edit Start**, hold a tile for about half a second or focus it and press **F2**. Holding an unpinned app in All apps or search adds it to the draft. On a touchscreen, hold before dragging. Swiping first scrolls or cancels the gesture.
@@ -55,9 +63,9 @@ In **Settings → Features → Notifications**, turn on **SmoothLite banners** t
 
 SmoothLite banners are off by default. Live permission and delivery are unverified. Keep Windows notifications and Notification Center enabled. Test a noncritical app first. To avoid duplicates, turn off only that app’s Windows banners and sound after confirming delivery. Leave important calls and alarms on Windows. Use **Mute in SmoothLite** for those senders when listed. If access fails, SmoothLite closes or you turn off banners, restore Windows banners and sound manually. See [delivery limits and privacy](docs/DESIGN.md#desktop-notifications-in-069).
 
-## Update from 0.6.3 through 0.6.10
+## Update from 0.6.3 through 0.6.11
 
-In versions 0.6.5 through 0.6.10 open **Settings → System → About and updates**. In earlier versions open **Settings → About**. Choose **Check for updates**, then **Update and restart** when ready. The update backs up the config and checks the downloaded program against the release metadata. This Windows x64 build is unsigned.
+In versions 0.6.5 through 0.6.11 open **Settings → System → About and updates**. In earlier versions open **Settings → About**. Choose **Check for updates**, then **Update and restart** when ready. The update backs up the config and checks the downloaded program against the release metadata. This Windows x64 build is unsigned.
 
 ## Install
 
