@@ -18,6 +18,8 @@ Wheel and touch scroll overflowing search results by complete rows. Keep the sel
 
 A folder uses the first member’s slot and previews up to four apps. The existing ordered Start IDs and app-to-folder map are enough to rebuild both levels. Reading a legacy layout leaves its interleaved pins intact. Moving an item rebuilds top-level units in visual order, including each folder’s ordered members. Shortcut resolution carries the folder mapping to the replacement ID. Windows import prepends only new IDs, using the effective dock list when Start is still implicit.
 
+An overlap-only import leaves dock inheritance intact. Draft Undo reselects the original tile in its original folder or grid and restores keyboard focus. If a newly added tile disappears, focus moves to the first pinned tile or Cancel on an empty grid. Reversing Done restores legacy collapsed folder names together with the pin list.
+
 The editor owns a draft, up to 64 undo steps and one reversal of the last Done while Start stays open. A concurrent change to saved pins blocks a stale save. Closing Start discards the draft. Neither the editor nor its undo writes dock pins. Layout and existing pin commands outside the editor keep their own behavior.
 
 Pointer capture distinguishes a click, a 450 ms hold, a drag and vertical touch scrolling. The center of a second app needs 280 ms of continuous dwell before release can open naming. No gesture opens a document or launches the held app after the threshold. Only the Start panel takes primary pointer contacts directly. Settings keeps its separate input window. Move and position rows share the same model as drag. Stable item identity restores focus after a move.

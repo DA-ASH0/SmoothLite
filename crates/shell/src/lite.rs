@@ -147,6 +147,16 @@ pub fn activity(enabled: bool) -> u8 {
 mod tests {
     use super::*;
     #[test]
+    fn overlap_only_import_keeps_inheritance_until_new_pins_arrive() {
+        let mut c = Config::default();
+        let dock = ["B".into(), "A".into()];
+        merge(&mut c, vec!["A".into(), "A".into()], &dock);
+        assert_eq!(c.bar.start_pins, None);
+        merge(&mut c, vec!["A".into(), "C".into()], &dock);
+        assert_eq!(c.bar.start_pins.unwrap(), ["C", "B", "A"]);
+        assert_eq!(c.bar.pins, None);
+    }
+    #[test]
     fn pins_merge_once() {
         let mut c = Config::default();
         c.bar.start_pins = Some(vec!["Local".into(), "B".into()]);
@@ -201,6 +211,9 @@ pub fn merge(c: &mut Config, ids: Vec<String>, existing: &[String]) {
     // New Windows pins lead, but overlapping entries must not reshuffle
     // either a local folder or the implicit dock order on repeated imports.
     list.retain(|id| !existing.contains(id));
+    if list.is_empty() {
+        return;
+    }
     list.extend_from_slice(existing);
     c.bar.start_pins = Some(list);
 }

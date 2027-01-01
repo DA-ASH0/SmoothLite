@@ -208,6 +208,26 @@ pub enum Mark {
     Out,
 }
 
+struct Saved {
+    expected: Pins,
+    previous: Pins,
+    implicit: bool,
+    collapsed: Vec<String>,
+}
+impl Saved {
+    fn capture(cfg: &Config, previous: Pins, expected: Pins) -> Self {
+        Self { expected, previous, implicit: cfg.bar.start_pins.is_none(), collapsed: cfg.look.collapsed.clone() }
+    }
+    fn restore(self, cfg: &mut Config, dock: &[String]) {
+        let inherit = self.implicit && self.previous.ids == dock;
+        self.previous.save(cfg);
+        cfg.look.collapsed = self.collapsed;
+        if inherit {
+            cfg.bar.start_pins = None;
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Editor {
     pub search_first: usize,
@@ -218,14 +238,14 @@ pub struct Editor {
     pub page: Page,
     pub draft: Option<Pins>,
     base: Option<Pins>,
-    undo: Vec<Pins>,
+    undo: Vec<(Pins, Item)>,
     pub mark: Option<Mark>,
     pub dragging: Option<Item>,
     pub error: &'static str,
     pub focus: Option<Command>,
     // One session-local reversal of Done. Restore inheritance only if the
     // underlying dock still matches the snapshot the user actually edited.
-    saved: Option<(Pins, Pins, bool)>,
+    saved: Option<Saved>,
 }
 impl Editor {
     pub fn model(st: &State) -> Pins {
@@ -249,7 +269,7 @@ impl Editor {
             if self.undo.len() >= 64 {
                 self.undo.remove(0);
             }
-            self.undo.push(old);
+            self.undo.push((old, self.selected.clone().unwrap_or_else(|| item.clone())));
         }
         self.page = Page::Grid;
         self.inside = next.parent(&item);
@@ -257,15 +277,18 @@ impl Editor {
         self.focus = Some(Command::Tile(item, false));
     }
     fn undo(&mut self) {
-        if let Some(prev) = self.undo.pop() {
+        if let Some((prev, item)) = self.undo.pop() {
+            let parent = prev.parent(&item);
+            let selected = if prev.items(parent.as_deref()).contains(&item) { Some(item) } else { prev.items(None).into_iter().next() };
+            self.inside = selected.as_ref().and_then(|x| prev.parent(x));
+            self.focus = Some(selected.clone().map_or(Command::Cancel, |x| Command::Tile(x, false)));
+            self.selected = selected;
             self.draft = Some(prev);
-            self.inside = None;
-            self.selected = None;
             self.page = Page::Grid;
         }
     }
     pub fn reversible(&self, current: &Pins) -> bool {
-        self.saved.as_ref().is_some_and(|(expected, _, _)| expected == current)
+        self.saved.as_ref().is_some_and(|saved| &saved.expected == current)
     }
     fn cancel(&mut self) {
         *self = Self { saved: self.saved.take(), ..Default::default() };
@@ -286,7 +309,7 @@ impl App {
         if !matches!(self.panel(), Some(What::Start)) {
             return;
         }
-        if !cmd.live(&self.st) {
+        if !cmd.live(&self.st) || (cmd == Undo && self.st.start.editing() && !self.st.start.can_undo()) {
             return;
         }
         self.start_generation = self.start_generation.wrapping_add(1);
@@ -349,15 +372,10 @@ impl App {
                 if !e.reversible(&pins) {
                     return;
                 }
-                let Some((_, previous, implicit)) = e.saved.take() else { return };
+                let Some(saved) = e.saved.take() else { return };
                 e.inside = None;
-                let inherit = implicit && previous.ids == self.st.pins();
-                self.set(|c| {
-                    previous.save(c);
-                    if inherit {
-                        c.bar.start_pins = None;
-                    }
-                });
+                let dock = self.st.pins().to_vec();
+                self.set(|c| saved.restore(c, &dock));
             }
             _ if !e.editing() => return,
             Open => {
@@ -413,7 +431,7 @@ impl App {
                 let current = Pins::read(&self.st);
                 match self.st.start.finish(&current) {
                     Ok(Some(updated)) => {
-                        self.st.start.saved = Some((updated.clone(), current, self.st.cfg.bar.start_pins.is_none()));
+                        self.st.start.saved = Some(Saved::capture(&self.st.cfg, current, updated.clone()));
                         self.set(|c| updated.save(c))
                     }
                     Ok(None) => (),
@@ -517,6 +535,49 @@ mod tests {
         e.undo();
         assert_eq!(e.draft, Some(Pins::read(&st)));
         assert!(!e.can_undo());
+        assert_eq!(e.inside.as_deref(), Some("Old"));
+        assert_eq!(e.selected, Some(app("A")));
+        assert_eq!(e.focus, Some(Command::Tile(app("A"), false)));
+    }
+    #[test]
+    fn undo_rename_and_new_pin_recover_visible_targets() {
+        let base = Pins::read(&demo());
+        let mut e = Editor::default();
+        e.begin(base.clone(), Some(folder("Old")));
+        let mut renamed = base.clone();
+        assert!(renamed.name(&folder("Old"), None, "Games"));
+        e.apply(renamed, folder("Games"));
+        e.undo();
+        assert_eq!(e.focus, Some(Command::Tile(folder("Old"), false)));
+        for (prev, target) in [(base, Command::Tile(folder("Old"), false)), (Pins::default(), Command::Cancel)] {
+            e.cancel();
+            let mut next = prev.clone();
+            e.begin(prev, Some(app("New")));
+            assert!(next.place(&app("New"), None, None, false));
+            e.apply(next, app("New"));
+            e.undo();
+            assert_eq!(e.focus, Some(target));
+        }
+    }
+    #[test]
+    fn saved_undo_restores_legacy_metadata_and_respects_dock_changes() {
+        for changed in [false, true] {
+            let mut st = demo();
+            st.cfg.look.collapsed.push("Old".into());
+            let base = Pins::read(&st);
+            let mut next = base.clone();
+            assert!(next.name(&folder("Old"), None, "Games"));
+            let saved = Saved::capture(&st.cfg, base.clone(), next.clone());
+            next.save(&mut st.cfg);
+            assert!(st.cfg.look.collapsed.is_empty());
+            if changed { st.taskbar_pins.push("E".into()); }
+            let dock = st.pins().to_vec();
+            saved.restore(&mut st.cfg, &dock);
+            assert_eq!(st.cfg.look.collapsed, ["Old"]);
+            assert_eq!(st.cfg.bar.start_pins.is_some(), changed);
+            assert_eq!(Pins::read(&st), base);
+            assert_eq!(st.pins(), dock);
+        }
     }
     #[test]
     fn pair_rename_reorder_inside_and_outside_and_save_only_start() {

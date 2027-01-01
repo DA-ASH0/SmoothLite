@@ -173,7 +173,15 @@ pub fn run(args: &[String]) -> Result<()> {
             let r = layout::start(&st, ctx, rect(0., 0., 0., 0.), views::size(&st, &gfx.shared, ctx, &What::Start));
             let surface = Surface::new(&cx, &style, (ctx.w * scale, ctx.h * scale), &What::Start, r, (0.5, 0.5))?;
             let spots = &surface.page.out.spots;
-            if name == "search-last" {
+            if matches!(name, "start-edit" | "start-compact" | "start-inside") {
+                let mut page = surface.page;
+                let target = crate::organize::Command::Tile(st.start.selected.clone().unwrap(), false);
+                let p = page.order().into_iter().find(|p| matches!(&page.spot(*p).unwrap().act, Act::Organize(c) if *c == target)).unwrap();
+                page.focus(&cx, &What::Start, Some(p))?;
+                assert!(page.focus_frame(p).is_some());
+                let b = page.place(p).unwrap();
+                assert_eq!(page.hit(b.cx(), b.cy()), Some(p));
+            } else if name == "search-last" {
                 let (_, capacity) = surface.page.out.search_rows.unwrap();
                 if has("short") { assert!(capacity < st.results.len()); }
                 let mut page = surface.page;
