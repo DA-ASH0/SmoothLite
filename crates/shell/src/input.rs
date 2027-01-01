@@ -10,7 +10,7 @@ use crate::surface::{Place, Poke};
 use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
-use crate::win::{self, Button, Ev};
+use crate::win::{self, Button, Click, Ev};
 use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
@@ -20,6 +20,27 @@ use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+// Only a pointer-opened process page inherits a gesture. Use queued event
+// times so a slow Windows inspection cannot turn a double tap into a command.
+#[derive(Clone, Copy)]
+pub struct ProcessClick {
+    generation: u64,
+    time: u32,
+    x: i32,
+    y: i32,
+}
+
+impl ProcessClick {
+    fn continues(self, generation: u64, time: u32, x: i32, y: i32, click: Click, limits: (u32, u32, u32)) -> bool {
+        if self.generation != generation { return false; }
+        if click == Click::Double { return true; }
+        let (ms, width, height) = limits;
+        let tolerance = if click == Click::Contact { 16 } else { 0 };
+        time.wrapping_sub(self.time) <= ms && x.abs_diff(self.x) <= (width / 2).max(tolerance)
+            && y.abs_diff(self.y) <= (height / 2).max(tolerance)
+    }
+}
 
 /// What the held mouse button is doing. Screens are given by their input window.
 pub enum Grab {
@@ -84,8 +105,8 @@ impl App {
                     }
                 }
             }
-            Ev::Press(h, b, x, y, time) => self.press(h, b, x, y, false, time),
-            Ev::StartTouch(h, x, y, time) => self.press(h, Button::Left, x, y, true, time),
+            Ev::Press(h, b, x, y, time, click) => self.press(h, b, x, y, false, time, click),
+            Ev::StartTouch(h, x, y, time) => self.press(h, Button::Left, x, y, true, time, Click::Contact),
             Ev::TouchCancel => {
                 if matches!(self.grab, Grab::Start(_) | Grab::StartPan(..) | Grab::Press { .. } | Grab::Text(Field::Search | Field::FolderName, _)) {
                     win::capture(None);
@@ -96,7 +117,7 @@ impl App {
             // Letting go ourselves also reports this, perhaps after the next press.
             Ev::Lost if !win::captured() => self.let_go(),
             Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
-            Ev::Key(k) => self.key_down(k),
+            Ev::Key(k, repeat) => self.key_down(k, repeat),
             Ev::Char(c) => self.typed(c),
             Ev::Ime(ime) => self.ime(ime),
             _ => {}
@@ -388,7 +409,12 @@ impl App {
         }
     }
 
-    fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32, touch: bool, time: u32) {
+    fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32, touch: bool, time: u32, click: Click) {
+        if button == Button::Left && self.process_click.take().is_some_and(|origin|
+            origin.continues(self.menu_generation, time, sx, sy, click, win::double_click_limits())) {
+            // No grab means the corresponding release cannot dispatch either row.
+            return;
+        }
         if matches!(self.grab, Grab::Start(_) | Grab::StartPan(..)) {
             win::capture(None);
             return self.let_go();
@@ -576,7 +602,13 @@ impl App {
                 }
                 let at = At { monitor, slot, from, x, y };
                 match button {
-                    Button::Left => self.act(spot.act, at),
+                    Button::Left => {
+                        let entering = matches!(spot.act, Act::Tree(Menu::Process(..)));
+                        self.act(spot.act, at);
+                        if entering && matches!(self.shown.menu.as_ref().map(|p| &p.what), Some(What::Menu(Menu::Process(..)))) {
+                            self.process_click = Some(ProcessClick { generation: self.menu_generation, time, x: sx, y: sy });
+                        }
+                    }
                     Button::Right => {
                         // The menu is about this one, so the card next to the results should be too.
                         if let Act::Result(i) | Act::Organize(Command::SearchApp(i, _)) = spot.act {
@@ -989,7 +1021,7 @@ impl App {
 
     // The keyboard.
 
-    fn key_down(&mut self, k: u16) {
+    fn key_down(&mut self, k: u16, repeat: bool) {
         let k = VIRTUAL_KEY(k);
         self.key_used = false;
         if self.composing() {
@@ -1003,7 +1035,7 @@ impl App {
         if let Some(panel) = &self.shown.menu {
             self.key_used = true;
             let focused = matches!(self.focus, Some((_, Slot::Menu, _)));
-            match menu_key(k, shift, focused) {
+            match menu_key(k, shift, focused, repeat) {
                 MenuKey::Back => {
                     let parent = match &panel.what {
                         What::Menu(m) => crate::views::menu::parent(m),
@@ -1753,11 +1785,12 @@ fn quick_menu_key(panel: &What, has_alt: bool) -> bool {
     !has_alt && matches!(panel, What::Quick(Quick::Main))
 }
 
-fn menu_key(key: VIRTUAL_KEY, shift: bool, focused: bool) -> MenuKey {
+fn menu_key(key: VIRTUAL_KEY, shift: bool, focused: bool, repeat: bool) -> MenuKey {
     match key {
         VK_ESCAPE | VK_LEFT => MenuKey::Back,
         VK_TAB if shift => MenuKey::Step(-1),
         VK_UP => MenuKey::Step(-1),
+        VK_RETURN | VK_SPACE if repeat => MenuKey::Ignore,
         VK_RETURN | VK_SPACE if focused => MenuKey::Activate,
         VK_RIGHT => MenuKey::Right,
         VK_RETURN | VK_SPACE | VK_TAB | VK_DOWN => MenuKey::Step(1),
@@ -1858,16 +1891,47 @@ mod tests {
     }
 
     #[test]
+    fn held_activation_never_selects_or_invokes_a_replacement_row() {
+        for key in [VK_RETURN, VK_SPACE] {
+            assert_eq!(menu_key(key, false, true, false), MenuKey::Activate);
+            for focused in [false, true] {
+                for _ in 0..4 {
+                    assert_eq!(menu_key(key, false, focused, true), MenuKey::Ignore);
+                }
+                assert_eq!(menu_key(VK_LEFT, false, focused, false), MenuKey::Back);
+                assert_eq!(menu_key(VK_DOWN, false, focused, true), MenuKey::Step(1));
+            }
+            assert_eq!(menu_key(key, false, true, false), MenuKey::Activate);
+        }
+    }
+
+    #[test]
+    fn process_entry_consumes_double_click_or_tap_only_on_its_own_page() {
+        let origin = ProcessClick { generation: 7, time: u32::MAX - 50, x: -300, y: 501 };
+        let limits = (500, 4, 4);
+        for click in [Click::Mouse, Click::Double, Click::Contact] {
+            assert!(origin.continues(7, 30, -300, 501, click, limits));
+            assert!(!origin.continues(8, 30, -300, 501, click, limits));
+        }
+        assert!(origin.continues(7, 30, -291, 509, Click::Contact, limits));
+        assert!(origin.continues(7, 30, -291, 509, Click::Double, limits));
+        for click in [Click::Mouse, Click::Contact] {
+            assert!(!origin.continues(7, 30, -300, 535, click, limits));
+            assert!(!origin.continues(7, 451, -300, 501, click, limits));
+        }
+    }
+
+    #[test]
     fn open_menu_consumes_editing_keys_before_any_field_or_clipboard_handler() {
         for focused in [false, true] {
             for shift in [false, true] {
                 for key in [VK_BACK, VK_DELETE, VK_INSERT, VK_V, VK_X, VK_C, VK_A, VK_HOME, VK_END] {
                     // Ctrl is intentionally never dispatched to the field while a menu is open.
-                    assert_eq!(menu_key(key, shift, focused), MenuKey::Ignore);
+                    assert_eq!(menu_key(key, shift, focused, false), MenuKey::Ignore);
                 }
-                assert_eq!(menu_key(VK_TAB, shift, focused), MenuKey::Step(if shift { -1 } else { 1 }));
-                assert_eq!(menu_key(VK_ESCAPE, shift, focused), MenuKey::Back);
-                assert_eq!(menu_key(VK_RETURN, shift, focused), if focused { MenuKey::Activate } else { MenuKey::Step(1) });
+                assert_eq!(menu_key(VK_TAB, shift, focused, false), MenuKey::Step(if shift { -1 } else { 1 }));
+                assert_eq!(menu_key(VK_ESCAPE, shift, focused, false), MenuKey::Back);
+                assert_eq!(menu_key(VK_RETURN, shift, focused, false), if focused { MenuKey::Activate } else { MenuKey::Step(1) });
             }
         }
     }

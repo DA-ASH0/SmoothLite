@@ -31,20 +31,27 @@ pub enum Ime {
     End,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Click { Mouse, Double, Contact }
+
+pub fn double_click_limits() -> (u32, u32, u32) {
+    unsafe { (GetDoubleClickTime(), GetSystemMetrics(SM_CXDOUBLECLK) as u32, GetSystemMetrics(SM_CYDOUBLECLK) as u32) }
+}
+
 /// What happened, in the order it happened. The first number is the window, points are desktop pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ev {
     ButtonDown(i32, i32),
     Move(isize, i32, i32, u32),
     Leave(isize),
-    Press(isize, Button, i32, i32, u32),
+    Press(isize, Button, i32, i32, u32, Click),
     StartTouch(isize, i32, i32, u32),
     TouchCancel,
     Release(isize, Button, i32, i32, u32),
     /// The mouse was taken away in the middle of a drag.
     Lost,
     Wheel(isize, i32, i32, i32),
-    Key(u16),
+    Key(u16, bool),
     Char(char),
     Ime(Ime),
     Active(isize, bool, isize),
@@ -230,15 +237,19 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 let (sx, sy) = screen(x, y);
-                push(Ev::Press(me, Button::Left, sx, sy, GetMessageTime() as u32));
+                // Windows promotes contacts outside Start to mouse messages.
+                let click = if m == WM_LBUTTONDBLCLK { Click::Double }
+                    else if GetMessageExtraInfo().0 as u32 & 0xFFFF_FF00 == 0xFF51_5700 { Click::Contact }
+                    else { Click::Mouse };
+                push(Ev::Press(me, Button::Left, sx, sy, GetMessageTime() as u32, click));
             }
             WM_RBUTTONDOWN => {
                 let (sx, sy) = screen(x, y);
-                push(Ev::Press(me, Button::Right, sx, sy, GetMessageTime() as u32));
+                push(Ev::Press(me, Button::Right, sx, sy, GetMessageTime() as u32, Click::Mouse));
             }
             WM_MBUTTONDOWN => {
                 let (sx, sy) = screen(x, y);
-                push(Ev::Press(me, Button::Middle, sx, sy, GetMessageTime() as u32));
+                push(Ev::Press(me, Button::Middle, sx, sy, GetMessageTime() as u32, Click::Mouse));
             }
             WM_LBUTTONUP => {
                 let (sx, sy) = screen(x, y);
@@ -266,7 +277,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 // Keys consumed by an input method arrive as VK_PROCESSKEY; do not fire shell shortcuts for them.
                 if w.0 as u16 != VK_PROCESSKEY.0 {
-                    push(Ev::Key(w.0 as u16));
+                    // Bit 30 records the previous key state at message time.
+                    push(Ev::Key(w.0 as u16, l.0 & (1 << 30) != 0));
                 }
                 // Alt+F4 must reach nobody, F10 must not open a menu.
                 if m == WM_KEYDOWN {

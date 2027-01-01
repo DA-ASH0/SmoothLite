@@ -31,6 +31,7 @@ pub enum FileFocus {
     Actions,
     FirstAction,
     Process,
+    RecoveryBack,
     Edits,
     Tools,
     Management,
@@ -41,6 +42,7 @@ impl FileFocus {
         match (old, new) {
             (Menu::WindowsTools, Menu::SystemTools) => Some(Self::Tools),
             (Menu::Management, Menu::WindowsTools) => Some(Self::Management),
+            (_, Menu::ProcessUnavailable(_, smooth_platform::wins::ScopeError::Changed)) => Some(Self::RecoveryBack),
             (_, Menu::ProcessUnavailable(..)) => Some(Self::Process),
             (Menu::Process(..) | Menu::ProcessUnavailable(..), Menu::AppActions(_) | Menu::App(_)) => Some(Self::Process),
             (Menu::AppEdits(_), Menu::AppActions(_)) => Some(Self::Edits),
@@ -59,6 +61,7 @@ impl FileFocus {
             (Self::Settings, Act::None | Act::Open(What::Settings(_)))
             | (Self::Tools, Act::Tree(Menu::WindowsTools))
             | (Self::Management, Act::Tree(Menu::Management))
+            | (Self::RecoveryBack, Act::Tree(Menu::App(_) | Menu::AppActions(_)))
             | (Self::Process, Act::Tree(Menu::Process(..)))
             | (Self::Edits, Act::Tree(Menu::AppEdits(_)))
             | (Self::Actions, Act::Tree(Menu::AppActions(_)))
@@ -71,7 +74,7 @@ impl FileFocus {
 pub fn process_error(reason: smooth_platform::wins::ScopeError) -> &'static str {
     use smooth_platform::wins::ScopeError::*;
     match reason {
-        Changed => "Windows changed. Reopen the app menu.",
+        Changed => "App windows changed. Go back to refresh.",
         Access => "Couldn’t access the process.",
         Identity => "Couldn’t verify the app’s windows.",
         Desktop => "Couldn’t verify the virtual desktop.",
@@ -573,11 +576,14 @@ fn items_for_page(st: &State, monitor: isize, m: &Menu, capacity: usize) -> Vec<
         }
         Menu::ProcessUnavailable(request, reason) => {
             let Menu::Process(_, from, _) = request.as_ref() else { return vec![] };
-            vec![
-                i(QUESTION, process_error(*reason), Act::None),
-                i(g::REFRESH, "Retry", Act::Tree(*request.clone())),
-                i(g::BACK, "Back", Act::Tree(*from.clone())),
-            ]
+            let retry = i(g::REFRESH, "Retry", Act::Tree(*request.clone()));
+            let back = i(g::BACK, "Back", Act::Tree(*from.clone()));
+            let message = i(QUESTION, process_error(*reason), Act::None);
+            if *reason == smooth_platform::wins::ScopeError::Changed {
+                vec![message, back, retry]
+            } else {
+                vec![message, retry, back]
+            }
         }
         Menu::Process(id, _, target) => {
             if target.is_empty() || id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) { return vec![]; }
@@ -1263,12 +1269,14 @@ mod editor_tests {
                 assert_eq!(rows.len(), 3);
                 let mut rows = rows.iter().flatten();
                 assert!(matches!(rows.next().unwrap().act, Act::None));
-                let retry = rows.next().unwrap();
+                let first = rows.next().unwrap();
+                let second = rows.next().unwrap();
+                let (retry, back) = if reason == Changed { (second, first) } else { (first, second) };
                 assert_eq!(retry.label, "Retry");
                 assert!(matches!(&retry.act, Act::Tree(m) if m == &request));
-                assert!(matches!(&rows.next().unwrap().act, Act::Tree(m) if m == &from));
+                assert!(matches!(&back.act, Act::Tree(m) if m == &from));
                 for old in [&from, &error] {
-                    assert!(FileFocus::transition(old, &error).unwrap().matches(&retry.act));
+                    assert!(FileFocus::transition(old, &error).unwrap().matches(&first.act));
                 }
                 assert_eq!(FileFocus::transition(&error, &from), Some(FileFocus::Process));
                 assert_eq!(FileFocus::transition(&error, &request), None);

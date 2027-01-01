@@ -153,7 +153,8 @@ pub fn run(args: &[String]) -> Result<()> {
             let mut s = Surface::new(&cx, &style, (ctx.w * scale, ctx.h * scale), what, r, (0.5, 0.5))?;
             let order = s.page.order();
             assert_eq!(order.len(), 2);
-            for (p, label) in order.into_iter().zip(["Retry", "Back"]) {
+            let labels = if name == "menu-changed" { ["Back", "Retry"] } else { ["Retry", "Back"] };
+            for (p, label) in order.into_iter().zip(labels) {
                 let b = s.page.place(p).unwrap();
                 assert_eq!(s.page.spot(p).unwrap().label, label);
                 assert!(b.x >= 0. && b.y >= 0. && b.right() <= r.w && b.bottom() <= r.h);
@@ -1090,9 +1091,10 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         views::draw(&mut ui, w);
         out = ui.out;
         // The static painter has no live focus layer. Mirror the detached
-        // menu's initial Retry frame, checked separately above.
-        if matches!(w, What::Menu(Menu::ProcessUnavailable(..))) {
-            if let Some(s) = out.spots.iter().find(|s| views::menu::FileFocus::Process.matches(&s.act)) {
+        // menu's initial recovery frame, checked separately above.
+        if let What::Menu(m @ Menu::ProcessUnavailable(..)) = w {
+            let focus = views::menu::FileFocus::transition(m, m).unwrap();
+            if let Some(s) = out.spots.iter().find(|s| focus.matches(&s.act)) {
                 p.stroke(s.r.inset(1., 1.), s.glow.unwrap_or(10.), 2., st.pal.text);
             }
         }

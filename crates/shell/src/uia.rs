@@ -590,6 +590,31 @@ mod tests {
     }
 
     #[test]
+    fn queued_manage_or_retry_cannot_invoke_a_replacement_process_command() {
+        use crate::state::Menu;
+        let id = encode(Slot::Menu, Place::Chrome(1));
+        let spot = |act, label: &str| crate::ui::Spot {
+            act, r: Rect::default(), alt: Act::None, label: label.into(), detail: String::new(),
+            role: Role::Button, glow: None, value: 0., tip: None, drag: None, take: None, pic: None,
+        };
+        let group = vec![(1, 42, 1)];
+        let request = Menu::Process("Demo".into(), Box::new(Menu::App("Demo".into())), group.clone());
+        for label in ["Manage process", "Retry"] {
+            let entry = spot(Act::Tree(request.clone()), label);
+            let queued = Target::new(id, 1, Some(&entry));
+            assert!(queued.matches(1, &entry));
+            assert!(!queued.matches(2, &entry));
+            for row in [spot(Act::RestartTask("Demo".into(), group.clone()), "Restart"),
+                        spot(Act::EndTask("Demo".into(), group.clone()), "End")] {
+                assert!(!queued.matches(2, &row));
+                let fresh = Target::new(id, 2, Some(&row));
+                assert!(fresh.matches(2, &row));
+                assert!(!fresh.matches(3, &row));
+            }
+        }
+    }
+
+    #[test]
     fn stale_reload_provider_and_queued_press_cannot_authorize_quit() {
         let win = -1;
         let id = encode(Slot::Menu, Place::Chrome(1));

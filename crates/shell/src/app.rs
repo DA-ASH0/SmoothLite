@@ -198,6 +198,7 @@ pub struct App {
     pub activate_settings: bool,
     pub audio_focus: Option<AudioPane>,
     pub menu_generation: u64,
+    pub process_click: Option<crate::input::ProcessClick>,
     // Advance on state transitions, before the next queued automation event.
     pub start_generation: u64,
     pub start_painted: u64,
@@ -329,6 +330,7 @@ impl App {
             activate_settings: false,
             audio_focus: None,
             menu_generation: 0,
+            process_click: None,
             start_generation: 0,
             start_painted: 0,
             task_scope: None,
