@@ -207,7 +207,7 @@ pub fn run(args: &[String]) -> Result<()> {
                 }
             }
         }
-        if name == "calendar-long" && has("verify-agenda") {
+        if matches!(name, "calendar-long" | "calendar-year") && has("verify-agenda") {
             use crate::surface::{Cx, Surface};
             use smooth_compose::{parts::Lens, Backdrop, GlassStyle};
             let style = GlassStyle::new(&gfx, Backdrop::Solid, scale, 0.4)?;
@@ -223,6 +223,13 @@ pub fn run(args: &[String]) -> Result<()> {
                 let s = spots.iter().find(|s| s.label.contains(expected)).unwrap();
                 assert_eq!(s.role, crate::ui::Role::Text);
                 assert!(matches!(s.act, Act::None));
+                assert_eq!(s.tip.as_deref(), Some(s.label.as_str()));
+                if name == "calendar-year" && expected.starts_with("Workshop") {
+                    let (_, after) = s.label.split_once("2026").unwrap();
+                    assert!(after.contains("2027"));
+                    let (range, _) = s.label.split_once(", Workshop").unwrap();
+                    assert!(gfx.shared.measure(range, 12.5, 400, None).0 <= 420.);
+                }
             }
             assert!(!spots.iter().any(|s| matches!(s.act, Act::EventDelete(_))));
         }
@@ -664,9 +671,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tasks = (1..=43).map(|i| Task { id: format!("App {i}"), pinned: true, windows: vec![] }).collect();
             What::Widget(Island::Apps)
         }
-        "calendar-long" => {
+        "calendar-long" | "calendar-year" => {
             st.month = true;
-            st.day = Date::new(2027, 1, 14);
+            st.day = if name == "calendar-year" { Date::new(2026, 12, 31) } else { Date::new(2027, 1, 14) };
+            if name == "calendar-year" { st.agenda_offset = 1; }
             st.now = st.day.at(480);
             st.own.clear();
             st.events = vec![

@@ -6,7 +6,7 @@ use smooth_compose::Align;
 use smooth_core::color::rgb;
 use smooth_core::date::{clock, countdown, minutes, Date};
 use smooth_core::holidays::{self, Kind as Holiday};
-use smooth_core::i18n::{capital, long_date, tr, weekday_short};
+use smooth_core::i18n::{capital, long_date, month_year, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 
@@ -497,8 +497,11 @@ fn event_label(event: &AgendaEntry, h24: bool) -> (String, String) {
     let when = if event.all_day { tr("All day").to_string() } else { clock(minutes(event.start), h24) };
     let mut label = when.clone();
     if !event.all_day && event.end > event.start {
-        if Date::of(event.end) != Date::of(event.start) {
-            label = format!("{}, {when} to {}, {}", long_date(Date::of(event.start)), long_date(Date::of(event.end)), clock(minutes(event.end), h24));
+        let (start, end) = (Date::of(event.start), Date::of(event.end));
+        if start != end {
+            // Trade weekdays for years in the single-line tooltip when the year changes.
+            let date = |d: Date| if start.y == end.y { long_date(d) } else { format!("{} {}", d.d, month_year(d)) };
+            label = format!("{}, {when} to {}, {}", date(start), date(end), clock(minutes(event.end), h24));
         } else {
             label.push_str(&format!(" to {}", clock(minutes(event.end), h24)));
         }
@@ -590,6 +593,25 @@ fn details(ui: &mut Ui, mut a: Rect, plan: CalendarLayout) {
 mod calendar_tests {
     use super::*;
     use smooth_core::store::OwnEvent;
+
+    #[test]
+    fn timed_ranges_include_both_years_only_across_years() {
+        for h24 in [true, false] {
+            for start in [Date::new(2026, 12, 31), Date::new(2027, 1, 31)] {
+                let end = start.add(1);
+                let event = AgendaEntry { start: start.at(1410), end: end.at(0), title: "Call", place: "Annex", own: None, all_day: false };
+                let (when, label) = event_label(&event, h24);
+                assert_eq!(when, clock(1410, h24));
+                let (a, b) = if start.m == 12 {
+                    assert!(label.contains("2026") && label.contains("2027"));
+                    (format!("31 {}", month_year(start)), format!("1 {}", month_year(end)))
+                } else {
+                    (long_date(start), long_date(end))
+                };
+                assert_eq!(label, format!("{a}, {when} to {b}, {}, Call, Annex", clock(0, h24)));
+            }
+        }
+    }
 
     #[test]
     fn timed_imports_keep_their_time_and_full_location_even_across_days() {

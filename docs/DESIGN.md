@@ -1,5 +1,9 @@
 # How SmoothLite works
 
+## Calendar year boundaries
+
+Timed events that cross into another year use day, month and year at both ends of the tooltip and Windows UI Automation description. Same-year ranges retain weekdays. The agenda row still shows the start time. Compare `calendar-year` and `calendar-long` with `verify-agenda` at normal scale and with `short scale=1.5`.
+
 ## Manage process recovery
 
 If process verification fails, the dock keeps the menu open and announces the reason. Retry rechecks the original group. If membership changed, Back comes first and receives focus so the user can refresh the selection. Other errors focus Retry. Back, Escape and Left return to the invoking app menu or App actions. Reopen Manage process to select a changed group. A successful check leaves Restart and End unselected and retains the immediate commands and affected counts. Menu activation ignores held Enter and Space repeats. A second click or tap from the same gesture is consumed across process menu transitions, including failed checks, repeated Retry and Back to either parent. Windows message times and the destination menu generation keep Back from also triggering Close or Close all windows. A fresh choice acts immediately.
