@@ -229,16 +229,33 @@ pub fn degrees(st: &State, t: f32) -> String {
     let t = if st.cfg.weather.units == smooth_core::config::Units::Fahrenheit { t * 1.8 + 32.0 } else { t };
     format!("{}°", t.round() as i32)
 }
-pub fn net_glyph(st: &State) -> char {
-    let n = &st.net;
-    if n.ethernet {
-        g::ETHERNET
-    } else if n.wireless {
-        g::WIFI[n.bars.clamp(1, 4) as usize]
-    } else if n.online || !n.name.is_empty() || !n.links_known {
-        g::GLOBE
+// A missing signal reading isn't a weak signal. Keep the Wi-Fi silhouette
+// with a question mark instead of showing invented bars or a disconnected X.
+pub(super) fn network_icon(ui: &Ui, glyph: Option<char>, r: Rect, size: f32, color: Color) {
+    if let Some(glyph) = glyph {
+        ui.p.icon(glyph, r, size, color);
     } else {
-        g::OFFLINE
+        ui.p.arc(r.cx(), r.cy() + size * 0.30, size * 0.68, 1.4, -0.115, 0.115, color);
+        ui.center("?", r.center(size, size).offset(0., size * 0.10), size * 0.65, 700, color);
+    }
+}
+
+pub(super) fn wifi_glyph(bars: Option<u8>) -> Option<char> {
+    match bars {
+        Some(b @ 1..=4) => Some(g::WIFI[b as usize]),
+        Some(0) => Some(g::WIFI[1]), // Lowest connected glyph. Index zero means disconnected.
+        _ => None,
+    }
+}
+
+pub(super) fn net_glyph(n: &smooth_platform::net::Net) -> Option<char> {
+    use smooth_platform::net::{Access, Route};
+    match n.access {
+        Access::Internet(Route::Ethernet) => Some(g::ETHERNET),
+        Access::Internet(Route::Wifi) => wifi_glyph(n.bars),
+        Access::Internet(Route::Other) => Some(g::GLOBE),
+        Access::Local | Access::Offline => Some(g::OFFLINE),
+        Access::Unknown => Some(g::INFO),
     }
 }
 pub fn volume_glyph(st: &State) -> char {
@@ -334,6 +351,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     };
                     let s = ui.spot(r, label, 16.0, act);
                     s.alt = Act::Open(What::Menu(menu));
+                    if matches!(s.act, Act::Toggle(What::Quick(Quick::Main))) { s.tip = Some(detail.clone()); }
                     s.detail = detail;
                 }
             };
@@ -355,7 +373,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.icon(g::CAMERA, 13.0, c.good);
                     f.gap(7.0);
                 }
-                f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
+                f.add(17., |ui, r| network_icon(ui, net_glyph(&st.net), r, 15., c.text));
                 f.gap(8.0);
                 f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
                 if let Some(b) = &st.battery {

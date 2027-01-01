@@ -642,14 +642,30 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "settings-save-error" => What::Menu(Menu::SettingsPrompt(SettingsCommand::Quit, true)),
         "settings-pages" => What::Menu(Menu::SettingsPages(Page::Tray)),
         "settings-background" => What::Settings(Page::Tray),
-        "quick-unplugged" | "quick-unknown" | "quick-offline" | "quick-wired" | "quick-both" => {
-            st.net.ethernet = matches!(name, "quick-wired" | "quick-both");
-            st.net.ethernet_present = st.net.ethernet || name == "quick-unplugged";
-            st.net.wifi = (name != "quick-wired").then_some(true);
-            st.net.wireless = matches!(name, "quick-both" | "quick-unplugged");
-            st.net.online = name != "quick-offline";
+        "quick-unplugged" | "quick-unknown" | "quick-offline" | "quick-wired" | "quick-both"
+        | "quick-local" | "quick-no-signal" | "quick-other" | "quick-both-wired"
+        | "status-wired" | "status-both" | "status-unknown" | "status-offline" | "status-local"
+        | "status-other" | "status-no-signal" => {
+            use os::net::{Access, Route};
+            let (_, case) = name.split_once('-').unwrap();
+            st.net.ethernet = matches!(case, "wired" | "both" | "local" | "both-wired");
+            st.net.ethernet_present = st.net.ethernet || case == "unplugged";
+            st.net.wifi = (case != "wired").then_some(true);
+            st.net.wireless = matches!(case, "both" | "unplugged" | "no-signal" | "both-wired");
+            st.net.access = match case {
+                "offline" => Access::Offline,
+                "unknown" => Access::Unknown,
+                "local" => Access::Local,
+                "other" => Access::Internet(Route::Other),
+                "wired" | "both-wired" => Access::Internet(Route::Ethernet),
+                _ => Access::Internet(Route::Wifi),
+            };
+            if case != "both" && case != "unplugged" {
+                st.net.bars = None;
+                st.net.wifi_name.clear();
+            }
             st.net.name.clear();
-            What::Quick(Quick::Main)
+            if name.starts_with("status-") { What::Island(Island::Status) } else { What::Quick(Quick::Main) }
         }
         "quick-hidden" => {
             st.cfg.look.wide.clear();
@@ -739,6 +755,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.cfg.bar.tray_pins.clear();
                 st.cfg.look.auto_tray = false;
                 let count = st.tray.len();
+                st.net.access = os::net::Access::Internet(os::net::Route::Ethernet);
                 st.net.ethernet = true;
                 st.net.ethernet_present = true;
                 st.net.wireless = false;
@@ -1349,14 +1366,14 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
     let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
     st.net = os::net::Net {
-        online: true,
+        access: os::net::Access::Internet(os::net::Route::Wifi),
         name: "Lighthouse".into(),
         wireless: true,
         ethernet: false,
         ethernet_present: false,
         links_known: true,
         wifi_name: "Lighthouse".into(),
-        bars: 3,
+        bars: Some(3),
         wifi: Some(true),
         scanning: false,
         bluetooth: Some(true),

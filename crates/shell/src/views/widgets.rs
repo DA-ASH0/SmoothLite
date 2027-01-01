@@ -102,7 +102,10 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
         }
         Island::Network => {
-            let name = if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name };
+            let (_, status) = super::quick::network(&st.net);
+            let name = if !st.net.name.is_empty() && matches!(st.net.access, smooth_platform::net::Access::Internet(_)) {
+                &st.net.name
+            } else { status };
             title(ui, &mut a, tr("Network"), name);
             let mut foot = a.cut_bottom(FOOT).cut_bottom(34.);
             if st.traffic.len() >= 2 {

@@ -3,6 +3,7 @@ use super::bar::{battery_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
+use smooth_platform::net::{Access, Net, Route};
 use smooth_core::{rect, Rect};
 const W: f32 = 384.0;
 const PAD: f32 = 16.0;
@@ -267,26 +268,26 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
 }
 
 pub(super) fn wifi_toggle(n: &smooth_platform::net::Net) -> Option<bool> {
-    n.wifi.filter(|_| n.ethernet_present || n.wireless || n.links_known && !n.online && n.name.is_empty())
+    n.wifi.filter(|_| n.ethernet_present || n.wireless || n.links_known && !matches!(n.access, Access::Internet(_)) && n.name.is_empty())
 }
 
-pub(super) fn network(n: &smooth_platform::net::Net) -> (&'static str, &str) {
-    if n.ethernet {
-        ("Ethernet", if n.wireless { "Wi-Fi connected" } else {
-            match n.wifi {
-                Some(true) => "Wi-Fi disconnected",
-                Some(false) => "Wi-Fi off",
-                None => tr("Connected"),
-            }
-        })
-    } else if n.wireless {
-        ("Wi-Fi", if n.wifi_name.is_empty() { tr("Connected") } else { &n.wifi_name })
-    } else if n.online || !n.name.is_empty() || !n.links_known {
-        (tr("Network"), "Unknown type")
-    } else if n.wifi == Some(false) {
-        ("Wi-Fi", tr("Off"))
-    } else {
-        (if n.wifi.is_some() { "Wi-Fi" } else { tr("Network") }, tr("Not connected"))
+pub(super) fn network(n: &Net) -> (&'static str, &'static str) {
+    match n.access {
+        Access::Internet(Route::Ethernet) => ("Ethernet", if n.wireless { "Internet · Wi-Fi connected" } else { "Internet" }),
+        Access::Internet(Route::Wifi) => ("Wi-Fi", if n.ethernet { "Internet · Ethernet connected" } else { "Internet" }),
+        Access::Internet(Route::Other) => (tr("Network"), "Internet"),
+        Access::Unknown => (tr("Network"), "Status unknown"),
+        Access::Local => (tr("Network"), "No internet"),
+        Access::Offline => (tr("Network"), tr("Not connected")),
+    }
+}
+
+fn link_status(n: &Net, link: Route) -> &'static str {
+    match n.access {
+        Access::Internet(route) if route == link => "Internet",
+        Access::Internet(_) => tr("Connected"),
+        Access::Local | Access::Offline => "No internet",
+        Access::Unknown => "Status unknown",
     }
 }
 
@@ -296,19 +297,27 @@ fn device(ui: &mut Ui, mut r: Rect, id: usize) {
     let more = |q| Act::Open(What::Quick(q));
     let (glyph, title, sub, switch, open) = match id {
         0 => {
-            let (title, sub) = if n.ethernet_present {
-                ("Wi-Fi", if n.wireless {
-                    if n.wifi_name.is_empty() { tr("Connected") } else { &n.wifi_name }
-                } else if n.wifi == Some(false) { tr("Off") } else { tr("Not connected") })
+            let (title, sub) = if n.wireless {
+                ("Wi-Fi", link_status(n, Route::Wifi))
+            } else if n.access == Access::Unknown && !n.ethernet_present && wifi_toggle(n) == Some(true) {
+                ("Wi-Fi", "Status unknown")
+            } else if n.ethernet_present || wifi_toggle(n).is_some() {
+                ("Wi-Fi", if n.wifi == Some(false) { tr("Off") } else { tr("Not connected") })
             } else { network(n) };
             let toggle = wifi_toggle(n).map(|on| (on, Act::Wifi(!on)));
             let open = if n.wifi.is_some() { more(Quick::Wifi) }
                 else if n.wireless { Act::Url("ms-settings:network-wifi".into()) }
                 else { Act::Url("ms-settings:network".into()) };
-            let glyph = if title == "Wi-Fi" { g::WIFI[if n.wireless { n.bars.clamp(1, 4) as usize } else { 0 }] } else { super::bar::net_glyph(st) };
+            let glyph = if n.wireless {
+                super::bar::wifi_glyph(n.bars)
+            } else if n.access == Access::Unknown && !n.ethernet_present && n.wifi != Some(false) {
+                Some(g::INFO)
+            } else if title == "Wi-Fi" {
+                Some(g::WIFI[0])
+            } else { super::bar::net_glyph(n) };
             (glyph, title, sub, toggle, open)
         }
-        3 => (g::ETHERNET, "Ethernet", if n.ethernet { tr("Connected") } else { tr("Not connected") },
+        3 => (Some(g::ETHERNET), "Ethernet", if n.ethernet { link_status(n, Route::Ethernet) } else { tr("Not connected") },
             None, Act::Url("ms-settings:network-ethernet".into())),
         1 => {
             let on = n.bluetooth.unwrap_or(false);
@@ -318,24 +327,26 @@ fn device(ui: &mut Ui, mut r: Rect, id: usize) {
                 Some(d) => &d.name,
                 None => tr("On"),
             };
-            (g::BLUETOOTH, "Bluetooth", name, n.bluetooth.map(|b| (b, Act::Bluetooth(!b))), if n.bluetooth.is_some() { more(Quick::Bluetooth) } else { Act::Url("ms-settings:bluetooth".into()) })
+            (Some(g::BLUETOOTH), "Bluetooth", name, n.bluetooth.map(|b| (b, Act::Bluetooth(!b))), if n.bluetooth.is_some() { more(Quick::Bluetooth) } else { Act::Url("ms-settings:bluetooth".into()) })
         }
         _ => return,
     };
     ui.p.fill(r, 16., c.card);
-    let label = format!("{title}: {sub}");
+    let label = if id == 0 && n.wireless && !n.wifi_name.is_empty() {
+        format!("{title}: {sub} · {}", n.wifi_name)
+    } else { format!("{title}: {sub}") };
     let whole = r;
     let icon = r.cut_left(48.);
     let circle = icon.center(36., 36.);
     let target = if let Some((on, act)) = switch {
         ui.p.fill(circle, 18., if on { c.accent } else { c.track });
-        ui.p.icon(glyph, circle, 17., if on { c.on_accent } else { c.text });
+        super::bar::network_icon(ui, glyph, circle, 17., if on { c.on_accent } else { c.text });
         ui.spot(icon, &label, 16., act).role = Role::Toggle(on);
         r
     } else {
         let connected = id == 0 && n.wireless || id == 3 && n.ethernet;
         if connected { ui.p.fill(circle, 18., c.accent); }
-        ui.p.icon(glyph, circle, 17., if connected { c.on_accent } else { c.text });
+        super::bar::network_icon(ui, glyph, circle, 17., if connected { c.on_accent } else { c.text });
         whole
     };
     let destination = match open {
@@ -345,7 +356,7 @@ fn device(ui: &mut Ui, mut r: Rect, id: usize) {
         _ => tr("more"),
     };
     let s = ui.spot(target, &format!("{title}: {destination}"), 14., open);
-    s.detail = sub.into();
+    s.detail = if id == 0 && n.wireless { label.clone() } else { sub.into() };
     s.tip = Some(if id == 0 { format!("{label} · {destination}") } else { label });
     ui.p.icon(g::RIGHT, r.cut_right(24.), 11., c.dim);
     ui.text(title, rect(r.x, r.cy() - 18., r.w, 18.), 13., 600, c.text);
@@ -715,17 +726,39 @@ mod tests {
     }
 
     #[test]
-    fn link_not_profile_name_or_radio_decides_the_label() {
-        let mut n = smooth_platform::net::Net { wifi: Some(true), links_known: true, ..Default::default() };
-        assert_eq!(network(&n), ("Wi-Fi", tr("Not connected")));
-        n.name = "Ethernet".into();
-        assert_eq!(network(&n).1, "Unknown type");
-        n.ethernet = true;
-        assert_eq!(network(&n), ("Ethernet", "Wi-Fi disconnected"));
-        n.wireless = true;
-        assert_eq!(network(&n), ("Ethernet", "Wi-Fi connected"));
-        n.ethernet = false;
-        assert_eq!(network(&n), ("Wi-Fi", tr("Connected")));
+    fn status_icon_never_claims_an_unconfirmed_route_or_signal() {
+        use super::super::bar::net_glyph;
+        let mut n = Net { ethernet: true, wireless: true, ..Default::default() };
+        assert_eq!(net_glyph(&n), Some(g::INFO));
+        n.access = Access::Internet(Route::Wifi);
+        assert_eq!(net_glyph(&n), None);
+        n.bars = Some(3);
+        assert_eq!(net_glyph(&n), Some(g::WIFI[3]));
+        n.access = Access::Internet(Route::Ethernet);
+        assert_eq!(net_glyph(&n), Some(g::ETHERNET));
+        n.access = Access::Internet(Route::Other);
+        assert_eq!(net_glyph(&n), Some(g::GLOBE));
+        for access in [Access::Local, Access::Offline] {
+            n.access = access;
+            assert_eq!(net_glyph(&n), Some(g::OFFLINE));
+        }
+    }
+
+    #[test]
+    fn preferred_route_and_local_links_have_separate_labels() {
+        let mut n = Net { ethernet: true, wireless: true, name: "Ethernet".into(), ..Default::default() };
+        assert_eq!(network(&n).1, "Status unknown");
+        n.access = Access::Internet(Route::Wifi);
+        assert_eq!(network(&n), ("Wi-Fi", "Internet · Ethernet connected"));
+        assert_eq!(link_status(&n, Route::Ethernet), tr("Connected"));
+        n.access = Access::Internet(Route::Ethernet);
+        assert_eq!(network(&n), ("Ethernet", "Internet · Wi-Fi connected"));
+        n.access = Access::Internet(Route::Other);
+        assert_eq!(network(&n), (tr("Network"), "Internet"));
+        n.access = Access::Local;
+        assert_eq!(link_status(&n, Route::Wifi), "No internet");
+        n.access = Access::Offline;
+        assert_eq!(network(&n).1, tr("Not connected"));
     }
 
     #[test]

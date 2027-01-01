@@ -331,6 +331,10 @@ impl App {
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
+        // point() already skips motion within the same target.
+        if matches!(spot.as_ref().map(|s| &s.act), Some(Act::Toggle(What::Quick(Quick::Main)))) {
+            let _ = self.to.net.send(smooth_platform::net::Cmd::Refresh);
+        }
         win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
         // Pointing chooses in the switcher only after the cursor has moved.
         if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {

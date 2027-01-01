@@ -275,15 +275,16 @@ mod tests {
         let main = What::Quick(Quick::Main);
         st.net.wifi = Some(true);
         st.net.links_known = true;
+        st.net.access = smooth_platform::net::Access::Offline;
         let offline = key(&st, &main);
         assert!(quick::wifi_toggle(&st.net).is_some());
-        st.net.online = true;
+        st.net.access = smooth_platform::net::Access::Internet(smooth_platform::net::Route::Other);
         let unknown = key(&st, &main);
         assert_eq!(change(&offline, &unknown), Change::Content);
         st.net.wireless = true;
         assert_eq!(change(&unknown, &key(&st, &main)), Change::Content);
         st.net.wireless = false;
-        st.net.online = false;
+        st.net.access = smooth_platform::net::Access::Offline;
         st.net.name = "Other".into();
         assert_eq!(change(&offline, &key(&st, &main)), Change::Content);
         st.net.name.clear();

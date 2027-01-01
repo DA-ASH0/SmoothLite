@@ -28,9 +28,21 @@ pub struct Bluetooth {
     pub connected: bool,
     pub battery: Option<u8>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route { Ethernet, Wifi, Other }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Access {
+    #[default]
+    Unknown,
+    Offline,
+    Local,
+    Internet(Route),
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Net {
-    pub online: bool,
+    pub access: Access,
     /// Name of the connection; the network's name on Wi-Fi.
     pub name: String,
     /// Live physical links, independent of the preferred internet profile.
@@ -40,7 +52,7 @@ pub struct Net {
     pub links_known: bool,
     pub wifi_name: String,
     /// 0–4.
-    pub bars: u8,
+    pub bars: Option<u8>,
     /// `None`: this computer has no such radio.
     pub wifi: Option<bool>,
     pub bluetooth: Option<bool>,
@@ -55,6 +67,8 @@ pub struct Net {
 #[derive(Clone, Debug)]
 pub enum Cmd {
     Refresh,
+    Subscribe,
+    Recheck,
     /// Look around for Wi-Fi networks.
     Scan,
     Scanned(Instant),
@@ -78,7 +92,8 @@ fn power(kind: RadioKind, on: bool) {
     }
 }
 
-fn links(rows: &[windows::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2]) -> (bool, bool, bool) {
+fn links(rows: &[windows::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2], adapter: Option<GUID>) -> (bool, bool, bool, Route) {
+    let mut route = Route::Other;
     use windows::Win32::NetworkManagement::{IpHelper::*, Ndis::*};
     let mut present = false;
     let mut wired = false;
@@ -91,13 +106,17 @@ fn links(rows: &[windows::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2]) -> (
         if row.OperStatus != IfOperStatusUp || row.MediaConnectState != MediaConnectStateConnected {
             continue;
         }
+        if adapter == Some(row.InterfaceGuid) {
+            if ethernet { route = Route::Ethernet; }
+            if row.Type == IF_TYPE_IEEE80211 { route = Route::Wifi; }
+        }
         wired |= ethernet;
         wireless |= row.Type == IF_TYPE_IEEE80211;
     }
-    (wired, wireless, present)
+    (wired, wireless, present, route)
 }
 
-fn physical_links() -> Option<(bool, bool, bool)> {
+fn physical_links(adapter: Option<GUID>) -> Option<(bool, bool, bool, Route)> {
     use windows::Win32::NetworkManagement::IpHelper::*;
     unsafe {
         let mut table = std::ptr::null_mut();
@@ -105,7 +124,7 @@ fn physical_links() -> Option<(bool, bool, bool)> {
             return None;
         }
         // Windows allocates NumEntries contiguous rows and owns the allocation until FreeMibTable.
-        let result = links(std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize));
+        let result = links(std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize), adapter);
         FreeMibTable(table.cast());
         Some(result)
     }
@@ -115,35 +134,74 @@ fn physical_links() -> Option<(bool, bool, bool)> {
 fn physical_links_ignore_tunnels_and_disconnected_radios() {
     use windows::Win32::NetworkManagement::{IpHelper::*, Ndis::*};
     let mut nic = MIB_IF_ROW2 { Type: IF_TYPE_ETHERNET_CSMACD, OperStatus: IfOperStatusUp, MediaConnectState: MediaConnectStateConnected, ..Default::default() };
-    assert_eq!(links(&[nic]), (false, false, false));
+    assert_eq!(links(&[nic], None), (false, false, false, Route::Other));
     nic.InterfaceAndOperStatusFlags._bitfield = 1;
-    let mut wlan = MIB_IF_ROW2 { Type: IF_TYPE_IEEE80211, ..nic };
-    assert_eq!(links(&[nic, wlan]), (true, true, true));
+    let mut wlan = MIB_IF_ROW2 { Type: IF_TYPE_IEEE80211, InterfaceGuid: GUID::from_u128(1), ..nic };
+    assert_eq!(links(&[nic, wlan], Some(wlan.InterfaceGuid)).3, Route::Wifi);
+    assert_eq!(links(&[nic, wlan], Some(nic.InterfaceGuid)).3, Route::Ethernet);
+    assert_eq!(links(&[nic, wlan], Some(GUID::from_u128(2))).3, Route::Other);
+    assert_eq!(links(&[nic, wlan], None), (true, true, true, Route::Other));
     wlan.MediaConnectState = MediaConnectStateDisconnected;
-    assert_eq!(links(&[nic, wlan]), (true, false, true));
+    assert_eq!(links(&[nic, wlan], None), (true, false, true, Route::Other));
     nic.MediaConnectState = MediaConnectStateDisconnected;
-    assert_eq!(links(&[nic]), (false, false, true));
+    assert_eq!(links(&[nic], None), (false, false, true, Route::Other));
     nic.InterfaceAndOperStatusFlags._bitfield = 3;
-    assert_eq!(links(&[nic]), (false, false, false));
+    assert_eq!(links(&[nic], None), (false, false, false, Route::Other));
     nic.InterfaceAndOperStatusFlags._bitfield = 1;
     nic.PhysicalMediumType = NdisPhysicalMediumBluetooth;
-    assert_eq!(links(&[nic, wlan]), (false, false, false));
+    assert_eq!(links(&[nic, wlan], None), (false, false, false, Route::Other));
+}
+
+fn access(level: Option<NetworkConnectivityLevel>, route: Route, linked: bool) -> Access {
+    match level {
+        Some(NetworkConnectivityLevel::InternetAccess) => Access::Internet(route),
+        Some(NetworkConnectivityLevel::LocalAccess | NetworkConnectivityLevel::ConstrainedInternetAccess) => Access::Local,
+        Some(NetworkConnectivityLevel::None) if linked => Access::Local,
+        Some(NetworkConnectivityLevel::None) => Access::Offline,
+        _ => Access::Unknown,
+    }
 }
 
 fn status(n: &mut Net) {
-    let physical = physical_links();
+    let result = NetworkInformation::GetInternetConnectionProfile();
+    // windows-rs represents a successful null profile as Error::empty(). Keep
+    // real API failures distinct from Windows reporting no active profile.
+    let level = match &result {
+        Ok(p) => p.GetNetworkConnectivityLevel().ok(),
+        Err(e) if e.code() == S_OK => Some(NetworkConnectivityLevel::None),
+        Err(_) => None,
+    };
+    let profile = result.ok();
+    let adapter = profile.as_ref().and_then(|p| p.NetworkAdapter().ok())
+        .and_then(|a| a.NetworkAdapterId().ok());
+    let physical = physical_links(adapter);
     n.links_known = physical.is_some();
-    (n.ethernet, n.wireless, n.ethernet_present) = physical.unwrap_or_default();
-    (n.online, n.name, n.bars) = (false, String::new(), 0);
+    let mut route;
+    (n.ethernet, n.wireless, n.ethernet_present, route) = physical.unwrap_or((false, false, false, Route::Other));
+    n.name.clear();
     n.wifi_name.clear();
-    let Ok(p) = NetworkInformation::GetInternetConnectionProfile() else { return };
-    n.online = p.GetNetworkConnectivityLevel().is_ok_and(|l| l == NetworkConnectivityLevel::InternetAccess);
-    n.name = p.ProfileName().map(|s| s.to_string()).unwrap_or_default();
-    if p.IsWlanConnectionProfile().unwrap_or(false) {
-        n.wireless = true;
-        n.wifi_name.clone_from(&n.name);
-        n.bars = p.GetSignalBars().and_then(|b| b.Value()).unwrap_or(4).min(4);
+    n.bars = None;
+    if let Some(p) = profile.filter(|_| level != Some(NetworkConnectivityLevel::None)) {
+        n.name = p.ProfileName().map(|s| s.to_string()).unwrap_or_default();
+        if p.IsWlanConnectionProfile().unwrap_or(false) || route == Route::Wifi {
+            route = Route::Wifi;
+            n.wireless = true;
+            n.wifi_name.clone_from(&n.name);
+            n.bars = p.GetSignalBars().and_then(|b| b.Value()).ok().filter(|v| *v <= 4);
+        }
     }
+    n.access = access(level, route, n.ethernet || n.wireless);
+}
+
+#[test]
+fn connectivity_is_independent_of_link_and_lookup_failure() {
+    use NetworkConnectivityLevel as Level;
+    assert_eq!(access(None, Route::Ethernet, true), Access::Unknown);
+    assert_eq!(access(Some(Level::None), Route::Other, false), Access::Offline);
+    assert_eq!(access(Some(Level::None), Route::Other, true), Access::Local);
+    assert_eq!(access(Some(Level::ConstrainedInternetAccess), Route::Wifi, true), Access::Local);
+    assert_eq!(access(Some(Level::LocalAccess), Route::Ethernet, true), Access::Local);
+    assert_eq!(access(Some(Level::InternetAccess), Route::Other, false), Access::Internet(Route::Other));
 }
 
 struct Entry {
@@ -393,15 +451,40 @@ fn paired() -> Vec<Bluetooth> {
     out
 }
 
+#[derive(Default)]
+struct Recovery {
+    pending: bool,
+}
+
+impl Recovery {
+    fn schedule(&mut self, cmd: &Cmd) -> bool {
+        if matches!(cmd, Cmd::Recheck) {
+            self.pending = false;
+            return false;
+        }
+        if self.pending || !matches!(cmd, Cmd::Refresh | Cmd::Subscribe | Cmd::WifiPower(_) | Cmd::Disconnect) {
+            return false;
+        }
+        self.pending = true;
+        true
+    }
+}
+
+#[test]
+fn refresh_bursts_schedule_one_follow_up_without_polling() {
+    let mut recovery = Recovery::default();
+    assert!(recovery.schedule(&Cmd::Subscribe));
+    assert!(!recovery.schedule(&Cmd::Refresh));
+    assert!(!recovery.schedule(&Cmd::Recheck));
+    assert!(!recovery.schedule(&Cmd::Devices));
+    assert!(recovery.schedule(&Cmd::Refresh));
+    assert!(!recovery.schedule(&Cmd::Disconnect));
+}
+
 pub fn start(post: Post<Net>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
     crate::util::thread("network", move || {
-        let send = own.clone();
-        let _ = NetworkInformation::NetworkStatusChanged(&NetworkStatusChangedEventHandler::new(move |_| {
-            let _ = send.send(Cmd::Refresh);
-            Ok(())
-        }));
         for kind in [RadioKind::WiFi, RadioKind::Bluetooth] {
             if let Some(r) = radio(kind) {
                 let send = own.clone();
@@ -416,11 +499,26 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         let mut net = Net::default();
         let mut pending: Option<Scan> = None;
         let mut last = None;
-        let mut cmd = Cmd::Refresh;
+        let mut cmd = Cmd::Subscribe;
+        let mut recovery = Recovery::default();
         loop {
             let scan = matches!(cmd, Cmd::Scan);
             let devices = matches!(cmd, Cmd::Devices);
+            // Profile and adapter changes can arrive out of order.
+            if recovery.schedule(&cmd) {
+                later(&own, 1800, Cmd::Recheck);
+            }
             match cmd {
+                Cmd::Subscribe => {
+                    let send = own.clone();
+                    if NetworkInformation::NetworkStatusChanged(&NetworkStatusChangedEventHandler::new(move |_| {
+                        let _ = send.send(Cmd::Refresh);
+                        Ok(())
+                    })).is_err() {
+                        // Only retry while the notification source is unavailable.
+                        later(&own, 60_000, Cmd::Subscribe);
+                    }
+                }
                 Cmd::Scanned(until) => {
                     // An answer can arrive just after its timeout, even during another scan.
                     if let Some(done) = pending.take_if(|s| s.notice.until == until) {

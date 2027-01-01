@@ -1,5 +1,15 @@
 # How SmoothLite works
 
+## Network status
+
+The status pill follows the internet profile Windows selects. A WLAN profile identifies Wi-Fi. For Ethernet, match the profile adapter to a connected physical interface. Keep unmatched internet profiles such as tunnels on the globe. A barred globe means no internet, and the tooltip distinguishes a local connection from being disconnected. An information symbol means Windows status is unavailable. A question mark beneath a wireless arc means signal strength is unavailable.
+
+Quick keeps separate Ethernet settings, Wi-Fi chooser and radio actions. **Internet** marks the preferred link. **Connected** on a second link describes its physical state only. The Wi-Fi name remains in the details and tooltip when available. This supersedes the older Ethernet-first summary.
+
+Use passive Windows notifications, resume, opening Quick and entering the status control. Coalesce changes into a single follow-up after 1.8 seconds. Retry failed network notification registration after a minute. No idle polling on a healthy subscription and no connectivity probes.
+
+Compare `status-both`, `status-wired`, `status-no-signal`, `status-other`, `status-offline` and `status-unknown` with the corresponding `quick-` samples. Include `quick-both-wired`, `quick-local`, `quick-unplugged` and `mixer` at `compact scale=1.5 verify-audio`. Live route changes, sleep recovery, assistive technology and mixed DPI require separate desktop checks.
+
 ## Start recovery in 0.6.12
 
 Undo restores the draft selection and folder metadata. An unchanged Windows import preserves implicit dock inheritance. Check both the visible layout and the effect of a subsequent dock edit.
