@@ -1082,7 +1082,8 @@ impl App {
             }
             Msg::Net(n) => {
                 if st.net != n {
-                    let reset = st.net.wifi_adapter != n.wifi_adapter || n.wifi != Some(true);
+                    let reset = st.net.wifi_adapter != n.wifi_adapter || n.wifi != Some(true)
+                        || st.wifi_ask.as_ref().is_some_and(|ssid| n.network(ssid, false).is_none() || st.net.network(ssid, false) != n.network(ssid, false));
                     st.net = n;
                     if reset && st.wifi_ask.is_some() {
                         if st.field == Some(Field::WifiPassword) { self.set_field(None); }

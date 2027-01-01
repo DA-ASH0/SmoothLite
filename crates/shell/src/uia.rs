@@ -50,6 +50,7 @@ pub struct Target {
     start: bool,
     command: Option<crate::organize::Command>,
     dock: Option<DockAction>,
+    wifi: Option<Box<crate::ui::WifiKey>>,
     audio: Option<crate::state::AudioControl>,
     action: Option<(std::mem::Discriminant<Act>, Option<SettingsCommand>, String)>,
 }
@@ -75,7 +76,7 @@ impl Target {
             Act::Tray(i) => Some(DockAction::Tray(*i, s.tray_key.clone())),
             _ => None,
         });
-        Self { id, dock, audio: spot.and_then(|s| s.act.audio_control()), generation: start.unwrap_or(if menu { generation } else { 0 }), start: start.is_some(), command, action }
+        Self { id, dock, wifi: spot.and_then(|s| s.wifi_key.clone()), audio: spot.and_then(|s| s.act.audio_control()), generation: start.unwrap_or(if menu { generation } else { 0 }), start: start.is_some(), command, action }
     }
     pub fn current_registration(&self, icons: &[smooth_platform::tray::Icon]) -> bool {
         match &self.dock {
@@ -558,13 +559,54 @@ impl IValueProvider_Impl for Item_Impl {
 mod tests {
     use super::*;
     #[test]
+    fn wifi_requests_bind_adapter_network_action_and_password_destination() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = crate::state::State::new(Default::default(), look);
+        st.net.wifi = Some(true);
+        st.net.wifi_adapter = Some(GUID::from_u128(1));
+        st.net.networks = vec![
+            smooth_platform::net::Wifi { ssid: "A".into(), secure: true, ..Default::default() },
+            smooth_platform::net::Wifi { ssid: "B".into(), secure: true, ..Default::default() },
+        ];
+        st.wifi_ask = Some("A".into());
+        let id = encode(Slot::Pop, Place::Body(0));
+        let paint = |st: &crate::state::State, act| crate::ui::Spot {
+            wifi_key: crate::ui::WifiKey::capture(st, &act), act, r: Rect::default(),
+            alt: Act::None, label: "Same".into(), detail: String::new(), role: Role::Button, glow: None,
+            value: 0., tip: None, drag: None, take: None, pic: None, tray_key: None,
+        };
+        for act in [Act::Wifi(false), Act::Connect("A".into(), true), Act::Submit(Field::WifiPassword), Act::Field(Field::WifiPassword)] {
+            let spot = paint(&st, act.clone());
+            assert!(spot.current_wifi(&st));
+            let original = Target::new(id, 0, Some(&spot));
+            st.net.wifi_adapter = Some(GUID::from_u128(2));
+            assert!(!spot.current_wifi(&st));
+            assert!(!original.matches(0, &paint(&st, act)));
+            st.net.wifi_adapter = Some(GUID::from_u128(1));
+        }
+        let submit = paint(&st, Act::Submit(Field::WifiPassword));
+        st.wifi_ask = Some("B".into());
+        assert!(!submit.current_wifi(&st));
+        let connect = paint(&st, Act::Connect("A".into(), true));
+        let target = Target::new(id, 0, Some(&connect));
+        assert!(!target.matches(0, &paint(&st, Act::Connect("B".into(), true))));
+        st.net.networks[0].connected = true;
+        assert!(!connect.current_wifi(&st));
+        let disconnect = paint(&st, Act::Disconnect("A".into()));
+        st.net.networks[0].connected = false;
+        st.net.networks[1].connected = true;
+        assert!(!disconnect.current_wifi(&st));
+        assert!(!Target::new(id, 0, Some(&disconnect)).matches(0, &paint(&st, Act::Disconnect("B".into()))));
+    }
+
+    #[test]
     fn raised_button_and_replaced_dock_targets_use_their_own_identity() {
         let win = -79;
         let id = encode(Slot::Bar(Island::Apps), Place::Chrome(3));
         let mut spot = crate::ui::Spot {
             act: Act::Toggle(What::Quick(crate::state::Quick::Background)), r: Rect::default(),
             alt: Act::None, label: "Same".into(), detail: String::new(), role: Role::Button, glow: None,
-            value: 0., tip: None, drag: None, take: None, pic: None, tray_key: None,
+            value: 0., tip: None, drag: None, take: None, pic: None, tray_key: None, wifi_key: None,
         };
         let tab = Target::new(id, 0, Some(&spot));
         let row = Node { id, target: tab.clone(), parent: GROUP, name: "Same".into(), role: Some(Role::Button),
@@ -610,7 +652,7 @@ mod tests {
         let id = encode(Slot::Settings, Place::Chrome(8));
         let mut spot = crate::ui::Spot {
             act: Act::Reload, r: Rect::default(), alt: Act::None, label: "Reload".into(),
-            detail: String::new(), role: Role::Button, glow: None, value: 0., tip: None, drag: None, take: None, pic: None, tray_key: None,
+            detail: String::new(), role: Role::Button, glow: None, value: 0., tip: None, drag: None, take: None, pic: None, tray_key: None, wifi_key: None,
         };
         let target = Target::new(id, 1, Some(&spot));
         assert!(target.matches(2, &spot));
@@ -623,7 +665,7 @@ mod tests {
         let id = encode(Slot::Pop, Place::Body(1));
         let mut spot = crate::ui::Spot {
             act: Act::Output("a".into()), r: Rect::default(), alt: Act::None, label: "Speakers".into(),
-            detail: String::new(), role: Role::Button, glow: None, value: 0., tip: None, drag: None, take: None, pic: None, tray_key: None,
+            detail: String::new(), role: Role::Button, glow: None, value: 0., tip: None, drag: None, take: None, pic: None, tray_key: None, wifi_key: None,
         };
         let target = Target::new(id, 0, Some(&spot));
         spot.act = Act::Output("b".into());
@@ -637,7 +679,7 @@ mod tests {
         let id = encode(Slot::Sheet, Place::Body(0));
         let spot = |cmd| crate::ui::Spot {
             act: Act::Organize(cmd), r: Rect::default(), alt: Act::None, label: "Tools".into(),
-            detail: String::new(), role: Role::Button, glow: None, value: 0., tip: None, take: None, drag: None, pic: None, tray_key: None,
+            detail: String::new(), role: Role::Button, glow: None, value: 0., tip: None, take: None, drag: None, pic: None, tray_key: None, wifi_key: None,
         };
         let open = spot(Command::Tile(Tile::Folder("Tools".into()), false));
         let app = spot(Command::Tile(Tile::App("Tools".into()), false));
@@ -670,7 +712,7 @@ mod tests {
         let id = encode(Slot::Menu, Place::Chrome(1));
         let spot = |act, label: &str| crate::ui::Spot {
             act, r: Rect::default(), alt: Act::None, label: label.into(), detail: String::new(),
-            role: Role::Button, glow: None, value: 0., tip: None, drag: None, take: None, pic: None, tray_key: None,
+            role: Role::Button, glow: None, value: 0., tip: None, drag: None, take: None, pic: None, tray_key: None, wifi_key: None,
         };
         let group = vec![(1, 42, 1)];
         let request = Menu::Process("Demo".into(), Box::new(Menu::App("Demo".into())), group.clone());
@@ -695,7 +737,7 @@ mod tests {
         let id = encode(Slot::Menu, Place::Chrome(1));
         let spot = |cmd| crate::ui::Spot {
             act: Act::ConfirmSettings(cmd), r: Rect::default(), alt: Act::None, label: "Confirm".into(),
-            detail: String::new(), role: Role::Button, glow: None, value: 0., tip: None, drag: None, take: None, pic: None, tray_key: None,
+            detail: String::new(), role: Role::Button, glow: None, value: 0., tip: None, drag: None, take: None, pic: None, tray_key: None, wifi_key: None,
         };
         let reload = spot(SettingsCommand::Reload);
         let quit = spot(SettingsCommand::Quit);

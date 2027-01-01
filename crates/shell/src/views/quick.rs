@@ -544,7 +544,12 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
             ui.button(refresh, Some(g::REFRESH), tr("Refresh"), Kind::Normal, Act::RefreshWifi);
         }
     }
-    ui.button(foot, None, tr("Network settings"), Kind::Normal, Act::Url("ms-settings:network-wifi".into()));
+    let settings = ui.button(foot, None, tr("Network settings"), Kind::Normal, Act::Url("ms-settings:network-wifi".into()));
+    if on && (st.wifi_ask.is_some() || st.net.failed.is_some()) {
+        let help = "Windows may save an incorrect password.\nForget the network in Network settings, then retry.";
+        settings.detail = help.replace('\n', " ");
+        ui.para(help, a.cut_bottom(42.0), 11.5, ui.c.text);
+    }
     a.cut_bottom(10.0);
     if !on {
         if st.net.wifi.is_none() {
@@ -599,7 +604,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
             for w in &st.net.networks {
                 let r = a.cut_top(48.0).inset(0.0, 2.0);
                 let ask = w.secure && !w.known;
-                ui.spot(r, &w.ssid, 12.0, if w.connected { Act::Disconnect } else { Act::Connect(w.ssid.clone(), ask) }).role = Role::Radio(w.connected);
+                ui.spot(r, &w.ssid, 12.0, if w.connected { Act::Disconnect(w.ssid.clone()) } else { Act::Connect(w.ssid.clone(), ask) }).role = Role::Radio(w.connected);
                 let mut r = r.inset(12.0, 0.0);
                 ui.p.icon(g::WIFI[(w.signal as usize / 25).clamp(1, 4)], r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text });
                 r.cut_left(12.0);

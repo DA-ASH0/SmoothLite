@@ -92,6 +92,7 @@ pub enum Grab {
         place: Place,
         label: String,
         tray_key: Option<Box<crate::ui::TrayKey>>,
+        wifi_key: Option<Box<crate::ui::WifiKey>>,
         button: Button,
         x: f32,
         y: f32,
@@ -584,7 +585,7 @@ impl App {
                     self.squeeze(n, slot, true);
                 }
                 self.feel(n, slot, place, Some((x, y)));
-                Grab::Press { win: h, slot, place, label: spot.label.clone(), tray_key: spot.tray_key.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take, pan: touch && (matches!(place, Place::Body(_)) || search.is_some()) }
+                Grab::Press { win: h, slot, place, label: spot.label.clone(), tray_key: spot.tray_key.clone(), wifi_key: spot.wifi_key.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take, pan: touch && (matches!(place, Place::Body(_)) || search.is_some()) }
             }
         };
     }
@@ -656,7 +657,7 @@ impl App {
                 self.pan_start(n, slot, prev - y);
                 return;
             }
-            Grab::Press { win, slot, place, label, tray_key, button: b, pan, x: px, y: py, .. } if win == h && b == button => {
+            Grab::Press { win, slot, place, label, tray_key, wifi_key, button: b, pan, x: px, y: py, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
                 if pan && (x - px).hypot(y - py) > 8. {
@@ -666,7 +667,8 @@ impl App {
                 let hit = self.screens[n].window_hit(h, &self.st, x, y);
                 let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
                 // The page may have changed in the meantime; then this is a different button.
-                if hit != Some((slot, Some(place))) || spot.label != label || tray_key != spot.tray_key || !spot.current_tray(&self.st.tray) {
+                if hit != Some((slot, Some(place))) || spot.label != label || tray_key != spot.tray_key
+                    || wifi_key != spot.wifi_key || !spot.current_wifi(&self.st) || !spot.current_tray(&self.st.tray) {
                     return;
                 }
                 let at = At { monitor, slot, from, x, y };
@@ -1403,7 +1405,7 @@ impl App {
         let Some(n) = self.index(w) else { return };
         let Some((s, r)) = self.screens[n].spot(slot, p).map(|(s, r)| (s.clone(), r)) else { return };
         // Shift+F10 opens the normal menu, never the Shift+right click action (End task).
-        if !s.current_tray(&self.st.tray) { return; }
+        if !s.current_wifi(&self.st) || !s.current_tray(&self.st.tray) { return; }
         let act = if menu { s.alt } else { s.act };
         let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_)) { r.center_point() } else { (r.x, r.bottom()) };
         self.act(act, At { monitor: self.screens[n].m.id, slot, from: r, x, y });
@@ -1779,7 +1781,7 @@ impl App {
         if start.is_some() && (self.start_painted != self.start_generation || !self.shown.panel.as_ref().is_some_and(|p| p.what == What::Start && p.monitor == self.screens[n].m.id)) {
             return;
         }
-        if !target.current_registration(&self.st.tray) || !target.matches_surface(self.menu_generation, start, &s) || slot == Slot::Menu && self.shown.menu.is_none() { return; }
+        if !s.current_wifi(&self.st) || !target.current_registration(&self.st.tray) || !target.matches_surface(self.menu_generation, start, &s) || slot == Slot::Menu && self.shown.menu.is_none() { return; }
         if slot == Slot::Settings { self.resume_settings(h); }
         match (what, &s.act) {
             (Ask::Focus, _) => self.focus_on(n, slot, place),

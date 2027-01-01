@@ -119,7 +119,42 @@ impl From<&smooth_platform::tray::Icon> for TrayKey {
     }
 }
 
+/// Bind an action to what was painted, without storing credentials.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WifiKey {
+    adapter: Option<windows::core::GUID>,
+    power: Option<bool>,
+    action: std::mem::Discriminant<Act>,
+    switch: Option<bool>,
+    network: Option<smooth_platform::net::Network>,
+}
+
+impl WifiKey {
+    pub fn capture(st: &State, act: &Act) -> Option<Box<Self>> {
+        let (switch, network) = match act {
+            Act::Wifi(on) => (Some(*on), None),
+            Act::RefreshWifi | Act::Open(What::Quick(Quick::Wifi)) => (None, None),
+            Act::Disconnect(ssid) => (None, st.net.network(ssid, true)),
+            Act::Connect(ssid, ask) => (Some(*ask), st.net.network(ssid, false)),
+            Act::Field(Field::WifiPassword) | Act::Submit(Field::WifiPassword) =>
+                (None, st.wifi_ask.as_ref().and_then(|ssid| st.net.network(ssid, false))),
+            _ => return None,
+        };
+        Some(Box::new(Self { adapter: st.net.wifi_adapter, power: st.net.wifi,
+            action: std::mem::discriminant(act), switch, network }))
+    }
+}
+
 impl Spot {
+    pub fn current_wifi(&self, st: &State) -> bool {
+        if self.wifi_key != WifiKey::capture(st, &self.act) { return false; }
+        match self.act {
+            Act::Connect(..) | Act::Disconnect(_) | Act::Field(Field::WifiPassword) | Act::Submit(Field::WifiPassword) =>
+                self.wifi_key.as_ref().is_some_and(|k| k.network.is_some()),
+            _ => true,
+        }
+    }
+
     pub fn current_tray(&self, icons: &[smooth_platform::tray::Icon]) -> bool {
         let Act::Tray(i) = self.act else { return true };
         icons.get(i).is_some_and(|icon| icon.available() && self.tray_key.as_deref() == Some(&TrayKey::from(icon)))
@@ -132,6 +167,7 @@ pub struct Spot {
     pub act: Act,
     /// Painted notification-area registration. Revalidate it before dispatch.
     pub tray_key: Option<Box<TrayKey>>,
+    pub wifi_key: Option<Box<WifiKey>>,
     /// Right click.
     pub alt: Act,
     /// For screen readers.
@@ -260,6 +296,7 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn spot(&mut self, r: Rect, label: &str, glow: f32, act: Act) -> &mut Spot {
         self.out.spots.push(Spot {
             tray_key: None,
+            wifi_key: WifiKey::capture(self.st, &act),
             r,
             act,
             alt: Act::None,

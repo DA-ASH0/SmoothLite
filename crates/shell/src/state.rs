@@ -353,7 +353,7 @@ pub enum Act {
     RefreshWifi,
     Bluetooth(bool),
     Connect(String, bool),
-    Disconnect,
+    Disconnect(String),
     Output(String),
     AudioPane(AudioPane),
     CollapseAudio,
