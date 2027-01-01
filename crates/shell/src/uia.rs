@@ -34,7 +34,14 @@ pub enum Ask {
     Text(String),
 }
 
-/// Start and menu places are recycled. Carry their lifetime and command through both
+#[derive(Clone, Debug, PartialEq)]
+enum DockAction {
+    Background,
+    App(String),
+    Tray(usize, Option<Box<crate::ui::TrayKey>>),
+}
+
+/// Start, dock and menu places are recycled. Carry their lifetime and command through both
 /// the COM provider and the event queue, even when the HWND stays the same.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
@@ -42,6 +49,7 @@ pub struct Target {
     generation: u64,
     start: bool,
     command: Option<crate::organize::Command>,
+    dock: Option<DockAction>,
     audio: Option<crate::state::AudioControl>,
     action: Option<(std::mem::Discriminant<Act>, Option<SettingsCommand>, String)>,
 }
@@ -61,7 +69,21 @@ impl Target {
             let command = match s.act { Act::ConfirmSettings(cmd) => Some(cmd), _ => None };
             (std::mem::discriminant(&s.act), command, s.label.clone())
         });
-        Self { id, audio: spot.and_then(|s| s.act.audio_control()), generation: start.unwrap_or(if menu { generation } else { 0 }), start: start.is_some(), command, action }
+        let dock = spot.and_then(|s| match &s.act {
+            Act::Toggle(What::Quick(crate::state::Quick::Background)) => Some(DockAction::Background),
+            Act::App(app) => Some(DockAction::App(app.clone())),
+            Act::Tray(i) => Some(DockAction::Tray(*i, s.tray_key.clone())),
+            _ => None,
+        });
+        Self { id, dock, audio: spot.and_then(|s| s.act.audio_control()), generation: start.unwrap_or(if menu { generation } else { 0 }), start: start.is_some(), command, action }
+    }
+    pub fn current_registration(&self, icons: &[smooth_platform::tray::Icon]) -> bool {
+        match &self.dock {
+            Some(DockAction::Tray(i, Some(key))) => icons.get(*i)
+                .is_some_and(|icon| icon.available() && **key == crate::ui::TrayKey::from(icon)),
+            Some(DockAction::Tray(_, None)) => false,
+            _ => true,
+        }
     }
     pub fn matches_surface(&self, generation: u64, start: Option<u64>, spot: &crate::ui::Spot) -> bool {
         *self == Self::surface(self.id, generation, start, Some(spot))
@@ -95,6 +117,14 @@ struct Snap {
     focus: usize,
 }
 impl Snap {
+    fn hit(&self, x: f32, y: f32) -> Option<&Node> {
+        // Keep layer priority, but allow the raised dock button outside its pill.
+        self.kids(0).find_map(|g| {
+            let inside = g.r.contains(x, y);
+            self.kids(g.id).rfind(|n| !n.hidden && (inside || n.target.dock == Some(DockAction::Background))
+                && n.r.contains(x, y)).or_else(|| inside.then_some(g))
+        })
+    }
     fn node(&self, id: usize) -> Option<&Node> {
         self.nodes.iter().find(|n| n.id == id)
     }
@@ -340,10 +370,7 @@ impl IRawElementProviderFragmentRoot_Impl for Root_Impl {
         let zero = on_screen(self.win, Rect::default());
         let (x, y) = ((x - zero.left) as f32, (y - zero.top) as f32);
         let s = snap(self.win);
-        // The groups come from the top layer down, and later places lie above earlier ones.
-        let group = s.kids(0).find(|g| g.r.contains(x, y));
-        let hit = group.map(|g| s.kids(g.id).rfind(|n| !n.hidden && n.r.contains(x, y)).unwrap_or(g));
-        hit.map(|n| Item { win: self.win, target: n.target.clone() }.into()).ok_or(Error::empty())
+        s.hit(x, y).map(|n| Item { win: self.win, target: n.target.clone() }.into()).ok_or(Error::empty())
     }
     fn GetFocus(&self) -> Result<IRawElementProviderFragment> {
         let s = snap(self.win);
@@ -531,11 +558,59 @@ impl IValueProvider_Impl for Item_Impl {
 mod tests {
     use super::*;
     #[test]
+    fn raised_button_and_replaced_dock_targets_use_their_own_identity() {
+        let win = -79;
+        let id = encode(Slot::Bar(Island::Apps), Place::Chrome(3));
+        let mut spot = crate::ui::Spot {
+            act: Act::Toggle(What::Quick(crate::state::Quick::Background)), r: Rect::default(),
+            alt: Act::None, label: "Same".into(), detail: String::new(), role: Role::Button, glow: None,
+            value: 0., tip: None, drag: None, take: None, pic: None, tray_key: None,
+        };
+        let tab = Target::new(id, 0, Some(&spot));
+        let row = Node { id, target: tab.clone(), parent: GROUP, name: "Same".into(), role: Some(Role::Button),
+            r: Rect::default(), value: 0., text: None, secret: false, hidden: false };
+        for y in [6., 80.] {
+            let group = Node { id: GROUP, parent: 0, r: smooth_core::rect(0., 30., 200., 50.), ..row.clone() };
+            let raised = Node { r: smooth_core::rect(140., y, 24., 24.), ..row.clone() };
+            let mut s = Snap { nodes: vec![group, raised.clone()], ..Default::default() };
+            assert_eq!(s.hit(152., y + 12.).unwrap().id, id);
+            assert!(s.hit(20., y + 12.).is_none());
+            s.nodes.insert(0, Node { id: 8, parent: 0, ..raised });
+            assert_eq!(s.hit(152., y + 12.).unwrap().id, 8);
+        }
+        let replaced = |old: Target, spot: &crate::ui::Spot| {
+            let target = Target::new(old.id, 0, Some(spot));
+            let next = Node { id: old.id, target, ..row.clone() };
+            SNAPS.with_borrow_mut(|s| s.insert(win, Rc::new(Snap { nodes: vec![next], ..Default::default() })));
+            assert!(!old.matches(0, spot));
+            assert!(Item { win, target: old }.get(|_| ()).is_err());
+        };
+        spot.act = Act::App("A".into());
+        replaced(tab, &spot);
+        let app = Target::new(id, 0, Some(&spot));
+        spot.act = Act::App("B".into());
+        replaced(app, &spot);
+
+        let mut icon = smooth_platform::tray::Icon::default();
+        icon.hwnd = 1;
+        icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![0; 4] }.into());
+        spot.act = Act::Tray(0);
+        spot.tray_key = Some(Box::new((&icon).into()));
+        let tray = Target::new(encode(Slot::Pop, Place::Body(0)), 0, Some(&spot));
+        assert!(tray.current_registration(&[icon.clone()]));
+        icon.uid += 1;
+        assert!(!tray.current_registration(&[icon.clone()]));
+        spot.tray_key = Some(Box::new((&icon).into()));
+        replaced(tray, &spot);
+        SNAPS.with_borrow_mut(|s| s.remove(&win));
+    }
+
+    #[test]
     fn parked_settings_cannot_reuse_an_old_button_for_another_action() {
         let id = encode(Slot::Settings, Place::Chrome(8));
         let mut spot = crate::ui::Spot {
             act: Act::Reload, r: Rect::default(), alt: Act::None, label: "Reload".into(),
-            detail: String::new(), role: Role::Button, glow: None, value: 0., tip: None, drag: None, take: None, pic: None,
+            detail: String::new(), role: Role::Button, glow: None, value: 0., tip: None, drag: None, take: None, pic: None, tray_key: None,
         };
         let target = Target::new(id, 1, Some(&spot));
         assert!(target.matches(2, &spot));
@@ -548,7 +623,7 @@ mod tests {
         let id = encode(Slot::Pop, Place::Body(1));
         let mut spot = crate::ui::Spot {
             act: Act::Output("a".into()), r: Rect::default(), alt: Act::None, label: "Speakers".into(),
-            detail: String::new(), role: Role::Button, glow: None, value: 0., tip: None, drag: None, take: None, pic: None,
+            detail: String::new(), role: Role::Button, glow: None, value: 0., tip: None, drag: None, take: None, pic: None, tray_key: None,
         };
         let target = Target::new(id, 0, Some(&spot));
         spot.act = Act::Output("b".into());
@@ -562,7 +637,7 @@ mod tests {
         let id = encode(Slot::Sheet, Place::Body(0));
         let spot = |cmd| crate::ui::Spot {
             act: Act::Organize(cmd), r: Rect::default(), alt: Act::None, label: "Tools".into(),
-            detail: String::new(), role: Role::Button, glow: None, value: 0., tip: None, take: None, drag: None, pic: None,
+            detail: String::new(), role: Role::Button, glow: None, value: 0., tip: None, take: None, drag: None, pic: None, tray_key: None,
         };
         let open = spot(Command::Tile(Tile::Folder("Tools".into()), false));
         let app = spot(Command::Tile(Tile::App("Tools".into()), false));
@@ -595,7 +670,7 @@ mod tests {
         let id = encode(Slot::Menu, Place::Chrome(1));
         let spot = |act, label: &str| crate::ui::Spot {
             act, r: Rect::default(), alt: Act::None, label: label.into(), detail: String::new(),
-            role: Role::Button, glow: None, value: 0., tip: None, drag: None, take: None, pic: None,
+            role: Role::Button, glow: None, value: 0., tip: None, drag: None, take: None, pic: None, tray_key: None,
         };
         let group = vec![(1, 42, 1)];
         let request = Menu::Process("Demo".into(), Box::new(Menu::App("Demo".into())), group.clone());
@@ -620,7 +695,7 @@ mod tests {
         let id = encode(Slot::Menu, Place::Chrome(1));
         let spot = |cmd| crate::ui::Spot {
             act: Act::ConfirmSettings(cmd), r: Rect::default(), alt: Act::None, label: "Confirm".into(),
-            detail: String::new(), role: Role::Button, glow: None, value: 0., tip: None, drag: None, take: None, pic: None,
+            detail: String::new(), role: Role::Button, glow: None, value: 0., tip: None, drag: None, take: None, pic: None, tray_key: None,
         };
         let reload = spot(SettingsCommand::Reload);
         let quit = spot(SettingsCommand::Quit);

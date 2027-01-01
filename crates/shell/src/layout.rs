@@ -126,6 +126,21 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     rect(x, y, w, h)
 }
 
+/// A hover preview must leave the entire raised button reachable. Only move
+/// panels whose horizontal span crosses the tab. Cap height on short displays.
+pub fn clear_tab(st: &State, ctx: Ctx, mut r: Rect, tab: Option<Rect>) -> Rect {
+    let Some(t) = tab.filter(|t| t.x < r.right() && r.x < t.right()) else { return r };
+    if st.cfg.bar.edge == Edge::Bottom {
+        let limit = t.y - 6.;
+        r.h = r.h.min((limit - MARGIN).max(1.));
+        r.y = r.y.min(limit - r.h).max(MARGIN);
+    } else {
+        r.y = r.y.max(t.bottom() + 6.);
+        r.h = r.h.min((ctx.h - MARGIN - r.y).max(1.));
+    }
+    r
+}
+
 /// The raised tray button can be deeper than a quarter of a short screen.
 pub fn background(st: &State, ctx: Ctx, button: Rect, size: (f32, f32)) -> Rect {
     above(st, ctx, button, size, 10.)
@@ -202,6 +217,18 @@ mod tests {
                     let tab = bar::tray_button(app, dock.h, top).offset(dock.x, dock.y);
                     assert_eq!(tab.cx(), app.cx() + dock.x);
                     assert!(tab.x >= dock.x && tab.right() <= dock.right());
+                    for magnify in [false, true] {
+                        st.cfg.bar.magnify = magnify;
+                        let anchor = app.offset(dock.x, dock.y);
+                        let size = (256., 196.);
+                        for r in [popover(&st, ctx, anchor, size), above(&st, ctx, anchor, size, 10.)] {
+                            let preview = clear_tab(&st, ctx, r, Some(tab));
+                            assert!(preview.y >= MARGIN && preview.bottom() <= h - MARGIN);
+                            assert!(if top { preview.y > tab.bottom() } else { preview.bottom() < tab.y });
+                            assert_eq!(clear_tab(&st, ctx, r, None), r);
+                            assert_eq!(clear_tab(&st, ctx, r, Some(tab.offset(w, 0.))), r);
+                        }
+                    }
                     let popup = background(&st, ctx, tab, (348., 160.));
                     assert!(popup.x >= MARGIN && popup.right() <= w - MARGIN);
                     assert!(popup.y >= MARGIN && popup.bottom() <= h - MARGIN);

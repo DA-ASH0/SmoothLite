@@ -104,10 +104,25 @@ pub enum Role {
     Field,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrayKey {
+    hwnd: isize,
+    uid: u32,
+    pin_key: String,
+}
+
+impl From<&smooth_platform::tray::Icon> for TrayKey {
+    fn from(icon: &smooth_platform::tray::Icon) -> Self {
+        Self { hwnd: icon.hwnd, uid: icon.uid, pin_key: icon.pin_key.clone() }
+    }
+}
+
 #[derive(Clone)]
 pub struct Spot {
     pub r: Rect,
     pub act: Act,
+    /// Painted notification-area registration. Revalidate it before dispatch.
+    pub tray_key: Option<Box<TrayKey>>,
     /// Right click.
     pub alt: Act,
     /// For screen readers.
@@ -235,6 +250,7 @@ impl<'a, 'p> Ui<'a, 'p> {
     /// Make an area clickable.
     pub fn spot(&mut self, r: Rect, label: &str, glow: f32, act: Act) -> &mut Spot {
         self.out.spots.push(Spot {
+            tray_key: None,
             r,
             act,
             alt: Act::None,

@@ -1724,7 +1724,7 @@ impl App {
         if start.is_some() && (self.start_painted != self.start_generation || !self.shown.panel.as_ref().is_some_and(|p| p.what == What::Start && p.monitor == self.screens[n].m.id)) {
             return;
         }
-        if !target.matches_surface(self.menu_generation, start, &s) || slot == Slot::Menu && self.shown.menu.is_none() { return; }
+        if !target.current_registration(&self.st.tray) || !target.matches_surface(self.menu_generation, start, &s) || slot == Slot::Menu && self.shown.menu.is_none() { return; }
         if slot == Slot::Settings { self.resume_settings(h); }
         match (what, &s.act) {
             (Ask::Focus, _) => self.focus_on(n, slot, place),

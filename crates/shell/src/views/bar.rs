@@ -175,7 +175,7 @@ fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth
 
 pub(crate) fn status_detail(st: &State) -> String {
     let (link, status) = super::quick::network(&st.net);
-    format!("{link}: {status}, {}", percent(st.sound.volume))
+    format!("{link}: {status}, {} {}", tr("Volume"), percent(st.sound.volume))
 }
 
 pub fn percent(v: f32) -> String {

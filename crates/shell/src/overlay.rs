@@ -626,7 +626,7 @@ impl Overlay {
         let tray = self.surface(Slot::Bar(Island::Apps)).and_then(Surface::tray_button);
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
-            match &p.what {
+            let r = match &p.what {
                 What::Start => layout::start(st, cx.ctx, p.from, s),
                 What::Quick(Quick::Background) => layout::background(st, cx.ctx, tray.unwrap_or(p.from), s),
                 What::Settings(_) => layout::settings(cx.ctx, s, work.unwrap(), pos),
@@ -638,6 +638,11 @@ impl Overlay {
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
                 w if st.cfg.bar.floating_panels && (panel_owner(w).is_some() || matches!(w, What::Weather | What::Widget(_) | What::Windows(_))) => layout::popover(st, cx.ctx, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
+            };
+            if matches!(p.what, What::Windows(_) | What::Tip(_)) {
+                layout::clear_tab(st, cx.ctx, r, tray)
+            } else {
+                r
             }
         };
         if panel.as_ref().is_some_and(|p| p.what == What::Start) {

@@ -28,7 +28,9 @@ fn tray_label(st: &State, i: usize) -> String {
 
 fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     let tip = tray_label(ui.st, i);
+    let key = TrayKey::from(&ui.st.tray[i]);
     let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
+    s.tray_key = Some(Box::new(key));
     s.alt = Act::TrayMenu(i);
     s.tip = Some(tip);
     ui.picture(&IconRef::File(format!("tray:{i}")), q.center(20., 20.));
