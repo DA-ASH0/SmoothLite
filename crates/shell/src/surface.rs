@@ -338,11 +338,19 @@ impl Page {
             }
         }
         let mut out = Out::default();
-        self.chrome.paint(at.w, at.h, k, |p| {
-            let mut ui = Ui::new(p, cx.st, cx.ctx);
-            views::draw(&mut ui, w);
-            out = ui.out;
+        // Keep all spots in pill-local coordinates, including the raised tab.
+        let tab = matches!(w, What::Island(smooth_core::config::Island::Apps)) && self.tab.is_none();
+        let extra = if tab { views::bar::TAB_HEIGHT } else { 0. };
+        let y = if cx.st.cfg.bar.edge == Edge::Bottom { extra } else { 0. };
+        self.chrome.paint(at.w, at.h + extra, k, |p| {
+            p.inner(rect(0., y, at.w, at.h), |p| {
+                let mut ui = Ui::new(p, cx.st, cx.ctx);
+                views::draw(&mut ui, w);
+                if tab { views::bar::tray_tab(&mut ui); }
+                out = ui.out;
+            });
         })?;
+        self.chrome.visual.SetOffset(Vector3 { X: 0., Y: -y * k, Z: 0. })?;
         self.out = out;
         self.parts(cx)?;
         self.sprites(cx)?;
@@ -990,7 +998,11 @@ impl Surface {
     }
 
     pub fn start_tab(&mut self, cx: &Cx, menu: Option<Rect>, delay: Duration) -> Result<()> {
+        let changed = self.page.join().is_some() != menu.is_some();
         self.page.tab(cx, self.rect, menu, delay)?;
+        if changed {
+            self.page.paint(cx, &self.glass, &self.what, self.rect, false)?;
+        }
         // The rim and its shadow would otherwise run straight through the join.
         self.glass.outline(menu.is_none())
     }
@@ -1060,7 +1072,14 @@ impl Surface {
     }
     /// A point of the overlay as a point of the page, if it is on this glass.
     pub fn local(&self, x: f32, y: f32) -> Option<(f32, f32)> {
-        self.rect.contains(x, y).then_some((x - self.rect.x, y - self.rect.y))
+        (self.rect.contains(x, y) || self.tray_button().is_some_and(|r| r.contains(x, y)))
+            .then_some((x - self.rect.x, y - self.rect.y))
+    }
+
+    pub fn tray_button(&self) -> Option<Rect> {
+        let s = self.page.out.spots.last()?;
+        matches!(s.act, crate::state::Act::Toggle(What::Quick(crate::state::Quick::Background)))
+            .then(|| s.r.offset(self.rect.x, self.rect.y))
     }
     pub fn tick(&mut self, now: Instant) -> Option<Instant> {
         let glass = &self.glass;

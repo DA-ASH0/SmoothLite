@@ -52,6 +52,7 @@ pub enum What {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quick {
+    Background,
     Calendar,
     Main,
     Wifi,

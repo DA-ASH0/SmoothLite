@@ -172,6 +172,12 @@ fn audio_space(st: &State, ctx: Ctx, plan: &[Row]) -> f32 {
 
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
+        Quick::Background => {
+            let rows = icon_count(st).div_ceil(TRAY_COLS).max(1);
+            let height = 56. + rows as f32 * ICON_ROW;
+            let room = max_height(st, ctx) - super::bar::TAB_HEIGHT - 12.;
+            return (348_f32.min((ctx.w - 24.).max(1.)), height.min(room.max(96.)));
+        }
         Quick::Calendar => return super::home::calendar_size(st, ctx),
         Quick::Main => {
             let plan = controls(st, ctx);
@@ -248,6 +254,13 @@ pub fn draw(ui: &mut Ui, q: Quick) {
                 let base = a.cut_bottom(control_height(&plan));
                 detail(ui, a, grid_scrolls(ui.st, &plan) && a.h < APPS_HEADING + detail_height(ui.st));
                 main(ui, base, &plan);
+            }
+        }
+        Quick::Background => {
+            let card = ui.p.area().inset(8., 8.);
+            background(ui, card);
+            if icon_count(ui.st) == 0 {
+                ui.text("No background apps", card.inset(12., 4.).cut_bottom(40.), 13., 400, ui.c.dim);
             }
         }
         Quick::Calendar => super::home::clock_calendar(ui),
@@ -561,6 +574,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
     match q {
+        Quick::Background => grid(ui, a),
         Quick::Wifi => {
             for w in &st.net.networks {
                 let r = a.cut_top(48.0).inset(0.0, 2.0);

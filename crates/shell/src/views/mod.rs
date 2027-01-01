@@ -58,6 +58,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Clips => tr("Clipboard").into(),
         What::Shot => tr("Screenshot").into(),
         What::Update | What::QuickUpdate => update::status(st),
+        What::Quick(Quick::Background) => "Background apps".into(),
         What::Quick(Quick::Calendar) => "Calendar".into(),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
@@ -159,6 +160,7 @@ pub fn key(st: &State, w: &What) -> Key {
             String::new(),
         ),
         What::Island(i) => (format!("{i:?}"), String::new()),
+        What::Quick(Quick::Background) => ("background".into(), st.tray.iter().filter(|t| t.available()).count().to_string()),
         What::Quick(Quick::Main) => (
             "quick".into(),
             format!("{:?}", (st.audio_pane, st.audio_count(), st.sound.device.is_empty(), st.net.wifi.is_some(), st.net.ethernet_present, quick::wifi_toggle(&st.net).is_some(),
@@ -248,7 +250,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
 
 pub fn persistent_scrollbar(w: &What) -> bool {
     use smooth_core::config::Island;
-    matches!(w, What::Settings(_) | What::Quick(Quick::Main) | What::Widget(Island::Cpu | Island::Memory | Island::Disk | Island::Ai | Island::Apps))
+    matches!(w, What::Settings(_) | What::Quick(Quick::Main | Quick::Background) | What::Widget(Island::Cpu | Island::Memory | Island::Disk | Island::Ai | Island::Apps))
 }
 
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.

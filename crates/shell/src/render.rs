@@ -242,6 +242,32 @@ pub fn run(args: &[String]) -> Result<()> {
         if has("verify-settings") {
             verify_settings(&gfx, &st, scale)?;
         }
+        if name == "tray-direct" && has("verify-tray") {
+            use crate::surface::{Cx, Surface, px};
+            use smooth_compose::{parts::Lens, Backdrop, GlassStyle};
+            let style = GlassStyle::new(&gfx, Backdrop::Solid, scale, 0.4)?;
+            let lens = Lens::new(&gfx)?;
+            let what = &list[0];
+            let motion = smooth_motion::Motion { reduced: true, ..Default::default() };
+            for h in [768., 240.] {
+                let ctx = Ctx { apps: 0, monitor: 1, w: 480., h };
+                let cx = Cx { gfx: &gfx, st: &st, motion, ctx, scale, lens: &lens };
+                let r = layout::middle(ctx, views::size(&st, &gfx.shared, ctx, what));
+                let mut panel = Surface::new(&cx, &style, (ctx.w * scale, h * scale), what, r, (0.5, 0.5))?;
+                let page = &mut panel.page;
+                let order = page.order();
+                assert_eq!(order.len(), 24);
+                for (i, p) in order.into_iter().enumerate() {
+                    let spot = page.spot(p).unwrap();
+                    assert!(matches!((&spot.act, &spot.alt), (Act::Tray(a), Act::TrayMenu(b)) if *a == i && *b == i));
+                    let frame = px(spot.r, scale);
+                    page.focus(&cx, what, Some(p))?;
+                    assert_eq!(page.focus_frame(p), Some(frame));
+                    assert!(page.in_view(page.place(p).unwrap()));
+                }
+                assert_eq!(page.scroll_offset() > 0., h == 240.);
+            }
+        }
         if name == "start-dock" && has("verify-dock") {
             verify_dock(&gfx, &st, scale, has("compact"))?;
         }
@@ -423,6 +449,15 @@ fn verify_dock(gfx: &Rc<Gfx>, st: &State, scale: f32, compact: bool) -> Result<(
         assert!(icons.len() > 1);
         assert!(matches!(icons[0].draw, Drawn::Mark(_)));
         assert!(icons.iter().all(|s| s.r.h == st.cfg.bar.icon_size && s.r.cy() == icons[0].r.cy()));
+        let tab = bar.tray_button().unwrap();
+        let (x, y) = bar.local(tab.cx(), tab.cy()).unwrap();
+        let place = bar.page.hit(x, y).unwrap();
+        assert!(matches!(bar.page.spot(place).unwrap().act, Act::Toggle(What::Quick(Quick::Background))));
+        assert!(bar.page.order().contains(&place));
+        assert_eq!(tab.cx(), dock.x + bar.page.out.spots.iter().rev().find(|s| matches!(s.act, Act::App(_))).unwrap().r.cx());
+        bar.page.focus(&cx, &what, Some(place))?;
+        assert_eq!(bar.page.focus_frame(place), Some(crate::surface::px(bar.page.spot(place).unwrap().r, scale)));
+        assert!(bar.page.out.spots.iter().filter(|s| matches!(s.act, Act::App(_))).all(|s| s.r.bottom() <= y - tab.h / 2. || s.r.y >= y + tab.h / 2.));
         bar.page.hover(&cx, Some(Place::Chrome(0)))?;
         bar.page.hover(&cx, Some(Place::Chrome(1)))?;
         bar.page.focus(&cx, &what, Some(Place::Chrome(0)))?;
@@ -431,11 +466,13 @@ fn verify_dock(gfx: &Rc<Gfx>, st: &State, scale: f32, compact: bool) -> Result<(
         panel.glass.outline(false)?;
         panel.glass.open_tab((origin.0 * scale, origin.1 * scale), start.start_open(), Duration::ZERO)?;
         bar.start_tab(&cx, Some(menu), Duration::ZERO)?;
+        assert!(bar.tray_button().is_none());
         let open_layers = bar.page.layer_count()?;
         for _ in 0..3 {
             bar.page.turn(&cx, false)?;
             bar.start_tab(&cx, None, Duration::ZERO)?;
             assert!(bar.page.join().is_none());
+            assert_eq!(bar.tray_button(), Some(tab));
             if reduced || st.cfg.look.start_effect == smooth_core::config::StartEffect::Instant {
                 assert_eq!(bar.page.layer_count()?, open_layers - 1);
             }
@@ -729,7 +766,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.audio_pane = Some(AudioPane::Mixer);
             What::Quick(Quick::Main)
         }
-        "lite-tray" | "tray-many" | "tray-dual" | "tray-focus" | "tray-mixer" | "tray-output" | "lite-bar" | "tray-quick" | "tray-pins" | "tray-bar" => {
+        "tray-direct" | "lite-tray" | "tray-many" | "tray-dual" | "tray-focus" | "tray-mixer" | "tray-output" | "lite-bar" | "tray-quick" | "tray-pins" | "tray-bar" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -751,7 +788,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     st.cfg.bar.toggle_tray_pin(id);
                 }
             }
-            if matches!(name, "lite-tray" | "tray-many" | "tray-dual" | "tray-focus" | "tray-mixer" | "tray-output") && !st.tray.is_empty() {
+            if matches!(name, "tray-direct" | "lite-tray" | "tray-many" | "tray-dual" | "tray-focus" | "tray-mixer" | "tray-output") && !st.tray.is_empty() {
                 st.cfg.bar.tray_pins.clear();
                 st.cfg.look.auto_tray = false;
                 let count = st.tray.len();
@@ -779,6 +816,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
             }
             match name {
+                "tray-direct" => return Some(vec![What::Quick(Quick::Background), What::Island(Island::Apps)]),
                 "lite-bar" => {
                     st.cfg.bar.order = vec![Island::Memory, Island::Cpu, Island::Network, Island::Apps, Island::Ai, Island::Tray, Island::Status];
                     st.cfg.look.codex_activity = false;
@@ -1177,12 +1215,18 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, compact: bool, sh
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     if compact || short { ctx.w = 800.; ctx.h = if short { 350. } else { 450. }; }
+    let direct = matches!(list, [What::Quick(Quick::Background), What::Island(Island::Apps)]);
     let dock = matches!(list, [What::Start, What::Island(Island::Apps)]);
     let banner = matches!(list, [What::Quick(_), What::Banner(..)]);
     let (w, h) = match list.first() {
         Some(x) if banner => {
             let (w, h) = views::size(st, sh, ctx, x);
             (w.max(crate::banners::WIDTH) + 80., h + if short { 138. } else if matches!(x, What::Quick(Quick::Wifi)) { 320. } else { 212. })
+        }
+        _ if direct => {
+            ctx.w = if compact || short { 480. } else { 1100. };
+            ctx.h = if short { 300. } else { 370. };
+            (ctx.w, ctx.h)
         }
         _ if dock => {
             if !compact {
@@ -1208,11 +1252,11 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, compact: bool, sh
             None => p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x3a4a7a)), (1.0, rgb(0xb0688c))], true),
         }
         match list.first() {
-            _ if list.is_empty() || dock => {
+            _ if list.is_empty() || dock || direct => {
                 let all = layout::islands(st, sh, &mut ctx, None);
                 let start = dock.then(|| layout::start(st, ctx, rect(0., 0., 0., 0.), views::size(st, sh, ctx, &What::Start)));
                 for (i, r) in all {
-                    let r = r.offset(0.0, h - ctx.h);
+                    let r = r.offset(0.0, if st.cfg.bar.edge == smooth_core::config::Edge::Top { 0. } else { h - ctx.h });
                     let what = What::Island(i);
                     if i == Island::Apps {
                         let pal = crate::surface::finish(st, &what);
@@ -1225,7 +1269,22 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, compact: bool, sh
                     } else {
                         glass(p, st, r, views::radius(&what, r.h));
                     }
-                    view(p, st, ctx, &what, r);
+                    let out = view(p, st, ctx, &what, r);
+                    if i == Island::Apps && !dock {
+                        let mut button = None;
+                        p.inner(r, |p| {
+                            let mut ui = Ui::new(p, st, ctx);
+                            ui.out = out;
+                            views::bar::tray_tab(&mut ui);
+                            button = ui.out.spots.last().filter(|s| matches!(s.act, Act::Toggle(What::Quick(Quick::Background))))
+                                .map(|s| s.r.offset(r.x, r.y));
+                        });
+                        if direct {
+                            let popup = layout::background(st, ctx, button.unwrap(), views::size(st, sh, ctx, &list[0]));
+                            glass(p, st, popup, views::radius(&list[0], popup.h));
+                            view(p, st, ctx, &list[0], popup);
+                        }
+                    }
                 }
                 if let Some(r) = start {
                     let pal = crate::surface::finish(st, &What::Start);

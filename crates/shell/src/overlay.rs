@@ -63,6 +63,7 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
         What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
+        What::Quick(Quick::Background) => None,
         What::Quick(_) | What::QuickUpdate => Some(Island::Status),
         _ => None,
     }
@@ -599,10 +600,12 @@ impl Overlay {
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet);
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
+        let tray = self.surface(Slot::Bar(Island::Apps)).and_then(Surface::tray_button);
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 What::Start => layout::start(st, cx.ctx, p.from, s),
+                What::Quick(Quick::Background) => layout::background(st, cx.ctx, tray.unwrap_or(p.from), s),
                 What::Settings(_) => layout::settings(cx.ctx, s, work.unwrap(), pos),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(Menu::SettingsPrompt(..)) if work.is_some() => layout::settings_prompt(work.unwrap(), p.from, s),
@@ -941,6 +944,10 @@ impl Overlay {
         }
         for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
             if matches!(s.what, What::Settings(_)) { continue; }
+            if let Some(tab) = s.tray_button() {
+                let r = px(tab, k);
+                v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
+            }
             if let Some(join) = s.page.join() {
                 join.input_rows(k, &mut v);
             }
@@ -1099,6 +1106,7 @@ impl Overlay {
         let delay = if motion.popover().is_zero() { Duration::ZERO } else { Duration::from_millis(look.delay as u64) };
         let mut longest = Duration::ZERO;
         for (i, s, c, on) in list {
+            let dy = if s.tray_button().is_some() { dy + dy.signum() * views::bar::TAB_HEIGHT * self.scale } else { dy };
             let f = far(s.rect);
             // Gathered under the pointer, from where they spread out.
             let pull = if self.alone { 0.0 } else { ((x - s.rect.cx()) * 0.24).clamp(-150.0, 150.0) * self.scale };

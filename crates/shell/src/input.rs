@@ -301,7 +301,12 @@ impl App {
     fn point(&mut self, n: usize, win: isize, at: Option<(f32, f32)>) {
         let hit = at.and_then(|(x, y)| self.screens[n].window_hit(win, &self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
-        let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
+        let on_icons = |(w, slot, place): (isize, Slot, Option<Place>)| {
+            w == win && slot == Slot::Bar(Island::Apps) && !place.and_then(|p| self.screens[n].spot(slot, p))
+                .is_some_and(|(s, _)| matches!(s.act, Act::Toggle(What::Quick(Quick::Background))))
+        };
+        let over_apps = hit.is_some_and(on_icons);
+        let was_apps = self.hover.is_some_and(on_icons);
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
                 self.screens[n].lens_to(x);
@@ -326,8 +331,8 @@ impl App {
             if let (Slot::Bar(i), true) = (slot, was.is_none_or(|w| (w.0, w.1) != (win, slot))) {
                 self.screens[n].lift(&self.st, i, true, self.motion);
             }
-            if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
-                self.screens[n].magnify(at.map(|a| a.0), self.motion);
+            if slot == Slot::Bar(Island::Apps) && over_apps != was_apps {
+                self.screens[n].magnify(at.filter(|_| over_apps).map(|a| a.0), self.motion);
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
@@ -1362,7 +1367,7 @@ impl App {
         if let Some((w, slot, p)) = remap {
             let surface = self.index(w).and_then(|n| self.screens[n].surface(slot));
             if let Some(old) = quick_focus {
-                let target = surface.filter(|s| s.what == What::Quick(Quick::Main)).and_then(|s| {
+                let target = surface.filter(|s| matches!(s.what, What::Quick(Quick::Main | Quick::Background))).and_then(|s| {
                     quick_target(&old, s.page.order().into_iter().filter_map(|p| {
                         let spot = s.page.spot(p)?;
                         (!matches!(old, Act::Tray(_)) || spot.label == self.focus_name).then_some((p, &spot.act))
@@ -1413,7 +1418,7 @@ impl App {
                 });
                 if let Some(p) = target { self.focus_on(n, slot, p); }
             }
-        } else if std::mem::take(&mut self.focus_tray) && self.panel() == Some(&What::Quick(Quick::Main)) && self.shown.menu.is_none() {
+        } else if std::mem::take(&mut self.focus_tray) && self.tray_in_panel() && self.shown.menu.is_none() {
             if let Some((n, slot)) = self.front() {
                 let p = self.screens[n].surface(slot).and_then(|s| first_tray(s.page.order().into_iter().filter_map(|p| Some((p, &s.page.spot(p)?.act)))));
                 if let Some(p) = p {
@@ -1496,8 +1501,13 @@ impl App {
                 }
             }
             Key::Tray => {
-                self.open(What::Quick(Quick::Main), Some(self.here()), None);
-                // The icons only have places once Quick settings has been painted.
+                let here = self.here();
+                if !self.is_open(&What::Quick(Quick::Background), here) {
+                    self.open(What::Quick(Quick::Main), Some(here), None);
+                } else {
+                    self.dirty |= topic::TRAY;
+                }
+                // The icons only have places once the panel has been painted.
                 self.focus_tray = true;
             }
             Key::App(n, new) => {

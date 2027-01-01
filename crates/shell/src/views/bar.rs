@@ -550,6 +550,30 @@ fn dock_icon(slot: Rect, size: f32) -> Rect {
     slot.center(size, size).offset(0., -2.)
 }
 
+// A separate hit rectangle outside the app row, on the same moving surface.
+pub const TAB_HEIGHT: f32 = 24.;
+
+pub fn tray_button(app: Rect, height: f32, top: bool) -> Rect {
+    rect(app.cx() - 17., if top { height } else { -TAB_HEIGHT }, 34., TAB_HEIGHT)
+}
+
+pub fn tray_tab(ui: &mut Ui) {
+    // Use painted tasks so overflow, monitor filtering and split layouts agree.
+    let Some(app) = ui.out.spots.iter().rev().find(|s| matches!(s.act, Act::App(_))) else { return };
+    let top = ui.st.cfg.bar.edge == smooth_core::config::Edge::Top;
+    let r = tray_button(app.r, ui.p.area().h, top);
+    let c = crate::surface::finish(ui.st, &What::Island(Island::Apps));
+    // Round the exposed end and tuck the other end into the pill rim.
+    let tab = rect(r.x + 2., if top { r.y - 6. } else { r.y + 2. }, r.w - 4., r.h + 4.);
+    ui.p.clip(rect(r.x, if top { r.y - 1. } else { r.y }, r.w, r.h + 1.));
+    ui.p.fill_gradient(tab, 12., &[(0., c.tint.0), (1., c.tint.1)], false);
+    ui.p.stroke(tab, 12., 1., c.rim);
+    ui.p.unclip();
+    ui.p.icon(if top { g::DOWN } else { g::UP }, r, 12., c.text);
+    let s = ui.spot(r, "Background apps", 11., Act::Toggle(What::Quick(Quick::Background)));
+    s.tip = Some(s.label.clone());
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;

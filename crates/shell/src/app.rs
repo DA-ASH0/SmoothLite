@@ -503,7 +503,7 @@ impl App {
         let quick_focus = self.focus.and_then(|(h, slot, place)| {
             let screen = self.screens.iter().find(|s| s.handle(slot) == h)?;
             let surface = screen.surface(slot)?;
-            if surface.what != What::Quick(Quick::Main) { return None; }
+            if !matches!(surface.what, What::Quick(Quick::Main | Quick::Background)) { return None; }
             Some(surface.page.spot(place)?.act.clone())
         });
         // The compact pager must paint the focused item even after a reorder.
@@ -1776,7 +1776,11 @@ impl App {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
     }
     fn near(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
+        self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale) || s.surface(Slot::Bar(Island::Apps)).and_then(|bar| bar.tray_button()).is_some_and(|r| {
+            let (x, y) = self.pointer();
+            let (x, y) = s.desktop_point(x, y);
+            r.contains(x, y)
+        })
     }
 
     fn power(&mut self) -> bool {
@@ -1855,6 +1859,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
+            What::Quick(Quick::Background) => Island::Apps,
             What::Weather | What::Quick(_) | What::QuickUpdate => Island::Status,
             What::Start => Island::Apps,
             What::Windows(_) => Island::Apps,
@@ -1862,7 +1867,7 @@ impl App {
         };
         let from = from.filter(|r| r.w > 0. && r.h > 0.).or_else(|| {
             let s = self.screen(monitor)?;
-            if what != What::Start && (!self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none()) {
+            if !matches!(what, What::Start | What::Quick(Quick::Background)) && (!self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none()) {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -1959,6 +1964,7 @@ impl App {
                 self.agenda_wheel = 0;
                 self.st.select_day(self.st.today());
             }
+            What::Quick(Quick::Background) => {}
             What::Quick(q) => {
                 let _ = self.to.light.send(power::Cmd::Refresh);
                 match q {
@@ -2116,7 +2122,7 @@ impl App {
     pub fn is_open(&self, w: &What, monitor: isize) -> bool {
         self.shown.panel.as_ref().is_some_and(|p| {
             p.monitor == monitor
-                && (p.what == *w || matches!((&p.what, w), (What::Quick(a), What::Quick(b)) if !matches!(a,Quick::Calendar) && !matches!(b,Quick::Calendar)))
+                && (p.what == *w || matches!((&p.what, w), (What::Quick(a), What::Quick(b)) if !matches!(a, Quick::Calendar | Quick::Background) && !matches!(b, Quick::Calendar | Quick::Background)))
         })
     }
 
@@ -2284,8 +2290,8 @@ impl App {
         self.dirty |= topic::NOTES;
     }
     /// Quick owns keyboard focus until an icon opens its app menu.
-    fn tray_in_panel(&self) -> bool {
-        matches!(self.panel(), Some(What::Quick(Quick::Main)))
+    pub(crate) fn tray_in_panel(&self) -> bool {
+        matches!(self.panel(), Some(What::Quick(Quick::Main | Quick::Background)))
     }
     /// A tray app can only take focus for its menu if the foreground app grants it. Until the menu is gone the bar stays
     /// below it.
@@ -2710,7 +2716,7 @@ pub fn start(run: Run) -> Result<()> {
 
 fn anchor_button(what: &What) -> &What {
     match what {
-        What::Quick(Quick::Calendar) => what,
+        What::Quick(Quick::Calendar | Quick::Background) => what,
         What::Quick(_) | What::QuickUpdate => &What::Quick(Quick::Main),
         _ => what,
     }
@@ -2758,7 +2764,7 @@ mod tests {
         for what in [What::QuickUpdate, What::Quick(Quick::Wifi), What::Quick(Quick::Bluetooth)] {
             assert_eq!(anchor_button(&what), &What::Quick(Quick::Main));
         }
-        for what in [What::Update, What::Quick(Quick::Calendar), What::Weather, What::Start] {
+        for what in [What::Update, What::Quick(Quick::Background), What::Quick(Quick::Calendar), What::Weather, What::Start] {
             assert_eq!(anchor_button(&what), &what);
         }
     }

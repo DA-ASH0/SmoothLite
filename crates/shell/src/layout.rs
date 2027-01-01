@@ -126,6 +126,11 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     rect(x, y, w, h)
 }
 
+/// The raised tray button can be deeper than a quarter of a short screen.
+pub fn background(st: &State, ctx: Ctx, button: Rect, size: (f32, f32)) -> Rect {
+    above(st, ctx, button, size, 10.)
+}
+
 /// Centre the panel on this monitor, independently of the button used as its animation origin.
 pub fn start(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let mut r = popover(st, ctx, from, size);
@@ -179,6 +184,37 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
     }
+    #[test]
+    fn background_tab_clears_the_app_and_popup_on_both_edges() {
+        let sh = shared();
+        for (w, h) in [(380., 270.), (480., 300.), (1366., 768.)] {
+            let (mut ctx, mut st) = screen(w, h);
+            st.cfg.bar.order = vec![Island::Apps];
+            st.tasks = (0..12).map(|id| smooth_core::tasks::Task { id: id.to_string(), pinned: true, windows: vec![] }).collect();
+            for top in [true, false] {
+                st.cfg.bar.edge = if top { Edge::Top } else { Edge::Bottom };
+                for compact in [true, false] {
+                    st.cfg.look.compact_bar = compact;
+                    let dock = islands(&st, &sh, &mut ctx, None).into_iter().find(|p| p.0 == Island::Apps).unwrap().1;
+                    assert!(ctx.apps > 0);
+                    let step = bar::slot(&st);
+                    let app = rect(5. + ctx.apps as f32 * step, 0., step, dock.h);
+                    let tab = bar::tray_button(app, dock.h, top).offset(dock.x, dock.y);
+                    assert_eq!(tab.cx(), app.cx() + dock.x);
+                    assert!(tab.x >= dock.x && tab.right() <= dock.right());
+                    let popup = background(&st, ctx, tab, (348., 160.));
+                    assert!(popup.x >= MARGIN && popup.right() <= w - MARGIN);
+                    assert!(popup.y >= MARGIN && popup.bottom() <= h - MARGIN);
+                    if top {
+                        assert!(dock.bottom() <= tab.y && tab.bottom() < popup.y);
+                    } else {
+                        assert!(popup.bottom() < tab.y && tab.bottom() <= dock.y);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn settings_fit_the_work_area_after_scale_or_monitor_changes() {
         for (w, h) in [(1920., 1080.), (800., 350.), (1280. / 1.5, 720. / 1.5)] {
