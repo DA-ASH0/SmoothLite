@@ -1,5 +1,9 @@
 # How SmoothLite works
 
+## Release checks for 0.6.14
+
+Compare Background apps with an empty grid and a crowded grid at both taskbar edges. Verify that Refresh remains reachable. In Start, check search selection, F2 and editor focus. Synthetic checks cannot establish whether a third-party app responds to a registration request.
+
 ## Network status in 0.6.13
 
 The status pill follows the internet profile Windows selects. A WLAN profile identifies Wi-Fi. For Ethernet, match the profile adapter to a connected physical interface. Keep unmatched internet profiles such as tunnels on the globe. A barred globe means no internet, and the tooltip distinguishes a local connection from being disconnected. An information symbol means Windows status is unavailable. A question mark beneath a wireless arc means signal strength is unavailable.

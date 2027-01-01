@@ -4,6 +4,12 @@ A Windows 11 taskbar built on [Smooth 0.6.0](https://github.com/fursonek/smooth)
 
 > **Save your work first.** Manage process → End acts immediately and can lose unsaved work on other displays and virtual desktops.
 
+## 0.6.14 · Background app recovery and Start editing
+
+If a tray icon is missing, open **Background apps** and choose **Refresh**. SmoothLite asks apps to register again. Apps that hide their icons or ignore the request can remain absent. See local counts in **Settings → Features → Background apps**.
+
+In Start search, use **F2** to edit the selected app. **Tab** now follows the visible order of the editor controls. Touch holds and mouse gestures stay separate, and dragging near an edge scrolls at a steady rate.
+
 ## 0.6.13 · Background apps, connection status and process checks
 
 Select the small arrow above the last visible app to open **Background apps** directly. On a top taskbar, the arrow sits below the app. It hides while Start is joined to the dock. You can still open Background apps through Quick controls.
@@ -71,9 +77,9 @@ In **Settings → Features → Notifications**, turn on **SmoothLite banners** t
 
 SmoothLite banners are off by default. Live permission and delivery are unverified. Keep Windows notifications and Notification Center enabled. Test a noncritical app first. To avoid duplicates, turn off only that app’s Windows banners and sound after confirming delivery. Leave important calls and alarms on Windows. Use **Mute in SmoothLite** for those senders when listed. If access fails, SmoothLite closes or you turn off banners, restore Windows banners and sound manually. See [delivery limits and privacy](docs/DESIGN.md#desktop-notifications-in-069).
 
-## Update from 0.6.3 through 0.6.12
+## Update from 0.6.3 through 0.6.13
 
-In versions 0.6.5 through 0.6.12 open **Settings → System → About and updates**. In earlier versions open **Settings → About**. Choose **Check for updates**, then **Update and restart** when ready. The update backs up the config and checks the downloaded program against the release metadata. This Windows x64 build is unsigned.
+In versions 0.6.5 through 0.6.13 open **Settings → System → About and updates**. In earlier versions open **Settings → About**. Choose **Check for updates**, then **Update and restart** when ready. The update backs up the config and checks the downloaded program against the release metadata. This Windows x64 build is unsigned.
 
 ## Install
 
