@@ -210,6 +210,9 @@ pub enum Mark {
 
 #[derive(Default)]
 pub struct Editor {
+    pub search_first: usize,
+    pub search_wheel: i32,
+    pub search_pan: f32,
     pub inside: Option<String>,
     pub selected: Option<Item>,
     pub page: Page,

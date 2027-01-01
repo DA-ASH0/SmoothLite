@@ -35,12 +35,12 @@ pub enum Ime {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ev {
     ButtonDown(i32, i32),
-    Move(isize, i32, i32),
+    Move(isize, i32, i32, u32),
     Leave(isize),
-    Press(isize, Button, i32, i32),
-    StartTouch(isize, i32, i32),
+    Press(isize, Button, i32, i32, u32),
+    StartTouch(isize, i32, i32, u32),
     TouchCancel,
-    Release(isize, Button, i32, i32),
+    Release(isize, Button, i32, i32, u32),
     /// The mouse was taken away in the middle of a drag.
     Lost,
     Wheel(isize, i32, i32, i32),
@@ -132,15 +132,25 @@ pub const WAKE: u32 = WM_APP + 1;
 /// Callback of the reserved strips.
 pub const STRIP: u32 = WM_APP + 2;
 
-pub fn push(e: Ev) {
-    QUEUE.with_borrow_mut(|q| {
+// GetMessageTime and GetTickCount share the wrapping millisecond clock.
+pub fn input_time() -> u32 {
+    unsafe { windows::Win32::System::SystemInformation::GetTickCount() }
+}
+
+fn enqueue(q: &mut VecDeque<Ev>, e: Ev, start: bool) {
+    // Capture starts after dispatch. Keep moves between pending down and up too.
+    if !start {
         if let (Ev::Move(a, ..), Some(Ev::Move(b, ..))) = (&e, q.back()) {
             if a == b {
                 q.pop_back();
             }
         }
-        q.push_back(e);
-    });
+    }
+    q.push_back(e);
+}
+
+pub fn push(e: Ev) {
+    QUEUE.with_borrow_mut(|q| enqueue(q, e, START.get().is_some()));
     // Many messages are sent, not posted, and `GetMessageW` handles those without returning. A
     // posted one makes it return, so that the event is not left until something else happens.
     if !CALLED.replace(true) {
@@ -188,7 +198,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 if CONTACT.replace(Some((me, w.0 as u16))).is_some() {
                     push(Ev::TouchCancel);
                 }
-                push(Ev::StartTouch(me, x, y));
+                push(Ev::StartTouch(me, x, y, GetMessageTime() as u32));
             }
             WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERCAPTURECHANGED if CONTACT.get() == Some((me, w.0 as u16)) => {
                 if m == WM_POINTERCAPTURECHANGED || w.0 & (0x8000 << 16) != 0 {
@@ -196,9 +206,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     push(Ev::TouchCancel);
                 } else if m == WM_POINTERUP {
                     CONTACT.set(None);
-                    push(Ev::Release(me, Button::Left, x, y));
+                    push(Ev::Release(me, Button::Left, x, y, GetMessageTime() as u32));
                 } else {
-                    push(Ev::Move(me, x, y));
+                    push(Ev::Move(me, x, y, GetMessageTime() as u32));
                 }
             }
             WM_CANCELMODE if CONTACT.get().is_some_and(|(win, _)| win == me) => {
@@ -211,7 +221,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     let _ = TrackMouseEvent(&mut t);
                 }
                 let (sx, sy) = screen(x, y);
-                push(Ev::Move(me, sx, sy));
+                push(Ev::Move(me, sx, sy, GetMessageTime() as u32));
             }
             // WM_MOUSELEAVE
             0x02A3 => {
@@ -220,27 +230,27 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 let (sx, sy) = screen(x, y);
-                push(Ev::Press(me, Button::Left, sx, sy));
+                push(Ev::Press(me, Button::Left, sx, sy, GetMessageTime() as u32));
             }
             WM_RBUTTONDOWN => {
                 let (sx, sy) = screen(x, y);
-                push(Ev::Press(me, Button::Right, sx, sy));
+                push(Ev::Press(me, Button::Right, sx, sy, GetMessageTime() as u32));
             }
             WM_MBUTTONDOWN => {
                 let (sx, sy) = screen(x, y);
-                push(Ev::Press(me, Button::Middle, sx, sy));
+                push(Ev::Press(me, Button::Middle, sx, sy, GetMessageTime() as u32));
             }
             WM_LBUTTONUP => {
                 let (sx, sy) = screen(x, y);
-                push(Ev::Release(me, Button::Left, sx, sy));
+                push(Ev::Release(me, Button::Left, sx, sy, GetMessageTime() as u32));
             }
             WM_RBUTTONUP => {
                 let (sx, sy) = screen(x, y);
-                push(Ev::Release(me, Button::Right, sx, sy));
+                push(Ev::Release(me, Button::Right, sx, sy, GetMessageTime() as u32));
             }
             WM_MBUTTONUP => {
                 let (sx, sy) = screen(x, y);
-                push(Ev::Release(me, Button::Middle, sx, sy));
+                push(Ev::Release(me, Button::Middle, sx, sy, GetMessageTime() as u32));
             }
             WM_CAPTURECHANGED => push(Ev::Lost),
             WM_MOUSEWHEEL => {
@@ -586,6 +596,16 @@ pub fn call(c: Call) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn start_keeps_moves_and_timestamps_before_capture() {
+        let mut q = VecDeque::new();
+        for start in [false, true] {
+            enqueue(&mut q, Ev::Move(1, 10, 70, 42), start);
+            enqueue(&mut q, Ev::Move(1, 10, 10, 43), start);
+            assert_eq!(q.pop_back(), Some(Ev::Move(1, 10, 10, 43)));
+            assert_eq!(q.pop_back(), start.then_some(Ev::Move(1, 10, 70, 42)));
+        }
+    }
     #[test]
     fn utf16_cursor_handles_cjk_and_surrogates() {
         assert_eq!(utf16_to_char_offset("hai'hao", 3), 3);

@@ -16,7 +16,7 @@ fn tile_h(st: &State) -> f32 {
     icon(st) + 52.
 }
 pub const ROWS: usize = 7;
-const ROW: f32 = 50.0;
+pub const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
 const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
@@ -364,6 +364,11 @@ fn only_launch_results_are_organizable() {
     }
 }
 
+// Keep keyboard selection visible, including after a resize or wrap.
+pub fn search_first(first: usize, selected: usize, count: usize, capacity: usize) -> usize {
+    first.min(selected).max((selected + 1).saturating_sub(capacity)).min(count.saturating_sub(capacity))
+}
+
 fn results(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let mut foot = a.cut_bottom(20.0);
@@ -386,7 +391,8 @@ fn results(ui: &mut Ui, mut a: Rect) {
     // High scaling can leave room for fewer rows above the dock. Keep the
     // selected result visible, including when keyboard navigation wraps.
     let capacity = ((a.h / ROW).floor() as usize).clamp(1, ROWS);
-    let offset = (st.selected + 1).saturating_sub(capacity);
+    ui.out.search_rows = Some((a, capacity));
+    let offset = search_first(st.start.search_first, st.selected, st.results.len().min(ROWS), capacity);
     for (i, h) in st.results.iter().take(ROWS).enumerate().skip(offset).take(capacity) {
         let r = a.cut_top(ROW);
         let q = r.inset(0.0, 1.5);
@@ -417,12 +423,15 @@ fn results(ui: &mut Ui, mut a: Rect) {
     ui.card(side);
     side = side.inset(14.0, 16.0);
     let file = matches!(h.icon, IconRef::File(_));
-    let pic = side.cut_top(if file { 76.0 } else { 62.0 });
-    match &h.icon {
-        IconRef::File(p) => ui.picture(&IconRef::File(format!("preview:{p}")), pic.center(110.0, 72.0)),
-        i => ui.picture(i, pic.center(58.0, 58.0)),
+    // On short displays reserve the text and Open target before the artwork.
+    if side.h >= if file { 178. } else { 164. } {
+        let pic = side.cut_top(if file { 76.0 } else { 62.0 });
+        match &h.icon {
+            IconRef::File(p) => ui.picture(&IconRef::File(format!("preview:{p}")), pic.center(110.0, 72.0)),
+            i => ui.picture(i, pic.center(58.0, 58.0)),
+        }
+        side.cut_top(10.0);
     }
-    side.cut_top(10.0);
     ui.center(&h.title, side.cut_top(24.0), 16.0, 600, c.text);
     ui.center(if h.sub.is_empty() { h.kind } else { &h.sub }, side.cut_top(20.0), 12.0, 400, c.dim);
     side.cut_top(12.0);

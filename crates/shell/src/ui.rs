@@ -168,6 +168,7 @@ pub struct Out {
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
     /// Independent of the Home tab list: viewport, first visible row and maximum.
+    pub search_rows: Option<(Rect, usize)>,
     pub agenda: Option<(Rect, usize, usize)>,
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.

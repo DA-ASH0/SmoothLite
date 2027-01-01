@@ -8,6 +8,12 @@ Only hidden, uncloaked message sinks with the exact classes listed in `wins/scop
 
 Synthetic samples `menu-retry` and `menu-changed` check detached focus, order and hit targets. Compare with `menu-process`, `menu-end` and short `menu-actions-edit`. Live app compatibility, screen reader announcements and popup transitions still need owner review.
 
+## Start input and constrained search
+
+Start uses the original Windows message times for holds and folder dwell, including across clock wrap. While Start is the front panel, keep delivered movement samples through queued dispatch so a swipe back to the origin stays cancelled and a centre exit resets dwell. Windows may combine motion before delivery.
+
+Wheel and touch scroll overflowing search results by complete rows. Keep the selection in view and clamp it to the nearest visible row when scrolling past it. Arrow navigation still wraps from the search field. Short details cards omit artwork to preserve Open. Use the synthetic `search-last` sample with `verify-start`, including `short` and `compact`, to check visible row and Open hit targets and focus frames.
+
 ## Compact Start folders in 0.6.11
 
 A folder uses the first member’s slot and previews up to four apps. The existing ordered Start IDs and app-to-folder map are enough to rebuild both levels. Reading a legacy layout leaves its interleaved pins intact. Moving an item rebuilds top-level units in visual order, including each folder’s ordered members. Shortcut resolution carries the folder mapping to the replacement ID. Windows import prepends only new IDs, using the effective dock list when Start is still implicit.

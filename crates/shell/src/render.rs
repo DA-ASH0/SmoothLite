@@ -167,12 +167,27 @@ pub fn run(args: &[String]) -> Result<()> {
             use smooth_compose::{parts::Lens, Backdrop, GlassStyle};
             let style = GlassStyle::new(&gfx, Backdrop::Solid, scale, 0.4)?;
             let lens = Lens::new(&gfx)?;
-            let ctx = Ctx { apps: 10, monitor: 1, w: 1000., h: 800. };
+            let ctx = Ctx { apps: 10, monitor: 1, w: 1000., h: if has("short") { 350. } else { 800. } };
             let cx = Cx { gfx: &gfx, st: &st, motion: Default::default(), ctx, scale, lens: &lens };
-            let r = layout::middle(ctx, views::size(&st, &gfx.shared, ctx, &What::Start));
+            let r = layout::start(&st, ctx, rect(0., 0., 0., 0.), views::size(&st, &gfx.shared, ctx, &What::Start));
             let surface = Surface::new(&cx, &style, (ctx.w * scale, ctx.h * scale), &What::Start, r, (0.5, 0.5))?;
             let spots = &surface.page.out.spots;
-            if name == "search" {
+            if name == "search-last" {
+                let (_, capacity) = surface.page.out.search_rows.unwrap();
+                if has("short") { assert!(capacity < st.results.len()); }
+                let mut page = surface.page;
+                let rows: Vec<_> = page.order().into_iter().filter(|p| matches!(page.spot(*p).unwrap().role, crate::ui::Role::Radio(_))).collect();
+                assert_eq!(rows.len(), capacity);
+                assert!(matches!(page.spot(*rows.last().unwrap()).unwrap().role, crate::ui::Role::Radio(true)));
+                let open = page.order().into_iter().find(|p| page.spot(*p).unwrap().label == "Open").unwrap();
+                for p in rows.into_iter().chain([open]) {
+                    let b = page.place(p).unwrap();
+                    assert!(b.h >= 32. && b.bottom() <= r.h);
+                    assert_eq!(page.hit(b.cx(), b.cy()), Some(p));
+                    page.focus(&cx, &What::Start, Some(p))?;
+                    assert!(page.focus_frame(p).is_some());
+                }
+            } else if name == "search" {
                 assert!(spots.iter().filter(|s| matches!(&s.act, Act::Organize(c @ crate::organize::Command::SearchApp(i, _)) if *i == st.selected && c.live(&st))).count() == 2);
                 assert!(spots.iter().any(|s| matches!(s.act, Act::Result(_))));
             } else {
@@ -520,6 +535,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.cfg.bar.pin_app(id, st.taskbar_pins.clone());
                 crate::search::refresh_pin_actions(st, &was);
             }
+            What::Start
+        }
+        "search-last" => {
+            st.drafts.insert(Field::Search, TextBox::new("e"));
+            st.field = Some(Field::Search);
+            st.results = st.apps.iter().take(7).map(|a| crate::search::app_hit(st, &a.id, 0)).collect();
+            st.selected = st.results.len() - 1;
             What::Start
         }
         "search" => {
@@ -1136,7 +1158,11 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, compact: bool, sh
         }
         None => (1920.0, 130.0),
         Some(x) => {
-            let s = views::size(st, sh, ctx, x);
+            let mut s = views::size(st, sh, ctx, x);
+            if *x == What::Start && (compact || short) {
+                let r = layout::start(st, ctx, rect(0., 0., 0., 0.), s);
+                s = (r.w, r.h);
+            }
             (s.0 + 80.0, s.1 + 80.0)
         }
     };

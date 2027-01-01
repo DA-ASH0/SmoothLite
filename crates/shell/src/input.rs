@@ -74,7 +74,7 @@ impl App {
 
     pub fn input(&mut self, e: Ev) {
         match e {
-            Ev::Move(h, x, y) => self.moved(h, x, y),
+            Ev::Move(h, x, y, time) => self.moved(h, x, y, time),
             Ev::Leave(h) => {
                 // Automatic checks only pretend to have a pointer, so Windows says it is not here.
                 if matches!(self.grab, Grab::None) && !self.run.hands_off {
@@ -84,15 +84,15 @@ impl App {
                     }
                 }
             }
-            Ev::Press(h, b, x, y) => self.press(h, b, x, y, false),
-            Ev::StartTouch(h, x, y) => self.press(h, Button::Left, x, y, true),
+            Ev::Press(h, b, x, y, time) => self.press(h, b, x, y, false, time),
+            Ev::StartTouch(h, x, y, time) => self.press(h, Button::Left, x, y, true, time),
             Ev::TouchCancel => {
                 if matches!(self.grab, Grab::Start(_) | Grab::StartPan(..) | Grab::Press { .. } | Grab::Text(Field::Search | Field::FolderName, _)) {
                     win::capture(None);
                     self.let_go();
                 }
             }
-            Ev::Release(h, b, x, y) => self.release(h, b, x, y),
+            Ev::Release(h, b, x, y, time) => self.release(h, b, x, y, time),
             // Letting go ourselves also reports this, perhaps after the next press.
             Ev::Lost if !win::captured() => self.let_go(),
             Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
@@ -121,7 +121,7 @@ impl App {
         self.screens[n].touched(&self.st, self.motion, x);
         self.after(Tick::Reveal, 30);
     }
-    fn moved(&mut self, h: isize, sx: i32, sy: i32) {
+    fn moved(&mut self, h: isize, sx: i32, sy: i32, time: u32) {
         let Some(n) = self.index(h) else { return };
         let pos = (sx, sy);
         self.last = pos;
@@ -141,18 +141,18 @@ impl App {
         if h == self.screens[n].input { self.at_the_edge(n); }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         match &self.grab {
-            Grab::Start(_) => self.start_motion(n, h, x, y),
+            Grab::Start(_) => self.start_motion(n, h, x, y, time),
             Grab::StartPan(win, slot, prev) if *win == h => {
                 let (slot, dy) = (*slot, *prev - y);
                 self.grab = Grab::StartPan(h, slot, y);
-                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.scroll(cx, &s.what, dy));
+                self.pan_start(n, slot, dy);
             }
             Grab::StartPan(..) => (),
-            Grab::Press { win, slot, place, pan: true, y: prev, .. } if *win == h && (y - prev).abs() > 8. => {
+            Grab::Press { win, slot, place, pan: true, x: px, y: prev, .. } if *win == h && (x - px).hypot(y - prev) > 8. => {
                 let (slot, place, dy) = (*slot, *place, *prev - y);
                 self.feel(n, slot, place, None);
                 self.grab = Grab::StartPan(h, slot, y);
-                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.scroll(cx, &s.what, dy));
+                self.pan_start(n, slot, dy);
             }
             Grab::Settings(..) => {}
             Grab::None => {
@@ -388,7 +388,7 @@ impl App {
         }
     }
 
-    fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32, touch: bool) {
+    fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32, touch: bool, time: u32) {
         if matches!(self.grab, Grab::Start(_) | Grab::StartPan(..)) {
             win::capture(None);
             return self.let_go();
@@ -413,10 +413,14 @@ impl App {
         let Some((slot, place)) = hit else { return };
         // Settings uses MA_NOACTIVATE. An intentional click on its background
         // must also bring the keyboard back without committing a parked draft.
+        let search = self.screens[n].surface(slot).and_then(|s| s.page.out.search_rows);
+        if touch {
+            self.st.start.search_pan = 0.;
+        }
         let returning = slot == Slot::Settings && wins::foreground() != h;
         if returning { self.keep_open(h); }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
-            if touch && self.screens[n].surface(slot).is_some_and(|s| s.what == What::Start && s.page.out.body.is_some_and(|(r, _)| r.contains(x - s.rect.x, y - s.rect.y))) {
+            if touch && self.screens[n].surface(slot).is_some_and(|s| s.what == What::Start && s.page.out.body.map(|v| v.0).or(search.map(|v| v.0)).is_some_and(|r| r.contains(x - s.rect.x, y - s.rect.y))) {
                 win::capture(Some(h));
                 self.grab = Grab::StartPan(h, slot, y);
                 return;
@@ -457,14 +461,14 @@ impl App {
                     win::capture(None);
                     return;
                 }
-                self.later(Tick::StartGesture, 450);
-                let mut p = StartPress::new(h, slot, crate::organize::Item::App(id.clone()), true, touch, x, y);
+                self.later(Tick::StartGesture, start::hold_delay(time, win::input_time()));
+                let mut p = StartPress::new(h, slot, crate::organize::Item::App(id.clone()), true, touch, x, y, time);
                 p.result = Some(*i);
                 Grab::Start(p)
             }
             (Act::Organize(Command::Tile(item, all)), Button::Left) => {
-                self.later(Tick::StartGesture, 450);
-                Grab::Start(StartPress::new(h, slot, item.clone(), *all, touch, x, y))
+                self.later(Tick::StartGesture, start::hold_delay(time, win::input_time()));
+                Grab::Start(StartPress::new(h, slot, item.clone(), *all, touch, x, y, time))
             }
             (Act::MoveSettings, Button::Left) => {
                 let origin = self.screens[n].surface(Slot::Settings).unwrap().rect;
@@ -485,7 +489,7 @@ impl App {
                     self.squeeze(n, slot, true);
                 }
                 self.feel(n, slot, place, Some((x, y)));
-                Grab::Press { win: h, slot, place, label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take, pan: touch && matches!(place, Place::Body(_)) }
+                Grab::Press { win: h, slot, place, label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take, pan: touch && (matches!(place, Place::Body(_)) || search.is_some()) }
             }
         };
     }
@@ -513,14 +517,14 @@ impl App {
         }
     }
 
-    fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
+    fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32, time: u32) {
         let Some(n) = self.index(h) else { return };
         if matches!(self.grab, Grab::Settings(..)) && button != Button::Left {
             win::capture(None);
             return self.let_go();
         }
         if matches!(self.grab, Grab::Window) {
-            self.moved(h, sx, sy);
+            self.moved(h, sx, sy, time);
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let monitor = self.screens[n].m.id;
@@ -530,7 +534,7 @@ impl App {
             Grab::Start(p) => {
                 self.clear_start_gesture();
                 if button == Button::Left && h == p.win {
-                    self.start_release(n, p, x, y);
+                    self.start_release(n, p, x, y, time);
                 }
                 return;
             }
@@ -553,9 +557,17 @@ impl App {
                 }
                 return;
             }
-            Grab::Press { win, slot, place, label, button: b, .. } if win == h && b == button => {
+            Grab::StartPan(win, slot, prev) if win == h && button == Button::Left => {
+                self.pan_start(n, slot, prev - y);
+                return;
+            }
+            Grab::Press { win, slot, place, label, button: b, pan, x: px, y: py, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
+                if pan && (x - px).hypot(y - py) > 8. {
+                    self.pan_start(n, slot, py - y);
+                    return;
+                }
                 let hit = self.screens[n].window_hit(h, &self.st, x, y);
                 let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
                 // The page may have changed in the meantime; then this is a different button.
@@ -752,7 +764,7 @@ impl App {
     }
 
     fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
-        if matches!(self.grab, Grab::Start(_) | Grab::StartPan(..)) {
+        if matches!(self.grab, Grab::Start(_) | Grab::StartPan(..) | Grab::Press { pan: true, .. }) {
             win::capture(None);
             self.let_go();
         }
@@ -760,6 +772,18 @@ impl App {
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, _)) = self.screens[n].window_hit(h, &self.st, x, y) else { return };
         if let Some(surface) = self.screens[n].surface(slot) {
+            if let Some((_, capacity)) = surface.page.out.search_rows {
+                if matches!(self.grab, Grab::Press { .. }) {
+                    win::capture(None);
+                    self.let_go();
+                }
+                let remainder = &mut self.st.start.search_wheel;
+                *remainder = remainder.saturating_sub(delta);
+                let steps = *remainder / 120;
+                *remainder %= 120;
+                self.scroll_search(capacity, steps as isize);
+                return;
+            }
             if let (Some((lx, ly)), Some((area, first, last))) = (surface.local(x, y), surface.page.out.agenda) {
                 if area.contains(lx, ly) {
                     let next = agenda_step(first, last, &mut self.agenda_wheel, delta);
@@ -950,6 +974,8 @@ impl App {
             Field::FolderName => self.st.start.error = "",
             Field::Search => {
                 self.start_generation = self.start_generation.wrapping_add(1);
+                self.st.start.search_first = 0;
+                self.st.start.search_wheel = 0;
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
@@ -996,7 +1022,7 @@ impl App {
             }
             return;
         }
-        if matches!(self.grab, Grab::Start(_) | Grab::StartPan(..)) {
+        if matches!(self.grab, Grab::Start(_) | Grab::StartPan(..) | Grab::Press { pan: true, .. }) {
             if k == VK_ESCAPE {
                 win::capture(None);
                 self.let_go();
