@@ -21,8 +21,8 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
-// Only a pointer-opened process page inherits a gesture. Use queued event
-// times so a slow Windows inspection cannot turn a double tap into a command.
+// Protect both sides of process navigation. Back can put Close directly
+// under the pointer. Use queued event times even if inspection was slow.
 #[derive(Clone, Copy)]
 pub struct ProcessClick {
     generation: u64,
@@ -31,7 +31,18 @@ pub struct ProcessClick {
     y: i32,
 }
 
+fn process_page(page: Option<&What>) -> bool {
+    matches!(page, Some(What::Menu(Menu::Process(..) | Menu::ProcessUnavailable(..))))
+}
+
 impl ProcessClick {
+    fn transition(self, from_process: bool, generation: u64, destination: Option<&What>) -> Option<Self> {
+        // A failed Retry can replace the page with an identical error.
+        // Compare generations rather than labels or menu values.
+        (self.generation != generation && matches!(destination, Some(What::Menu(_)))
+            && (from_process || process_page(destination))).then_some(Self { generation, ..self })
+    }
+
     fn continues(self, generation: u64, time: u32, x: i32, y: i32, click: Click, limits: (u32, u32, u32)) -> bool {
         if self.generation != generation { return false; }
         if click == Click::Double { return true; }
@@ -603,11 +614,11 @@ impl App {
                 let at = At { monitor, slot, from, x, y };
                 match button {
                     Button::Left => {
-                        let entering = matches!(spot.act, Act::Tree(Menu::Process(..)));
+                        let origin = ProcessClick { generation: self.menu_generation, time, x: sx, y: sy };
+                        let from_process = process_page(self.shown.menu.as_ref().map(|p| &p.what));
                         self.act(spot.act, at);
-                        if entering && matches!(self.shown.menu.as_ref().map(|p| &p.what), Some(What::Menu(Menu::Process(..)))) {
-                            self.process_click = Some(ProcessClick { generation: self.menu_generation, time, x: sx, y: sy });
-                        }
+                        self.process_click = origin.transition(from_process, self.menu_generation,
+                            self.shown.menu.as_ref().map(|p| &p.what));
                     }
                     Button::Right => {
                         // The menu is about this one, so the card next to the results should be too.
@@ -1902,6 +1913,42 @@ mod tests {
                 assert_eq!(menu_key(VK_DOWN, false, focused, true), MenuKey::Step(1));
             }
             assert_eq!(menu_key(key, false, true, false), MenuKey::Activate);
+        }
+    }
+
+    #[test]
+    fn process_navigation_protects_parent_close_and_recovery_rows() {
+        use smooth_platform::wins::ScopeError;
+        let root = Menu::App("Demo".into());
+        let release = ProcessClick { generation: 4, time: 100, x: 250, y: 700 };
+        let limits = (500, 4, 4);
+        for parent in [root.clone(), Menu::AppActions(Box::new(root.clone()))] {
+            let request = Menu::Process("Demo".into(), Box::new(parent.clone()), vec![(1, 42, 1)]);
+            let verified = What::Menu(request.clone());
+            let failed = What::Menu(Menu::ProcessUnavailable(Box::new(request.clone()), ScopeError::Desktop));
+            let changed = What::Menu(Menu::ProcessUnavailable(Box::new(request), ScopeError::Changed));
+            let parent = What::Menu(parent);
+            for (from, to) in [
+                (&parent, &verified), (&parent, &failed), (&parent, &changed),
+                (&failed, &verified), (&failed, &failed), (&failed, &changed),
+                (&changed, &verified), (&changed, &failed), (&changed, &changed),
+                (&failed, &parent), (&changed, &parent), (&verified, &parent),
+            ] {
+                let source = process_page(Some(from));
+                let guard = release.transition(source, 5, Some(to)).unwrap();
+                for click in [Click::Double, Click::Mouse, Click::Contact] {
+                    assert!(guard.continues(5, 180, 250, 700, click, limits));
+                    assert!(!guard.continues(6, 180, 250, 700, click, limits));
+                }
+                assert!(guard.continues(5, 180, 258, 707, Click::Contact, limits));
+                for click in [Click::Mouse, Click::Contact] {
+                    assert!(!guard.continues(5, 180, 250, 666, click, limits));
+                    assert!(!guard.continues(5, 601, 250, 700, click, limits));
+                }
+                assert!(release.transition(source, 4, Some(to)).is_none());
+                assert!(release.transition(source, 5, None).is_none());
+            }
+            assert!(release.transition(process_page(Some(&parent)), 5, Some(&parent)).is_none());
         }
     }
 
