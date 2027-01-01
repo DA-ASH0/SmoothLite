@@ -4,6 +4,14 @@ A Windows 11 taskbar built on [Smooth 0.6.0](https://github.com/fursonek/smooth)
 
 > **Save your work first.** Manage process → End acts immediately and can lose unsaved work on other displays and virtual desktops.
 
+## 0.6.13 · Background apps, connection status and process checks
+
+Select the small arrow above the last visible app to open **Background apps** directly. On a top taskbar, the arrow sits below the app. It hides while Start is joined to the dock. You can still open Background apps through Quick controls.
+
+The network icon follows the internet connection Windows selects. In Quick controls, **Internet** marks the preferred link and **Connected** can indicate a second link. Hover over the status area for connection details and volume.
+
+**Manage process** now recognizes specific hidden Windows service windows that can lack a virtual desktop entry in apps such as Chrome and ChatGPT. SmoothLite still checks ownership and blocks actions when it cannot verify the target.
+
 ## 0.6.12 · Manage process, Start and calendar
 
 If **Manage process** cannot verify the app, the menu stays open. Choose **Retry** to check again. If the windows changed, choose **Back** and reopen **Manage process** to review the new group. SmoothLite checks recognized hidden message windows separately and guards against repeated clicks, taps and held keys. A fresh **End** command still acts immediately.
@@ -63,9 +71,9 @@ In **Settings → Features → Notifications**, turn on **SmoothLite banners** t
 
 SmoothLite banners are off by default. Live permission and delivery are unverified. Keep Windows notifications and Notification Center enabled. Test a noncritical app first. To avoid duplicates, turn off only that app’s Windows banners and sound after confirming delivery. Leave important calls and alarms on Windows. Use **Mute in SmoothLite** for those senders when listed. If access fails, SmoothLite closes or you turn off banners, restore Windows banners and sound manually. See [delivery limits and privacy](docs/DESIGN.md#desktop-notifications-in-069).
 
-## Update from 0.6.3 through 0.6.11
+## Update from 0.6.3 through 0.6.12
 
-In versions 0.6.5 through 0.6.11 open **Settings → System → About and updates**. In earlier versions open **Settings → About**. Choose **Check for updates**, then **Update and restart** when ready. The update backs up the config and checks the downloaded program against the release metadata. This Windows x64 build is unsigned.
+In versions 0.6.5 through 0.6.12 open **Settings → System → About and updates**. In earlier versions open **Settings → About**. Choose **Check for updates**, then **Update and restart** when ready. The update backs up the config and checks the downloaded program against the release metadata. This Windows x64 build is unsigned.
 
 ## Install
 

@@ -1,6 +1,6 @@
 # How SmoothLite works
 
-## Network status
+## Network status in 0.6.13
 
 The status pill follows the internet profile Windows selects. A WLAN profile identifies Wi-Fi. For Ethernet, match the profile adapter to a connected physical interface. Keep unmatched internet profiles such as tunnels on the globe. A barred globe means no internet, and the tooltip distinguishes a local connection from being disconnected. An information symbol means Windows status is unavailable. A question mark beneath a wireless arc means signal strength is unavailable.
 
@@ -24,7 +24,7 @@ Timed events that cross into another year use day, month and year at both ends o
 
 If process verification fails, the dock keeps the menu open and announces the reason. Retry rechecks the original group. If membership changed, Back comes first and receives focus so the user can refresh the selection. Other errors focus Retry. Back, Escape and Left return to the invoking app menu or App actions. Reopen Manage process to select a changed group. A successful check leaves Restart and End unselected and retains the immediate commands and affected counts. Menu activation ignores held Enter and Space repeats. A second click or tap from the same gesture is consumed across process menu transitions, including failed checks, repeated Retry and Back to either parent. Windows message times and the destination menu generation keep Back from also triggering Close or Close all windows. A fresh choice acts immediately.
 
-Visible, cloaked and ordinary titled windows require a verified virtual desktop. Alongside the existing hidden message sinks, the dock recognizes hidden, uncloaked, zero-area IME, MSCTFIME UI and OLE DDE service popups only for the exact styles and owner patterns in `wins/scope.rs` when Windows reports no desktop entry. A null desktop ID alone, denied access or unavailable desktop manager cannot qualify them. An input helper without an app ID must resolve through inspected owners on the same thread and process. Reject conflicts, cycles and missing links. Compare the raw identity and owner links again before dispatch. Helpers stay outside the counts and normal close requests. The tray retains its separate confirmation and desktop requirements.
+Visible, cloaked and ordinary titled windows require a verified virtual desktop. Alongside the existing hidden message sinks, the dock recognizes hidden, uncloaked, zero-area IME, MSCTFIME UI and OLE DDE service popups only for the exact styles and owner patterns in `wins/scope.rs` when Windows reports no desktop entry. A null desktop ID alone, denied access or unavailable desktop manager cannot qualify them. An input helper without an app ID must resolve through inspected owners on the same thread and process. Reject conflicts, cycles and missing links. Compare the effective identity and owner links again before dispatch. A missing window ID falls back to the process app ID when available. Helpers stay outside the counts and normal close requests. The tray retains its separate confirmation and desktop requirements.
 
 Synthetic samples `menu-retry` and `menu-changed` check detached focus, order and hit targets. Compare with `menu-process`, `menu-end` and short `menu-actions-edit`. Live app compatibility, screen reader announcements and popup transitions still need owner review.
 
