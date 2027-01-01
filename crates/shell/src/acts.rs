@@ -533,9 +533,11 @@ impl App {
                 self.dirty |= topic::SOUND;
             }
             Act::Tray(i) => {
-                let again = self.tray_click.take().is_some_and(|(k, t)| k == i && t.elapsed() < tray::double_click_time());
+                let Some(icon) = self.st.tray.get(i).filter(|icon| icon.available()) else { return };
+                let key = crate::ui::TrayKey::from(icon);
+                let again = self.tray_click.take().is_some_and(|(k, t)| k == key && t.elapsed() < tray::double_click_time());
                 if !again {
-                    self.tray_click = Some((i, Instant::now()));
+                    self.tray_click = Some((key, Instant::now()));
                     self.later(Tick::TrayClick, tray::double_click_time().as_millis() as u64);
                 }
                 self.tray_icon(i, at, if again { tray::Click::Double } else { tray::Click::Left });
@@ -623,8 +625,9 @@ impl App {
             }
             Act::RefreshTray => {
                 self.dirty |= topic::TRAY;
-                tray::refresh();
-                self.say("Tray icons", "Asked apps to register their icons again");
+                let message = if tray::refresh() { "Asked apps to register their icons again" }
+                    else { "Refresh unavailable. Try again in a few seconds." };
+                self.say("Tray icons", message);
             }
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
@@ -768,6 +771,7 @@ impl App {
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
         // Keyboard users can have their pointer on an entirely different monitor.
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
+            if !t.available() || tray::owner_pid(&t) == 0 { return; }
             let point = |x: f32, y: f32| (screen.m.x + (x * screen.scale).round() as i32, screen.m.y + (y * screen.scale).round() as i32);
             let (x, y) = point(at.x, at.y);
             let ((left, top), (right, bottom)) = (point(at.from.x, at.from.y), point(at.from.right(), at.from.bottom()));

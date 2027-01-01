@@ -127,6 +127,16 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        if name == "tray-direct" && has("empty-tray") { st.tray.clear(); }
+        if name == "tray-direct" && has("many-icons") && !st.tray.is_empty() {
+            for i in st.tray.len()..47 {
+                let mut icon = st.tray[0].clone();
+                icon.hwnd = -(i as isize) - 1;
+                let p = icon.image.as_ref().unwrap();
+                st.icons.borrow_mut().insert(format!("tray:{i}"), Some(Bitmap::new(p.w, p.h, p.bgra.clone())));
+                st.tray.push(icon);
+            }
+        }
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
@@ -259,8 +269,12 @@ pub fn run(args: &[String]) -> Result<()> {
                 let mut panel = Surface::new(&cx, &style, (ctx.w * scale, h * scale), what, r, (0.5, 0.5))?;
                 let page = &mut panel.page;
                 let order = page.order();
-                assert_eq!(order.len(), 24);
-                for (i, p) in order.into_iter().enumerate() {
+                assert_eq!(order.len(), st.tray.len() + 1);
+                let refresh = order[0];
+                assert!(matches!(page.spot(refresh).unwrap().act, Act::RefreshTray));
+                page.focus(&cx, what, Some(refresh))?;
+                assert!(page.focus_frame(refresh).is_some());
+                for (i, p) in order.into_iter().skip(1).enumerate() {
                     let spot = page.spot(p).unwrap();
                     assert!(matches!((&spot.act, &spot.alt), (Act::Tray(a), Act::TrayMenu(b)) if *a == i && *b == i));
                     let frame = px(spot.r, scale);
@@ -268,7 +282,10 @@ pub fn run(args: &[String]) -> Result<()> {
                     assert_eq!(page.focus_frame(p), Some(frame));
                     assert!(page.in_view(page.place(p).unwrap()));
                 }
-                assert_eq!(page.scroll_offset() > 0., h == 240.);
+                assert_eq!(page.scroll_offset() > 0., h == 240. && !st.tray.is_empty());
+                page.focus(&cx, what, Some(refresh))?;
+                let button = page.place(refresh).unwrap();
+                assert_eq!(page.hit(button.cx(), button.cy()), Some(refresh));
             }
         }
         if name == "start-dock" && has("verify-dock") {

@@ -302,6 +302,15 @@ impl List<'_, '_, '_> {
             self.ui.para(s, rect(r.x + 4.0, r.y + 4.0, w, h), 12.5, self.ui.c.dim);
         }
     }
+    fn tray_status(&mut self, text: &str) {
+        let before = self.a;
+        self.note(text);
+        if !self.dry {
+            let spot = self.ui.spot(rect(before.x, before.y, before.w, self.a.y - before.y), text, 0., Act::None);
+            spot.role = Role::Text;
+            spot.glow = None;
+        }
+    }
 }
 
 macro_rules! picks {
@@ -515,8 +524,16 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Tray => {
             l.section("Background apps");
-            l.note("Open Quick controls to see all available app icons. Right-click an icon for its app menu.");
+            l.note("Use the arrow by the last app or open Quick controls. Only apps that register a tray icon can appear.");
             l.button("Refresh icons", "Ask apps to register their icons again", "Refresh", Act::RefreshTray);
+            let shown = st.tray.iter().filter(|i| i.available()).count();
+            let hidden = st.tray.iter().filter(|i| i.hidden && !i.of_windows()).count();
+            let system = st.tray.iter().filter(|i| i.of_windows()).count();
+            let generic = st.tray.iter().filter(|i| i.available() && i.image.is_none()).count();
+            let missing = st.tray.len() - shown - system - hidden;
+            l.section("Icon status");
+            l.tray_status(&format!("{} registered · {shown} shown ({generic} generic) · {hidden} hidden by apps · {system} system · {missing} unavailable", st.tray.len()));
+            l.tray_status(&format!("This session · {} stale entries removed · {} incomplete updates rejected", st.tray_counts.stale, st.tray_counts.partial));
         }
         Page::Desktop => {
             l.section("Display");

@@ -109,11 +109,19 @@ pub struct TrayKey {
     hwnd: isize,
     uid: u32,
     pin_key: String,
+    registration: (u32, u32, u128),
 }
 
 impl From<&smooth_platform::tray::Icon> for TrayKey {
     fn from(icon: &smooth_platform::tray::Icon) -> Self {
-        Self { hwnd: icon.hwnd, uid: icon.uid, pin_key: icon.pin_key.clone() }
+        Self { hwnd: icon.hwnd, uid: icon.uid, pin_key: icon.pin_key.clone(), registration: icon.registration() }
+    }
+}
+
+impl Spot {
+    pub fn current_tray(&self, icons: &[smooth_platform::tray::Icon]) -> bool {
+        let Act::Tray(i) = self.act else { return true };
+        icons.get(i).is_some_and(|icon| icon.available() && self.tray_key.as_deref() == Some(&TrayKey::from(icon)))
     }
 }
 

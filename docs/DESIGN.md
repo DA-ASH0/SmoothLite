@@ -467,7 +467,9 @@ The live picture is moved, not registered again, or it would blink with every st
 
 ## Notification-area icons
 
-Quick lists usable third-party registrations. Multiple icons may have the same owner. Ignore icons hidden by the app and registrations without an image. Refresh asks owners to register again. A missing match can also mean a missed registration. Avoid persistent process inventories or logging icon text.
+Quick controls and the direct flyout share live third-party registrations. Keep GUID and numeric identities distinct, including multiple icons from one owner. A hidden or Windows system icon stays excluded. A generic glyph replaces missing artwork only for a live registered owner with an app-range callback. Recheck the window owner before sending actions. Never infer an actionable icon from Windows history or a running executable.
+
+The flyout and Settings offer Refresh with a four-second cooldown. Reuse the tray listener timer for one settled retry after startup or Explorer replacement, with at least a minute between automatic retries. Preserve targeted recovery for known missing owners. No healthy idle broadcasts. Settings reports current counts and session totals for dropped owners and rejected modifications. An app that ignores re-registration can remain absent. Keep these diagnostics in memory without logging icon text.
 
 Programs send their icons to the window of class `Shell_TrayWnd`. Smooth has one of the same name in front of Explorer's, reads each request, and
 passes it on unchanged, so Explorer stays up to date and takes over without a gap when Smooth ends. The layout of those requests is

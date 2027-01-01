@@ -574,6 +574,7 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
+    pub tray_counts: os::tray::Diagnostics,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -683,6 +684,7 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
+            tray_counts: Default::default(),
             weather: None,
             towns: vec![],
             events: vec![],

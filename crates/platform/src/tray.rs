@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -25,13 +26,24 @@ pub struct Icon {
     pub tip: String,
     pub image: Option<std::sync::Arc<Pixels>>,
     pub hidden: bool,
+    pid: u32,
     callback: u32,
     version: u32,
 }
 
 impl Icon {
     pub fn available(&self) -> bool {
-        !self.hidden && !self.of_windows() && self.image.is_some()
+        !self.hidden && !self.of_windows() && (self.image.is_some() || self.fallback())
+    }
+
+    // A real callback registration may have no image, or HICON conversion may
+    // fail. Never manufacture a target from the Windows icon cache or a PID.
+    fn fallback(&self) -> bool {
+        self.hwnd != 0 && self.pid != 0 && (WM_USER..=0xffff).contains(&self.callback)
+    }
+
+    pub fn registration(&self) -> (u32, u32, u128) {
+        (self.pid, self.callback, self.guid)
     }
 
     /// Volume, network, battery and notifications, which Windows itself puts there.
@@ -43,7 +55,7 @@ impl Icon {
         if guid != 0 {
             self.guid == guid
         } else {
-            self.hwnd == hwnd && self.uid == uid
+            self.guid == 0 && self.hwnd == hwnd && self.uid == uid
         }
     }
 }
@@ -62,9 +74,16 @@ fn pin_key(r: &Request, by_guid: bool) -> String {
     format!("class:{}:{}", String::from_utf16_lossy(&name[..len as usize]), r.uid)
 }
 
+/// Counts only, cumulative for this listener lifetime.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Diagnostics {
+    pub stale: u32,
+    pub partial: u32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    Icons(Vec<Icon>),
+    Icons(Vec<Icon>, Diagnostics),
     /// An old-style balloon: icon owner, title, text.
     Balloon {
         hwnd: isize,
@@ -148,7 +167,7 @@ const DELETE: u32 = 2;
 const SETVERSION: u32 = 4;
 
 /// Apply a request. Returns whether the list changed, or `None` if there was no such icon.
-fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, removed: impl FnOnce(Icon)) -> Option<bool> {
+fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, removed: impl FnOnce(Icon), owner: impl Fn(isize) -> u32) -> Option<bool> {
     let by_guid = r.flags & NIF_GUID.0 != 0 && r.guid != 0;
     let guid = if by_guid { r.guid } else { 0 };
     let at = list.iter().position(|i| i.matches(guid, r.hwnd, r.uid));
@@ -158,8 +177,9 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             true
         }),
         SETVERSION => at.map(|i| {
+            let changed = list[i].version != r.version;
             list[i].version = r.version;
-            false
+            changed
         }),
         ADD | MODIFY => {
             // An app may have registered with Explorer before this listener existed.
@@ -169,12 +189,20 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             if r.what == MODIFY && at.is_none() && (r.hwnd == 0 || r.flags & required != required || r.callback == 0 || r.hicon == 0) {
                 return None;
             }
-            let i = at.unwrap_or_else(|| {
-                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid, pin_key: pin_key(r, by_guid), ..Default::default() });
-                list.len() - 1
-            });
+            let window = if r.hwnd != 0 { r.hwnd } else { list.get(at?)?.hwnd };
+            let pid = owner(window);
+            if pid == 0 { return None; }
+            // A recycled handle must never inherit an old callback or artwork.
+            let fresh = || Icon { hwnd: window, uid: r.uid, guid, pid, pin_key: pin_key(r, by_guid), ..Default::default() };
+            let i = at.unwrap_or_else(|| { list.push(fresh()); list.len() - 1 });
             let before = list[i].clone();
             let o = &mut list[i];
+            if o.pid != pid || o.hwnd != window {
+                if r.what != ADD && (r.flags & required != required || r.callback == 0 || r.hicon == 0) {
+                    return None;
+                }
+                *o = fresh();
+            }
             // A program that names its icon by GUID may leave its window out of later requests.
             // Keep the one we know, or the icon is taken for dead and removed.
             if r.hwnd != 0 {
@@ -257,10 +285,37 @@ impl Restart {
     }
 }
 
+/// Reuse the two-second host timer. One settled retry after startup or
+/// Explorer replacement, never a periodic registration broadcast.
+#[derive(Default)]
+struct Recovery {
+    pending: Option<Instant>,
+    last: Option<Instant>,
+}
+
+impl Recovery {
+    fn schedule(&mut self, now: Instant) {
+        self.pending = Some(now + Duration::from_secs(4));
+    }
+
+    fn ready(&mut self, now: Instant, front: bool) -> bool {
+        if !front || self.pending.is_none_or(|due| now < due)
+            || self.last.is_some_and(|last| now.duration_since(last) < Duration::from_secs(60)) {
+            return false;
+        }
+        self.pending = None;
+        self.last = Some(now);
+        true
+    }
+}
+
 struct Host {
     icons: Vec<Icon>,
     post: Post<Event>,
     restart: Restart,
+    diagnostics: Diagnostics,
+    pending_counts: bool,
+    recovery: Recovery,
 }
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
@@ -427,14 +482,20 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let mut events = vec![];
                 HOST.with_borrow_mut(|host| {
                     let Some(host) = host else { return };
-                    match apply(&mut host.icons, &r, |i| image::from_hicon(HICON(i as _)), |i| host.restart.remember(&i, window_pid)) {
+                    match apply(&mut host.icons, &r, |i| image::from_hicon(HICON(i as _)), |i| host.restart.remember(&i, window_pid), window_pid) {
                         Some(changed) => {
                             ok = LRESULT(1);
                             if changed {
-                                events.push((host.post.clone(), Event::Icons(host.icons.clone())));
+                                events.push((host.post.clone(), Event::Icons(host.icons.clone(), host.diagnostics)));
                             }
                         }
-                        None => ok = LRESULT(0),
+                        None => {
+                            if r.what == MODIFY {
+                                host.diagnostics.partial = host.diagnostics.partial.saturating_add(1);
+                                host.pending_counts = true;
+                            }
+                            ok = LRESULT(0);
+                        }
                     }
                     if r.what <= MODIFY && r.flags & NIF_INFO.0 != 0 && !r.info.is_empty() {
                         events.push((host.post.clone(), Event::Balloon { hwnd: r.hwnd, title: r.title.clone(), body: r.info.clone() }));
@@ -454,16 +515,26 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
                 }
                 let mut ask = vec![];
+                let mut recover = false;
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
                     let n = host.icons.len();
-                    host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
+                    host.icons.retain(|i| owner_pid(i) != 0);
+                    host.diagnostics.stale = host.diagnostics.stale.saturating_add((n - host.icons.len()) as u32);
+                    let now = Instant::now();
+                    if bar != host.restart.bar {
+                        host.recovery.schedule(now);
+                    }
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
-                    (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
+                    recover = host.recovery.ready(now, first == Some(h) && bar != 0);
+                    (std::mem::take(&mut host.pending_counts) || n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone(), host.diagnostics))
                 });
-                if let Some((p, i)) = dead {
-                    p(Event::Icons(i));
+                if let Some((p, i, counts)) = dead {
+                    p(Event::Icons(i, counts));
                 }
+                // A known missing owner may use a message-only window, which
+                // cannot receive a broadcast. Retain the targeted recovery.
+                if recover && ask.is_empty() { refresh(); }
                 for owner in ask {
                     let _ = PostMessageW(Some(hwnd(owner)), RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
                 }
@@ -506,15 +577,19 @@ pub fn icloud_pids() -> Option<Vec<u32>> {
     }
 }
 /// Ask notification owners to re-register without restarting Explorer.
-pub fn refresh() {
-    if WINDOW.load(Relaxed) != 0 {
-        crate::util::thread("tray-refresh", move || unsafe {
-            let msg = RegisterWindowMessageW(w!("TaskbarCreated"));
-            if msg != 0 {
-                let _ = SendNotifyMessageW(HWND_BROADCAST, msg, WPARAM(0), LPARAM(0));
-            }
-        });
-    }
+pub fn refresh() -> bool {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let host = WINDOW.load(Relaxed);
+    let mut last = LAST.lock().unwrap();
+    if host == 0 || last.is_some_and(|t| t.elapsed() < Duration::from_secs(4)) { return false; }
+    *last = Some(Instant::now());
+    crate::util::thread("tray-refresh", move || unsafe {
+        let msg = RegisterWindowMessageW(w!("TaskbarCreated"));
+        if msg != 0 && WINDOW.load(Relaxed) == host {
+            let _ = SendNotifyMessageW(HWND_BROADCAST, msg, WPARAM(0), LPARAM(0));
+        }
+    });
+    true
 }
 /// Start collecting icons. Programs are asked to send theirs again.
 pub fn start(post: Post<Event>) {
@@ -525,7 +600,7 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], post, restart: Restart::default() }));
+        HOST.set(Some(Host { icons: vec![], post, restart: Restart::default(), diagnostics: Diagnostics::default(), pending_counts: false, recovery: Recovery::default() }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -535,6 +610,7 @@ pub fn start(post: Post<Event>) {
         HOST.with_borrow_mut(|host| {
             if let Some(host) = host {
                 host.restart.bar = bar;
+                host.recovery.schedule(Instant::now());
             }
         });
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -576,12 +652,11 @@ pub enum Click {
 /// Tell the icon's owner it was clicked at a point on screen. `place`: where the icon itself is.
 pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) {
     unsafe {
-        if i.callback == 0 || !IsWindow(Some(hwnd(i.hwnd))).as_bool() {
+        let pid = owner_pid(i);
+        if i.callback == 0 || pid == 0 {
             return;
         }
         *CLICKED.lock().unwrap() = Some(Clicked { hwnd: i.hwnd, uid: i.uid, guid: i.guid, place });
-        let mut pid = 0;
-        GetWindowThreadProcessId(hwnd(i.hwnd), Some(&mut pid));
         let _ = AllowSetForegroundWindow(pid);
         let modern = i.version >= 4;
         let send = |msg: u32| {
@@ -619,7 +694,7 @@ fn window_pid(w: isize) -> u32 {
     crate::wins::pid(hwnd(w))
 }
 pub fn owner_pid(i: &Icon) -> u32 {
-    window_pid(i.hwnd)
+    if i.pid != 0 && window_pid(i.hwnd) == i.pid { i.pid } else { 0 }
 }
 pub fn double_click_time() -> std::time::Duration {
     std::time::Duration::from_millis(unsafe { GetDoubleClickTime() } as u64)
@@ -643,19 +718,98 @@ mod tests {
         b
     }
     #[test]
+    fn recovery_waits_for_a_settled_host_and_cannot_loop() {
+        let mut recovery = Recovery::default();
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        recovery.schedule(start);
+        assert!(!recovery.ready(at(3), true));
+        assert!(!recovery.ready(at(4), false));
+        assert!(recovery.ready(at(5), true));
+        assert!(!recovery.ready(at(6), true));
+        recovery.schedule(at(10));
+        recovery.schedule(at(12));
+        assert!(!recovery.ready(at(64), true));
+        assert!(recovery.ready(at(65), true));
+        assert!(!recovery.ready(at(600), true));
+    }
+
+    #[test]
+    fn missing_image_requires_a_live_callback_and_respects_visibility() {
+        let mut icons = vec![];
+        let mut r = parse(&wire(ADD, 1, NIF_MESSAGE.0 | NIF_ICON.0, "")).unwrap();
+        r.hicon = 42;
+        let go = |l: &mut Vec<Icon>, r: &Request, pid| apply(l, r, |_| None, drop, |_| pid);
+        assert_eq!(go(&mut icons, &r, 0), None);
+        assert!(icons.is_empty());
+        assert_eq!(go(&mut icons, &r, 12), Some(true));
+        assert!(icons[0].available());
+        r.what = MODIFY;
+        r.flags = NIF_STATE.0;
+        r.state = NIS_HIDDEN.0;
+        r.mask = r.state;
+        go(&mut icons, &r, 12);
+        assert!(!icons[0].available());
+        r.state = 0;
+        go(&mut icons, &r, 12);
+        assert!(icons[0].available());
+        assert_eq!(go(&mut icons, &r, 13), None, "partial update for recycled owner");
+        r.what = ADD;
+        go(&mut icons, &r, 13);
+        assert!(!icons[0].available(), "new owner did not supply a callback");
+        r.flags = NIF_MESSAGE.0;
+        r.callback = WM_CLOSE;
+        go(&mut icons, &r, 13);
+        assert!(!icons[0].available());
+    }
+
+    #[test]
+    fn independent_guids_and_numeric_icons_can_share_an_owner_and_id() {
+        let mut icons = vec![];
+        let mut r = parse(&wire(ADD, 0, NIF_MESSAGE.0 | NIF_GUID.0, "")).unwrap();
+        for id in [5, 6, 6, 0, 0, 0x7820_AE73] {
+            r.guid = id;
+            apply(&mut icons, &r, |_| None, drop, |_| 1);
+        }
+        assert_eq!(icons.len(), 4);
+        assert_eq!(icons.iter().filter(|i| i.available()).count(), 3);
+        r.what = DELETE;
+        r.guid = 0;
+        apply(&mut icons, &r, |_| None, drop, |_| 1);
+        assert!(icons.iter().all(|i| i.guid != 0));
+    }
+
+    #[test]
+    fn late_callback_and_version_reach_the_snapshot_without_an_image() {
+        let mut icons = vec![];
+        let mut r = parse(&wire(ADD, 8, 0, "")).unwrap();
+        let go = |list: &mut Vec<Icon>, r: &Request| apply(list, r, |_| None, drop, |_| 5);
+        assert_eq!(go(&mut icons, &r), Some(true));
+        assert!(!icons[0].available());
+        r.what = MODIFY;
+        r.flags = NIF_MESSAGE.0;
+        assert_eq!(go(&mut icons, &r), Some(true));
+        assert!(icons[0].available());
+        r.what = SETVERSION;
+        r.version = 4;
+        assert_eq!(go(&mut icons, &r), Some(true));
+        assert_eq!(go(&mut icons, &r), Some(false));
+    }
+
+    #[test]
     fn recovers_complete_modification_only_once() {
         let mut r = parse(&wire(MODIFY, 7, NIF_ICON.0 | NIF_MESSAGE.0, "")).unwrap();
         r.hicon = 5;
         let mut list = vec![];
-        assert_eq!(apply(&mut list, &r, |_| None, drop), Some(true));
+        assert_eq!(apply(&mut list, &r, |_| None, drop, |_| 1), Some(true));
         r.what = ADD;
-        apply(&mut list, &r, |_| None, drop);
+        apply(&mut list, &r, |_| None, drop, |_| 1);
         assert_eq!(list.len(), 1);
     }
     #[test]
     fn life_of_an_icon() {
         let mut l = vec![];
-        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None, drop);
+        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None, drop, |_| 1);
         assert_eq!(go(&mut l, wire(MODIFY, 7, 5, "x")), None, "changing an unknown icon fails");
         assert_eq!(go(&mut l, wire(ADD, 7, 5, "Zażółć")), Some(true));
         assert_eq!((l[0].tip.as_str(), l[0].hwnd, l[0].callback), ("Zażółć", -256, 1234));
@@ -676,7 +830,7 @@ mod tests {
             b
         };
         let mut l = vec![];
-        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None, drop);
+        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None, drop, |_| 1);
         assert_eq!(go(&mut l, named(ADD, 67296, NIS_HIDDEN.0)), Some(true));
         let key = l[0].pin_key.clone();
         assert_eq!(go(&mut l, named(MODIFY, 0, 0)), Some(true), "it comes out of hiding");
@@ -695,7 +849,7 @@ mod tests {
         delete.hwnd = 0;
         delete.guid = 123;
         // The old bar is gone, but we haven't had a timer tick yet.
-        assert_eq!(apply(&mut list, &delete, |_| None, |i| restart.remember(&i, owner)), Some(true));
+        assert_eq!(apply(&mut list, &delete, |_| None, |i| restart.remember(&i, owner), owner), Some(true));
         assert!(list.is_empty());
         assert_eq!(restart.removed.len(), 1);
         assert!(restart.tick(0, true, &list, owner).is_empty());

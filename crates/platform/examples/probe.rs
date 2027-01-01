@@ -134,7 +134,7 @@ fn main() {
                 }));
                 wait(3000);
                 tray::stop();
-                let last = rx.try_iter().filter_map(|e| if let tray::Event::Icons(v) = e { Some(v) } else { None }).last().unwrap_or_default();
+                let last = rx.try_iter().filter_map(|e| if let tray::Event::Icons(v, _) = e { Some(v) } else { None }).last().unwrap_or_default();
                 for i in last {
                     let exe = util::process_path(tray::owner_pid(&i)).unwrap_or_default();
                     println!("{} uid={} hidden={} of windows={} picture={}", exe.rsplit('\\').next().unwrap_or(""), i.uid, i.hidden, i.of_windows(), i.image.is_some());

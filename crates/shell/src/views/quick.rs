@@ -33,7 +33,11 @@ fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     s.tray_key = Some(Box::new(key));
     s.alt = Act::TrayMenu(i);
     s.tip = Some(tip);
-    ui.picture(&IconRef::File(format!("tray:{i}")), q.center(20., 20.));
+    if ui.st.tray[i].image.is_some() {
+        ui.picture(&IconRef::File(format!("tray:{i}")), q.center(20., 20.));
+    } else {
+        ui.p.icon(g::WINDOW, q, 18., ui.c.text);
+    }
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     st.screens.iter().find(|s| s.monitor == ctx.monitor)
@@ -260,9 +264,9 @@ pub fn draw(ui: &mut Ui, q: Quick) {
         }
         Quick::Background => {
             let card = ui.p.area().inset(8., 8.);
-            background(ui, card);
+            background(ui, card, true);
             if icon_count(ui.st) == 0 {
-                ui.text("No background apps", card.inset(12., 4.).cut_bottom(40.), 13., 400, ui.c.dim);
+                ui.text("No visible tray icons", card.inset(12., 4.).cut_bottom(40.), 13., 400, ui.c.dim);
             }
         }
         Quick::Calendar => super::home::clock_calendar(ui),
@@ -463,7 +467,7 @@ fn main(ui: &mut Ui, mut a: Rect, plan: &[Row]) {
                     level(ui, line, s.level, tr("Brightness"), Slide::Brightness(s.monitor));
                 }
             }
-            Row::Background(_) => background(ui, r),
+            Row::Background(_) => background(ui, r, false),
             Row::Microphone => {
                 if let Some(app) = ui.st.in_use.microphone.first() {
                     let label = tr("{} is listening").replace("{}", &ui.st.app_name(app));
@@ -488,11 +492,17 @@ fn grid(ui: &mut Ui, mut a: Rect) {
     }
 }
 
-fn background(ui: &mut Ui, mut a: Rect) {
+fn background(ui: &mut Ui, mut a: Rect, direct: bool) {
     let count = icon_count(ui.st);
     ui.p.fill(a, 16., ui.c.card);
     a = a.inset(6., 4.);
     let mut heading = a.cut_top(32.).inset(6., 0.);
+    if direct {
+        let button = heading.cut_right(32.);
+        ui.icon_button(button, g::REFRESH, "Refresh background apps", Act::RefreshTray)
+            .tip = Some("Ask apps to register their icons again".into());
+        heading.cut_right(6.);
+    }
     let height = count.div_ceil(TRAY_COLS) as f32 * ICON_ROW;
     if height > a.h {
         ui.right(&format!("{count} · Scroll"), heading.cut_right(90.), 12., 400, ui.c.dim);

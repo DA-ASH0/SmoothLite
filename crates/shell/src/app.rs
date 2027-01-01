@@ -235,7 +235,7 @@ pub struct App {
     said: (String, Instant),
     /// How many times in a row the screens could not be set up.
     failed: u32,
-    pub tray_click: Option<(usize, Instant)>,
+    pub tray_click: Option<(crate::ui::TrayKey, Instant)>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
@@ -504,7 +504,13 @@ impl App {
             let screen = self.screens.iter().find(|s| s.handle(slot) == h)?;
             let surface = screen.surface(slot)?;
             if !matches!(surface.what, What::Quick(Quick::Main | Quick::Background)) { return None; }
-            Some(surface.page.spot(place)?.act.clone())
+            let spot = surface.page.spot(place)?;
+            if let Some(key) = spot.tray_key.as_deref() {
+                // Refresh may move an icon or replace it with a same-named one.
+                let target = self.st.tray.iter().position(|i| i.available() && crate::ui::TrayKey::from(i) == *key);
+                return Some(target.map_or(Act::RefreshTray, Act::Tray));
+            }
+            Some(spot.act.clone())
         });
         // The compact pager must paint the focused item even after a reorder.
         if let Some(index) = quick_focus.as_ref().and_then(|a| crate::input::audio_row(&self.st, a)) {
@@ -1495,6 +1501,7 @@ impl App {
             tray::stop();
             taskbar::give_back(Duration::ZERO);
             self.st.tray.clear();
+            self.st.tray_counts = Default::default();
         }
         self.reserve();
     }
@@ -2354,7 +2361,8 @@ impl App {
 
     fn tray(&mut self, e: tray::Event) {
         match e {
-            tray::Event::Icons(v) => {
+            tray::Event::Icons(v, counts) => {
+                self.st.tray_counts = counts;
                 let mut icons = self.st.icons.borrow_mut();
                 icons.retain(|k, _| !k.starts_with("tray:"));
                 for (i, t) in v.iter().enumerate() {

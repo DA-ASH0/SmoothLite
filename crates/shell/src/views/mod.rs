@@ -114,6 +114,7 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(_) => VIEW | ICONS,
         What::Banner(..) => NOTES | VIEW,
         What::Settings(Page::Alerts) => NOTES | TIMER | VIEW | EDIT | ICONS | UPDATE,
+        What::Settings(Page::Tray) => TRAY | VIEW | EDIT | ICONS | UPDATE,
         What::Tip(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }

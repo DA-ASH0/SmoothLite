@@ -66,6 +66,7 @@ pub enum Grab {
         slot: Slot,
         place: Place,
         label: String,
+        tray_key: Option<Box<crate::ui::TrayKey>>,
         button: Button,
         x: f32,
         y: f32,
@@ -539,7 +540,7 @@ impl App {
                     self.squeeze(n, slot, true);
                 }
                 self.feel(n, slot, place, Some((x, y)));
-                Grab::Press { win: h, slot, place, label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take, pan: touch && (matches!(place, Place::Body(_)) || search.is_some()) }
+                Grab::Press { win: h, slot, place, label: spot.label.clone(), tray_key: spot.tray_key.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take, pan: touch && (matches!(place, Place::Body(_)) || search.is_some()) }
             }
         };
     }
@@ -611,7 +612,7 @@ impl App {
                 self.pan_start(n, slot, prev - y);
                 return;
             }
-            Grab::Press { win, slot, place, label, button: b, pan, x: px, y: py, .. } if win == h && b == button => {
+            Grab::Press { win, slot, place, label, tray_key, button: b, pan, x: px, y: py, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
                 if pan && (x - px).hypot(y - py) > 8. {
@@ -621,7 +622,7 @@ impl App {
                 let hit = self.screens[n].window_hit(h, &self.st, x, y);
                 let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
                 // The page may have changed in the meantime; then this is a different button.
-                if hit != Some((slot, Some(place))) || spot.label != label {
+                if hit != Some((slot, Some(place))) || spot.label != label || tray_key != spot.tray_key || !spot.current_tray(&self.st.tray) {
                     return;
                 }
                 let at = At { monitor, slot, from, x, y };
@@ -1349,6 +1350,7 @@ impl App {
         let Some(n) = self.index(w) else { return };
         let Some((s, r)) = self.screens[n].spot(slot, p).map(|(s, r)| (s.clone(), r)) else { return };
         // Shift+F10 opens the normal menu, never the Shift+right click action (End task).
+        if !s.current_tray(&self.st.tray) { return; }
         let act = if menu { s.alt } else { s.act };
         let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_)) { r.center_point() } else { (r.x, r.bottom()) };
         self.act(act, At { monitor: self.screens[n].m.id, slot, from: r, x, y });
@@ -1367,14 +1369,14 @@ impl App {
         // A list changed under its chrome: a place kept by number would be another control.
         let swapped: Vec<(isize, Slot)> = self.screens.iter_mut().flat_map(|s| s.swapped().into_iter().map(move |slot| (s.handle(slot), slot))).collect();
         let restoring_quick = quick_focus.is_some();
-        let remap = self.focus.filter(|f| quick_focus.as_ref().is_some_and(|a| a.audio_control().is_some()) || swapped.contains(&(f.0, f.1)));
+        let remap = self.focus.filter(|f| quick_focus.as_ref().is_some_and(|a| a.audio_control().is_some() || matches!(a, Act::Tray(_) | Act::RefreshTray)) || swapped.contains(&(f.0, f.1)));
         if let Some((w, slot, p)) = remap {
             let surface = self.index(w).and_then(|n| self.screens[n].surface(slot));
             if let Some(old) = quick_focus {
                 let target = surface.filter(|s| matches!(s.what, What::Quick(Quick::Main | Quick::Background))).and_then(|s| {
                     quick_target(&old, s.page.order().into_iter().filter_map(|p| {
                         let spot = s.page.spot(p)?;
-                        (!matches!(old, Act::Tray(_)) || spot.label == self.focus_name).then_some((p, &spot.act))
+                        Some((p, &spot.act))
                     }))
                 });
                 self.show_focus(target.map(|p| (w, slot, p)));
@@ -1806,6 +1808,7 @@ fn same_quick_action(old: &Act, new: &Act) -> bool {
         (Act::Url(a), Act::Url(b)) => a == b,
         (Act::Slide(a), Act::Slide(b)) => a == b,
         (Act::Tray(a), Act::Tray(b)) => a == b,
+        (Act::RefreshTray, Act::RefreshTray) => true,
         _ => old.audio_control().is_some_and(|id| Some(id) == new.audio_control()),
     }
 }
