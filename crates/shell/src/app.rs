@@ -1082,7 +1082,12 @@ impl App {
             }
             Msg::Net(n) => {
                 if st.net != n {
+                    let reset = st.net.wifi_adapter != n.wifi_adapter || n.wifi != Some(true);
                     st.net = n;
+                    if reset && st.wifi_ask.is_some() {
+                        if st.field == Some(Field::WifiPassword) { self.set_field(None); }
+                        self.forget_password();
+                    }
                     self.dirty |= topic::NET;
                 }
             }

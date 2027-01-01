@@ -760,24 +760,25 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "settings-pages" => What::Menu(Menu::SettingsPages(Page::Tray)),
         "settings-background" => What::Settings(Page::Tray),
         "quick-unplugged" | "quick-unknown" | "quick-offline" | "quick-wired" | "quick-both"
-        | "quick-local" | "quick-no-signal" | "quick-other" | "quick-both-wired"
+        | "quick-radio-unknown" | "quick-radio-off" | "quick-local" | "quick-no-signal" | "quick-other" | "quick-both-wired"
         | "status-wired" | "status-both" | "status-unknown" | "status-offline" | "status-local"
         | "status-other" | "status-no-signal" | "tip-local" | "tip-offline" | "tip-unknown" | "tip-both" => {
             use os::net::{Access, Route};
             let (_, case) = name.split_once('-').unwrap();
-            st.net.ethernet = matches!(case, "wired" | "both" | "local" | "both-wired");
+            st.net.ethernet = matches!(case, "wired" | "both" | "local" | "both-wired" | "radio-unknown" | "radio-off");
             st.net.ethernet_present = st.net.ethernet || case == "unplugged";
-            st.net.wifi = (case != "wired").then_some(true);
+            st.net.wifi_present = case != "wired";
+            st.net.wifi = (st.net.wifi_present && case != "radio-unknown").then_some(case != "radio-off");
             st.net.wireless = matches!(case, "both" | "unplugged" | "no-signal" | "both-wired");
             st.net.access = match case {
                 "offline" => Access::Offline,
                 "unknown" => Access::Unknown,
                 "local" => Access::Local,
                 "other" => Access::Internet(Route::Other),
-                "wired" | "both-wired" => Access::Internet(Route::Ethernet),
+                "wired" | "both-wired" | "radio-unknown" | "radio-off" => Access::Internet(Route::Ethernet),
                 _ => Access::Internet(Route::Wifi),
             };
-            if case != "both" && case != "unplugged" {
+            if case != "both" && case != "unplugged" && case != "both-wired" {
                 st.net.bars = None;
                 st.net.wifi_name.clear();
             }
@@ -1516,6 +1517,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         wifi_name: "Lighthouse".into(),
         bars: Some(3),
         wifi: Some(true),
+        wifi_present: true,
+        wifi_adapter: None,
         scanning: false,
         bluetooth: Some(true),
         networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],

@@ -88,7 +88,7 @@ fn controls(st: &State, ctx: Ctx) -> Vec<Row> {
         if id < 3 && !devices.contains(&id) {
             if id == 0 && st.net.ethernet_present {
                 devices.push(3);
-                if st.net.wifi.is_none() && !st.net.wireless { continue; }
+                if !st.net.wifi_present && st.net.wifi.is_none() && !st.net.wireless { continue; }
             }
             devices.push(id);
         }
@@ -322,18 +322,18 @@ fn device(ui: &mut Ui, mut r: Rect, id: usize) {
         0 => {
             let (title, sub) = if n.wireless {
                 ("Wi-Fi", link_status(n, Route::Wifi))
-            } else if n.access == Access::Unknown && !n.ethernet_present && wifi_toggle(n) == Some(true) {
+            } else if n.wifi_present && n.wifi.is_none() || n.access == Access::Unknown && !n.ethernet_present && wifi_toggle(n) == Some(true) {
                 ("Wi-Fi", "Status unknown")
             } else if n.ethernet_present || wifi_toggle(n).is_some() {
                 ("Wi-Fi", if n.wifi == Some(false) { tr("Off") } else { tr("Not connected") })
             } else { network(n) };
             let toggle = wifi_toggle(n).map(|on| (on, Act::Wifi(!on)));
             let open = if n.wifi.is_some() { more(Quick::Wifi) }
-                else if n.wireless { Act::Url("ms-settings:network-wifi".into()) }
+                else if n.wifi_present || n.wireless { Act::Url("ms-settings:network-wifi".into()) }
                 else { Act::Url("ms-settings:network".into()) };
             let glyph = if n.wireless {
                 super::bar::wifi_glyph(n.bars)
-            } else if n.access == Access::Unknown && !n.ethernet_present && n.wifi != Some(false) {
+            } else if n.wifi_present && n.wifi.is_none() || n.access == Access::Unknown && !n.ethernet_present && n.wifi != Some(false) {
                 Some(g::INFO)
             } else if title == "Wi-Fi" {
                 Some(g::WIFI[0])
@@ -547,7 +547,11 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
     ui.button(foot, None, tr("Network settings"), Kind::Normal, Act::Url("ms-settings:network-wifi".into()));
     a.cut_bottom(10.0);
     if !on {
-        ui.empty(a, g::WIFI[0], tr("Wi-Fi is off"), "");
+        if st.net.wifi.is_none() {
+            ui.empty(a, g::INFO, "Status unknown", tr("Network settings"));
+        } else {
+            ui.empty(a, g::WIFI[0], tr("Wi-Fi is off"), "");
+        }
     } else if st.net.blocked {
         ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::PLACE, tr("Windows hides the network list"), tr("Allow location access for desktop apps"));
         ui.button(rect(a.cx() - 90.0, a.bottom() - 110.0, 180.0, 34.0), None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-location".into()));

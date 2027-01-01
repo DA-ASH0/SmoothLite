@@ -10,6 +10,8 @@ The status pill follows the internet profile Windows selects. A WLAN profile ide
 
 Quick keeps separate Ethernet settings, Wi-Fi chooser and radio actions. **Internet** marks the preferred link. **Connected** on a second link describes its physical state only. The Wi-Fi name remains in the details and tooltip when available. This supersedes the older Ethernet-first summary.
 
+Match secondary Wi-Fi details to the connected physical adapter even when Ethernet is preferred. Read name and signal from a single matching active Windows profile, without requesting a scan. Keep missing signal distinct from zero bars. A failed, disabled or ambiguous Wi-Fi radio lookup does not mean Off. Show Status unknown when no link can be confirmed and offer Windows Wi-Fi settings in place of unsupported controls. Keep the network list and queued connection actions bound to the selected adapter. Drop obsolete scans and password drafts on adapter changes.
+
 Use passive Windows notifications, resume, opening Quick and entering the status control. Schedule one follow-up 1.8 seconds after the last relevant change, independently of the Wi-Fi scan deadline. Retry failed network notification registration after a minute. No idle polling on a healthy subscription and no connectivity probes.
 
 If Windows supplies no active profile and interface enumeration fails, show unknown status. While the pointer stays on the status button, resolve its tooltip from the repainted button on that monitor. This also keeps volume current without issuing another network request. Run `tip-local`, `tip-offline`, `tip-unknown` and `tip-both` with `verify-network` for detached status changes under one hover.

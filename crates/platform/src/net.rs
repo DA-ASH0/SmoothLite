@@ -53,7 +53,9 @@ pub struct Net {
     pub wifi_name: String,
     /// 0–4.
     pub bars: Option<u8>,
-    /// `None`: this computer has no such radio.
+    /// None means absent, unavailable or ambiguous. Never infer Off from an error.
+    pub wifi_present: bool,
+    pub wifi_adapter: Option<GUID>,
     pub wifi: Option<bool>,
     pub bluetooth: Option<bool>,
     pub networks: Vec<Wifi>,
@@ -74,16 +76,24 @@ pub enum Cmd {
     Scanned(Instant),
     /// List paired Bluetooth devices.
     Devices,
-    WifiPower(bool),
+    WifiPower(Option<GUID>, bool),
     BluetoothPower(bool),
-    Connect(String, Option<String>),
+    Connect(Option<GUID>, String, Option<String>),
     /// See whether joining this network has worked; so many looks are left, and whether to forget on failure.
-    Check(String, u8, bool),
-    Disconnect,
+    Check(GUID, String, u8, bool),
+    Disconnect(Option<GUID>),
 }
 
 fn radio(kind: RadioKind) -> Option<Radio> {
-    Radio::GetRadiosAsync().ok()?.join().ok()?.into_iter().find(|r| r.Kind().is_ok_and(|k| k == kind))
+    let radios = Radio::GetRadiosAsync().ok()?.join().ok()?;
+    let mut matched = None;
+    for r in radios {
+        if r.Kind().ok()? != kind { continue; }
+        if kind != RadioKind::WiFi { return Some(r); }
+        if matched.is_some() { return None; }
+        matched = Some(r);
+    }
+    matched
 }
 fn power(kind: RadioKind, on: bool) {
     let _ = Radio::RequestAccessAsync().and_then(|a| a.join());
@@ -116,7 +126,57 @@ fn links(rows: &[windows::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2], adap
     (wired, wireless, present, route)
 }
 
-fn physical_links(adapter: Option<GUID>) -> Option<(bool, bool, bool, Route)> {
+#[derive(Default, Debug, PartialEq, Clone, Copy)]
+struct Wireless {
+    present: bool,
+    target: Option<GUID>,
+}
+
+fn unique<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
+    let value = values.next()?;
+    values.next().is_none().then_some(value)
+}
+
+fn wireless(rows: &[windows::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2], preferred: Option<GUID>) -> Wireless {
+    use windows::Win32::NetworkManagement::{IpHelper::*, Ndis::*};
+    let candidates = rows.iter().filter(|r| r.InterfaceAndOperStatusFlags._bitfield & 3 == 1
+        && r.Type == IF_TYPE_IEEE80211 && r.OperStatus != IfOperStatusNotPresent && r.InterfaceGuid != GUID::zeroed());
+    let present = candidates.clone().next().is_some();
+    let connected = candidates.clone().filter(|r| r.OperStatus == IfOperStatusUp && r.MediaConnectState == MediaConnectStateConnected)
+        .map(|r| r.InterfaceGuid);
+    let target = if connected.clone().next().is_some() {
+        preferred.filter(|id| connected.clone().any(|g| g == *id)).or_else(|| unique(connected))
+    } else {
+        unique(candidates.filter(|r| r.AdminStatus == NET_IF_ADMIN_STATUS_UP).map(|r| r.InterfaceGuid))
+    };
+    Wireless { present, target }
+}
+
+#[test]
+fn wifi_target_uses_connected_hardware_and_refuses_ambiguous_fallbacks() {
+    use windows::Win32::NetworkManagement::{IpHelper::*, Ndis::*};
+    let first = GUID::from_u128(1);
+    let second = GUID::from_u128(2);
+    let mut a = MIB_IF_ROW2 { Type: IF_TYPE_IEEE80211, InterfaceGuid: first, AdminStatus: NET_IF_ADMIN_STATUS_UP,
+        OperStatus: IfOperStatusDown, MediaConnectState: MediaConnectStateDisconnected, ..Default::default() };
+    a.InterfaceAndOperStatusFlags._bitfield = 1;
+    let mut b = MIB_IF_ROW2 { InterfaceGuid: second, ..a };
+    assert_eq!(wireless(&[a, b], None), Wireless { present: true, target: None });
+    b.OperStatus = IfOperStatusNotPresent;
+    assert_eq!(wireless(&[b, a], Some(second)).target, Some(first));
+    b.OperStatus = IfOperStatusUp;
+    b.MediaConnectState = MediaConnectStateConnected;
+    assert_eq!(wireless(&[a, b], Some(first)).target, Some(second));
+    a.MediaConnectState = MediaConnectStateConnected;
+    a.OperStatus = IfOperStatusUp;
+    assert_eq!(wireless(&[a, b], None).target, None);
+    assert_eq!(wireless(&[a, b], Some(second)).target, Some(second));
+    b.InterfaceAndOperStatusFlags._bitfield = 3;
+    assert_eq!(wireless(&[b, a], Some(second)).target, Some(first));
+    assert_eq!(wireless(&[b], None), Wireless::default());
+}
+
+fn physical_links(adapter: Option<GUID>) -> Option<((bool, bool, bool, Route), Wireless)> {
     use windows::Win32::NetworkManagement::IpHelper::*;
     unsafe {
         let mut table = std::ptr::null_mut();
@@ -124,7 +184,8 @@ fn physical_links(adapter: Option<GUID>) -> Option<(bool, bool, bool, Route)> {
             return None;
         }
         // Windows allocates NumEntries contiguous rows and owns the allocation until FreeMibTable.
-        let result = links(std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize), adapter);
+        let rows = std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize);
+        let result = (links(rows, adapter), wireless(rows, adapter));
         FreeMibTable(table.cast());
         Some(result)
     }
@@ -175,6 +236,33 @@ fn profile_level(result: &Result<ConnectionProfile>) -> Option<NetworkConnectivi
     }
 }
 
+fn radio_state(value: Option<RadioState>) -> Option<bool> {
+    match value {
+        Some(RadioState::On) => Some(true),
+        Some(RadioState::Off) => Some(false),
+        _ => None,
+    }
+}
+
+#[test]
+fn radio_lookup_errors_and_disabled_states_do_not_mean_off() {
+    assert_eq!(radio_state(None), None);
+    assert_eq!(radio_state(Some(RadioState::Unknown)), None);
+    assert_eq!(radio_state(Some(RadioState::Disabled)), None);
+    assert_eq!(radio_state(Some(RadioState::Off)), Some(false));
+    assert_eq!(radio_state(Some(RadioState::On)), Some(true));
+    assert_eq!(unique([1, 2].into_iter()), None);
+    assert_eq!(unique([2].into_iter()), Some(2));
+}
+
+// Read only connectivity metadata. Do not start a scan or request location access.
+fn secondary_profile(id: GUID) -> Option<ConnectionProfile> {
+    let profiles = NetworkInformation::GetConnectionProfiles().ok()?;
+    unique(profiles.into_iter().filter(|p| p.NetworkAdapter().and_then(|a| a.NetworkAdapterId()).ok() == Some(id)
+        && p.IsWlanConnectionProfile().unwrap_or(false)
+        && p.GetNetworkConnectivityLevel().is_ok_and(|l| l != NetworkConnectivityLevel::None)))
+}
+
 fn status(n: &mut Net) {
     let result = NetworkInformation::GetInternetConnectionProfile();
     let level = profile_level(&result);
@@ -183,8 +271,11 @@ fn status(n: &mut Net) {
         .and_then(|a| a.NetworkAdapterId().ok());
     let physical = physical_links(adapter);
     n.links_known = physical.is_some();
+    let (links, wifi) = physical.unwrap_or(((false, false, false, Route::Other), Wireless::default()));
+    n.wifi_adapter = wifi.target;
+    n.wifi_present = wifi.present;
     let mut route;
-    (n.ethernet, n.wireless, n.ethernet_present, route) = physical.unwrap_or((false, false, false, Route::Other));
+    (n.ethernet, n.wireless, n.ethernet_present, route) = links;
     n.name.clear();
     n.wifi_name.clear();
     n.bars = None;
@@ -193,7 +284,15 @@ fn status(n: &mut Net) {
         if p.IsWlanConnectionProfile().unwrap_or(false) || route == Route::Wifi {
             route = Route::Wifi;
             n.wireless = true;
+            n.wifi_present = true;
+            if n.wifi_adapter != adapter { n.wifi_adapter = None; }
             n.wifi_name.clone_from(&n.name);
+            n.bars = p.GetSignalBars().and_then(|b| b.Value()).ok().filter(|v| *v <= 4);
+        }
+    }
+    if n.wireless && route != Route::Wifi {
+        if let Some(p) = n.wifi_adapter.and_then(secondary_profile) {
+            n.wifi_name = p.ProfileName().map(|s| s.to_string()).unwrap_or_default();
             n.bars = p.GetSignalBars().and_then(|b| b.Value()).ok().filter(|v| *v <= 4);
         }
     }
@@ -226,7 +325,8 @@ struct Wlan {
     interface: GUID,
 }
 impl Wlan {
-    fn open() -> Option<Wlan> {
+    fn open(target: Option<GUID>) -> Option<Wlan> {
+        let target = target?;
         unsafe {
             let (mut v, mut h) = (0, HANDLE::default());
             if WlanOpenHandle(2, None, &mut v, &mut h) != 0 {
@@ -238,11 +338,7 @@ impl Wlan {
                 return None;
             }
             let ifaces = std::slice::from_raw_parts((*l).InterfaceInfo.as_ptr(), (*l).dwNumberOfItems as usize);
-            let picked = ifaces
-                .iter()
-                .find(|i| i.isState == wlan_interface_state_connected)
-                .or_else(|| ifaces.iter().find(|i| i.isState != wlan_interface_state_not_ready))
-                .or_else(|| ifaces.first())
+            let picked = ifaces.iter().find(|i| i.InterfaceGuid == target && i.isState != wlan_interface_state_not_ready)
                 .map(|i| i.InterfaceGuid);
             WlanFreeMemory(l as _);
             picked.map(|interface| {
@@ -299,7 +395,7 @@ impl Wlan {
     fn read(&self, net: &mut Net) {
         match self.list() {
             Ok(l) => (net.networks, net.blocked) = (l, false),
-            Err(e) => net.blocked = e == ERROR_ACCESS_DENIED.0,
+            Err(e) => { net.networks.clear(); net.blocked = e == ERROR_ACCESS_DENIED.0; }
         }
     }
     fn list(&self) -> std::result::Result<Vec<Wifi>, u32> {
@@ -462,7 +558,7 @@ struct Recovery {
 
 impl Recovery {
     fn observe(&mut self, cmd: &Cmd, now: Instant) {
-        if matches!(cmd, Cmd::Refresh | Cmd::Subscribe | Cmd::WifiPower(_) | Cmd::Disconnect) {
+        if matches!(cmd, Cmd::Refresh | Cmd::Subscribe | Cmd::WifiPower(..) | Cmd::Disconnect(_) | Cmd::Connect(..)) {
             // Profile and adapter events can arrive out of order. Keep a single
             // trailing deadline even when notifications arrive in a burst.
             self.recheck = Some(now + Duration::from_millis(1800));
@@ -524,6 +620,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         let mut recovery = Recovery::default();
         loop {
             let scan = matches!(cmd, Cmd::Scan);
+            let previous = net.wifi_adapter;
             let devices = matches!(cmd, Cmd::Devices);
             recovery.observe(&cmd, Instant::now());
             match cmd {
@@ -543,23 +640,27 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                         done.wlan.read(&mut net);
                     }
                 }
-                Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
+                Cmd::WifiPower(id, on) => {
+                    if id.is_some() && id == net.wifi_adapter && physical_links(None).and_then(|(_, w)| w.target) == id {
+                        power(RadioKind::WiFi, on);
+                    }
+                }
                 Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
-                Cmd::Connect(ssid, pw) => {
+                Cmd::Connect(id, ssid, pw) => {
                     net.failed = None;
-                    match Wlan::open().and_then(|w| w.connect(&ssid, pw.as_deref())) {
-                        Some(forget_on_fail) => later(&own, 1500, Cmd::Check(ssid, 10, forget_on_fail)),
+                    match Wlan::open(id.filter(|v| Some(*v) == net.wifi_adapter)).and_then(|w| w.connect(&ssid, pw.as_deref()).map(|forget| (w.interface, forget))) {
+                        Some((adapter, forget_on_fail)) => later(&own, 1500, Cmd::Check(adapter, ssid, 10, forget_on_fail)),
                         None => net.failed = Some(ssid),
                     }
                     later(&own, 2500, Cmd::Scan);
                 }
-                Cmd::Check(ssid, left, forget_on_fail) => {
-                    if let Some(w) = Wlan::open() {
+                Cmd::Check(adapter, ssid, left, forget_on_fail) => {
+                    if let Some(w) = Wlan::open(Some(adapter)) {
                         let on = w.list().is_ok_and(|l| l.iter().any(|w| w.ssid == ssid && w.connected));
                         if on {
                             later(&own, 0, Cmd::Scan);
                         } else if left > 0 {
-                            later(&own, 1500, Cmd::Check(ssid, left - 1, forget_on_fail));
+                            later(&own, 1500, Cmd::Check(adapter, ssid, left - 1, forget_on_fail));
                         } else {
                             // A wrong password must not stay, or nobody would be asked for the right one.
                             if forget_on_fail {
@@ -570,8 +671,8 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                         }
                     }
                 }
-                Cmd::Disconnect => unsafe {
-                    if let Some(w) = Wlan::open() {
+                Cmd::Disconnect(id) => unsafe {
+                    if let Some(w) = Wlan::open(id.filter(|v| Some(*v) == net.wifi_adapter)) {
                         WlanDisconnect(w.handle, &w.interface, None);
                     }
                 },
@@ -579,15 +680,26 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             }
             status(&mut net);
             let on = |k| radio(k).map(|r| r.State().is_ok_and(|s| s == RadioState::On));
-            (net.wifi, net.bluetooth) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth));
-            if net.wifi != Some(true) {
+            let wifi = radio(RadioKind::WiFi);
+            net.wifi_present |= wifi.is_some();
+            net.wifi = net.wifi_adapter.and_then(|_| radio_state(wifi.and_then(|r| r.State().ok())))
+                .filter(|on| *on || !net.wireless);
+            net.bluetooth = on(RadioKind::Bluetooth);
+            if previous != net.wifi_adapter || net.wifi != Some(true) {
                 pending = None;
-            } else if scan && pending.is_none() {
-                if let Some(w) = Wlan::open() {
+                net.networks.clear();
+                net.failed = None;
+                net.blocked = false;
+            }
+            if net.wifi == Some(true) && scan && pending.is_none() {
+                if let Some(w) = Wlan::open(net.wifi_adapter) {
                     w.read(&mut net);
                     if !net.blocked {
                         pending = Scan::start(w, own.clone());
                     }
+                } else {
+                    net.networks.clear();
+                    net.wifi = None;
                 }
             }
             net.scanning = pending.is_some();
@@ -636,8 +748,8 @@ mod tests {
     #[test]
     fn a_missing_notification_leaves_other_requests_free_and_still_updates_the_list() {
         let (tx, rx) = channel();
-        tx.send(Cmd::Disconnect).unwrap();
-        assert!(matches!(Recovery::default().next(&rx, Some(Instant::now() + Duration::from_secs(4))), Some(Cmd::Disconnect)));
+        tx.send(Cmd::Disconnect(None)).unwrap();
+        assert!(matches!(Recovery::default().next(&rx, Some(Instant::now() + Duration::from_secs(4))), Some(Cmd::Disconnect(_))));
         let until = Instant::now();
         assert!(matches!(Recovery::default().next(&rx, Some(until)), Some(Cmd::Scanned(t)) if t == until));
     }

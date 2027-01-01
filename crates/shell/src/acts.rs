@@ -472,8 +472,7 @@ impl App {
             }
 
             Act::Wifi(on) => {
-                self.st.net.wifi = Some(on);
-                let _ = self.to.net.send(net::Cmd::WifiPower(on));
+                let _ = self.to.net.send(net::Cmd::WifiPower(self.st.net.wifi_adapter, on));
                 if on {
                     self.after(Tick::Rescan, 0);
                 }
@@ -493,11 +492,11 @@ impl App {
                     self.dirty |= topic::VIEW;
                 } else {
                     self.st.wifi_ask = None;
-                    let _ = self.to.net.send(net::Cmd::Connect(ssid, None));
+                    let _ = self.to.net.send(net::Cmd::Connect(self.st.net.wifi_adapter, ssid, None));
                 }
             }
             Act::Disconnect => {
-                let _ = self.to.net.send(net::Cmd::Disconnect);
+                let _ = self.to.net.send(net::Cmd::Disconnect(self.st.net.wifi_adapter));
             }
             Act::Output(id) => {
                 self.st.sound.device.clone_from(&id);
@@ -841,7 +840,7 @@ impl App {
             }
             Field::WifiPassword => {
                 if let Some(ssid) = self.st.wifi_ask.take() {
-                    let _ = self.to.net.send(net::Cmd::Connect(ssid, Some(self.st.draft(f).to_string())));
+                    let _ = self.to.net.send(net::Cmd::Connect(self.st.net.wifi_adapter, ssid, Some(self.st.draft(f).to_string())));
                 }
                 clear(self);
                 self.set_field(None);
