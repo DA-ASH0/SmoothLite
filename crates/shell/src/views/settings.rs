@@ -533,7 +533,9 @@ fn rows(l: &mut List, p: Page) {
             let missing = st.tray.len() - shown - system - hidden;
             l.section("Icon status");
             l.tray_status(&format!("{} registered · {shown} shown ({generic} generic) · {hidden} hidden by apps · {system} system · {missing} unavailable", st.tray.len()));
-            l.tray_status(&format!("This session · {} stale entries removed · {} incomplete updates rejected", st.tray_counts.stale, st.tray_counts.partial));
+            let c = st.tray_counts;
+            l.tray_status(&format!("This session · {} recovered · {} stale entries removed", c.recovered, c.stale));
+            l.tray_status(&format!("Rejected · {} incomplete · {} invalid owner · {} invalid identity", c.partial, c.invalid_owner, c.invalid_identity));
         }
         Page::Desktop => {
             l.section("Display");

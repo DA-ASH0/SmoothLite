@@ -81,6 +81,9 @@ fn pin_key(r: &Request, by_guid: bool) -> String {
 pub struct Diagnostics {
     pub stale: u32,
     pub partial: u32,
+    pub invalid_owner: u32,
+    pub invalid_identity: u32,
+    pub recovered: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -168,9 +171,19 @@ const MODIFY: u32 = 1;
 const DELETE: u32 = 2;
 const SETVERSION: u32 = 4;
 
-/// Apply a request. Returns whether the list changed, or `None` if there was no such icon.
+#[cfg(test)]
 fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, removed: impl FnOnce(Icon), owner: impl Fn(isize) -> u32) -> Option<bool> {
-    let by_guid = r.flags & NIF_GUID.0 != 0 && r.guid != 0;
+    reconcile(list, r, image, removed, owner, &mut Diagnostics::default())
+}
+
+/// Count outcomes, not apps. No identifiers or request history are retained.
+fn reconcile(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, removed: impl FnOnce(Icon), owner: impl Fn(isize) -> u32, counts: &mut Diagnostics) -> Option<bool> {
+    let by_guid = r.flags & NIF_GUID.0 != 0;
+    if by_guid && r.guid == 0 {
+        // A truncated GUID request must never alias the numeric icon at the same slot.
+        counts.invalid_identity = counts.invalid_identity.saturating_add(1);
+        return None;
+    }
     let guid = if by_guid { r.guid } else { 0 };
     let at = list.iter().position(|i| i.matches(guid, r.hwnd, r.uid));
     match r.what {
@@ -184,16 +197,29 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             changed
         }),
         ADD | MODIFY => {
-            // An app may have registered with Explorer before this listener existed.
-            // A complete update is enough to reconstruct the icon. Partial updates
-            // still fail, so the owner can fall back to a real ADD.
-            let required = NIF_MESSAGE.0 | NIF_ICON.0;
-            if r.what == MODIFY && at.is_none() && (r.hwnd == 0 || r.flags & required != required || r.callback == 0 || r.hicon == 0) {
+            let window = if r.hwnd != 0 { r.hwnd } else { at.map_or(0, |i| list[i].hwnd) };
+            let pid = if window == 0 { 0 } else { owner(window) };
+            if pid == 0 {
+                counts.invalid_owner = counts.invalid_owner.saturating_add(1);
                 return None;
             }
-            let window = if r.hwnd != 0 { r.hwnd } else { list.get(at?)?.hwnd };
-            let pid = owner(window);
-            if pid == 0 { return None; }
+            let replaced = at.is_some_and(|i| list[i].pid != pid || list[i].hwnd != window);
+            let reconstruct = r.what == MODIFY && (at.is_none() || replaced);
+            if reconstruct {
+                let callback = r.flags & NIF_MESSAGE.0 != 0 && (WM_USER..=0xffff).contains(&r.callback);
+                let artwork = r.flags & NIF_ICON.0 != 0 && r.hicon != 0;
+                let visibility = r.flags & NIF_STATE.0 != 0 && r.mask & NIS_HIDDEN.0 != 0;
+                // With no image, require explicit visibility. Do not combine unrelated
+                // fragments or carry partial state across an ownership change.
+                if r.hwnd == 0 || !callback || (!artwork && (!visibility || replaced)) {
+                    if replaced {
+                        counts.invalid_identity = counts.invalid_identity.saturating_add(1);
+                    } else {
+                        counts.partial = counts.partial.saturating_add(1);
+                    }
+                    return None;
+                }
+            }
             // A recycled handle must never inherit an old callback or artwork.
             static NEXT: AtomicU32 = AtomicU32::new(1);
             let fresh = || Icon { hwnd: window, uid: r.uid, guid, pid, ordinal: NEXT.fetch_add(1, Relaxed),
@@ -201,10 +227,7 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             let i = at.unwrap_or_else(|| { list.push(fresh()); list.len() - 1 });
             let before = list[i].clone();
             let o = &mut list[i];
-            if o.pid != pid || o.hwnd != window {
-                if r.what != ADD && (r.flags & required != required || r.callback == 0 || r.hicon == 0) {
-                    return None;
-                }
+            if replaced {
                 *o = fresh();
             }
             // A program that names its icon by GUID may leave its window out of later requests.
@@ -227,6 +250,12 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             }
             if r.flags & NIF_STATE.0 != 0 && r.mask & NIS_HIDDEN.0 != 0 {
                 o.hidden = r.state & NIS_HIDDEN.0 != 0;
+            }
+            // Only count verified transitions to a usable registration, never a
+            // duplicate, an ordinary unhide, or a stale owner's replacement alone.
+            if r.what == MODIFY && o.available() && o.fallback()
+                && (reconstruct || (!before.hidden && !before.available())) {
+                counts.recovered = counts.recovered.saturating_add(1);
             }
             Some(before != list[i] || at.is_none())
         }
@@ -489,7 +518,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let mut events = vec![];
                 HOST.with_borrow_mut(|host| {
                     let Some(host) = host else { return };
-                    match apply(&mut host.icons, &r, |i| image::from_hicon(HICON(i as _)), |i| host.restart.remember(&i, window_pid), window_pid) {
+                    let previous = host.diagnostics;
+                    match reconcile(&mut host.icons, &r, |i| image::from_hicon(HICON(i as _)), |i| host.restart.remember(&i, window_pid), window_pid, &mut host.diagnostics) {
                         Some(changed) => {
                             ok = LRESULT(1);
                             if changed {
@@ -497,8 +527,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                             }
                         }
                         None => {
-                            if r.what == MODIFY {
-                                host.diagnostics.partial = host.diagnostics.partial.saturating_add(1);
+                            if host.diagnostics != previous {
                                 host.pending_counts = true;
                             }
                             ok = LRESULT(0);
@@ -791,12 +820,14 @@ mod tests {
         let mut r = parse(&wire(ADD, 0, NIF_MESSAGE.0 | NIF_GUID.0, "")).unwrap();
         for id in [5, 6, 6, 0, 0, 0x7820_AE73] {
             r.guid = id;
+            r.flags = NIF_MESSAGE.0 | if id == 0 { 0 } else { NIF_GUID.0 };
             apply(&mut icons, &r, |_| None, drop, |_| 1);
         }
         assert_eq!(icons.len(), 4);
         assert_ne!(icons[0].ordinal, icons[1].ordinal);
         assert_eq!(icons.iter().filter(|i| i.available()).count(), 3);
         r.what = DELETE;
+        r.flags = 0;
         r.guid = 0;
         apply(&mut icons, &r, |_| None, drop, |_| 1);
         assert!(icons.iter().all(|i| i.guid != 0));
@@ -817,6 +848,65 @@ mod tests {
         r.version = 4;
         assert_eq!(go(&mut icons, &r), Some(true));
         assert_eq!(go(&mut icons, &r), Some(false));
+    }
+
+    #[test]
+    fn incomplete_modification_needs_live_owner_callback_and_explicit_visibility() {
+        let mut r = parse(&wire(MODIFY, 3, NIF_MESSAGE.0, "")).unwrap();
+        let mut list = Vec::new();
+        let mut counts = Diagnostics::default();
+        let mut go = |r: &Request, pid| reconcile(&mut list, r, |_| None, drop, |_| pid, &mut counts);
+        assert_eq!(go(&r, 0), None);
+        assert_eq!(go(&r, 7), None);
+        r.flags |= NIF_STATE.0;
+        r.mask = NIS_HIDDEN.0;
+        assert_eq!(go(&r, 7), Some(true));
+        assert_eq!(go(&r, 7), Some(false));
+        assert_eq!(go(&r, 8), None);
+        r.flags |= NIF_GUID.0;
+        assert_eq!(go(&r, 7), None);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].pid, 7);
+        assert!(list[0].available());
+        assert_eq!(counts, Diagnostics { recovered: 1, partial: 1, invalid_owner: 1, invalid_identity: 2, stale: 0 });
+    }
+
+    #[test]
+    fn recycled_guid_owner_cannot_be_inferred_from_an_old_handle() {
+        let mut r = parse(&wire(ADD, 8, NIF_GUID.0 | NIF_MESSAGE.0 | NIF_ICON.0, "")).unwrap();
+        r.guid = 7;
+        r.hicon = 2;
+        let mut list = Vec::new();
+        apply(&mut list, &r, |_| None, drop, |_| 1);
+        r.what = MODIFY;
+        r.hwnd = 0;
+        assert_eq!(apply(&mut list, &r, |_| None, drop, |_| 2), None);
+        assert_eq!(list[0].pid, 1);
+    }
+
+    #[test]
+    fn hidden_reconstruction_and_unhide_are_not_visible_recoveries() {
+        let mut r = parse(&wire(MODIFY, 1, NIF_MESSAGE.0 | NIF_STATE.0, "")).unwrap();
+        r.state = NIS_HIDDEN.0;
+        r.mask = r.state;
+        let mut list = Vec::new();
+        let mut counts = Diagnostics::default();
+        let go = |l: &mut Vec<Icon>, r: &Request, c: &mut Diagnostics| reconcile(l, r, |_| None, drop, |_| 5, c);
+        assert_eq!(go(&mut list, &r, &mut counts), Some(true));
+        assert!(!list[0].available());
+        r.state = 0;
+        assert_eq!(go(&mut list, &r, &mut counts), Some(true));
+        assert!(list[0].available());
+        assert_eq!(counts.recovered, 0);
+        r.what = ADD;
+        r.uid = 2;
+        r.flags = 0;
+        go(&mut list, &r, &mut counts);
+        r.what = MODIFY;
+        r.flags = NIF_MESSAGE.0;
+        go(&mut list, &r, &mut counts);
+        go(&mut list, &r, &mut counts);
+        assert_eq!(counts.recovered, 1);
     }
 
     #[test]
